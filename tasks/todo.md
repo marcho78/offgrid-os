@@ -9,11 +9,11 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Using red-green-refactor TDD, create pure C++17 `audio_synth.hpp` in `lib/core` with `AudioConfig`, perceptual logarithmic volume curve, overnight-safe `isInQuietHours`, multi-note enveloped 16 kHz PCM `ToneSynthesizer`, standard RIFF PCM WAV header parser/writer, and live VU meter helper.
 
 **Acceptance criteria:**
-- [ ] `test_audio_synth` verifies `AudioConfig` defaults/sanitization, monotonic log volume curve (`0%` = 0, `100%` = 32767), `isInQuietHours` overnight wrap (`22:00–07:00`), enveloped tone generation for all Message/Channel/System tones (non-zero peak, clean zero decay), WAV header roundtrip + corrupt-header rejection, and VU level calculation
-- [ ] `pio test -e native` passes all tests cleanly with zero warnings (`-Wall -Wextra -Werror`)
+- [x] `test_audio_synth` verifies `AudioConfig` defaults/sanitization, monotonic log volume curve (`0%` = 0, `100%` = 32767), `isInQuietHours` overnight wrap (`22:00–07:00`), enveloped tone generation for all Message/Channel/System tones (non-zero peak, clean zero decay), WAV header roundtrip + corrupt-header rejection, and VU level calculation
+- [x] `pio test -e native` passes all tests cleanly with zero warnings (`-Wall -Wextra -Werror`)
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
+- [x] Tests pass: `pio test -e native` (test_audio_synth 4/4 passed)
 
 **Files likely touched:**
 - `lib/core/include/lily/core/audio_synth.hpp`
