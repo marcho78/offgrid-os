@@ -1,114 +1,124 @@
-# Task List: `radio-core` (Module 3)
+# Task List: `mesh-protocols` (Module 4)
 
 Commit discipline: **Implement → Test → Verify → Commit on `main` → Next task.**
 
 ---
 
-## Task 1: Portable Radio Models, 21 Regions, Presets & Link-Budget Math (TDD)
+## Task 1: Portable Crypto Primitives + Meshtastic Wire/Protobuf/PKI Codec (TDD)
 
-**Description:** Using red-green-refactor TDD, implement pure C++17 `radio_types.hpp`, `radio_regions.hpp` (all 21 regions, Meshtastic slot hash & 9 presets, MeshCore 5 regional presets, Raw LoRa quick presets), and `link_budget.hpp` (Semtech SX1262 airtime, bitrate, sensitivity, link budget, auto-LDRO) in `lib/core`, covered by Unity native tests.
+**Description:** Using red-green-refactor TDD, implement pure C++17 `crypto_primitives.hpp` (SHA-256, HMAC-SHA256, AES-128/256 ECB/CTR/CCM, X25519, Ed25519, Base64/Hex), protocol-agnostic `mesh_types.hpp`, and `meshtastic_codec.hpp` (16 B LoRa header, `xorHash`, `AQ==` PSK expansion, AES-128/256-CTR channel encryption, Meshtastic 2.5+ PKI X25519 + AES-256-CCM DMs, and Protobuf `Data`/`User`/`Position`/`Routing` encode/decode) in `lib/core`, verified with Unity native tests.
 
 **Acceptance criteria:**
-- [x] `computeLinkBudget()` matches Semtech SX1262 / `05_radio_config.html` formulas for SF5–SF12 and BW 62.5/125/250/500 kHz including auto-LDRO
-- [x] All 21 regions, Meshtastic slot-to-MHz calculation (`US` LongFast = `906.875 MHz`, `EU_868` = `869.525 MHz`), MeshCore presets (`910.525`, `869.618`, `915.800`), sync words (`0x2B` vs `0x12`), config sanitization, and staged diff counter verified by unit tests
-- [x] `pio test -e native` passes all existing 31 + new test suites with zero warnings
+- [ ] `test_crypto` passes NIST AES-128/256 ECB/CTR/CCM, FIPS-180 SHA-256, RFC 4231 HMAC-SHA256, RFC 7748 X25519, and RFC 8032 Ed25519 vectors
+- [ ] `test_meshtastic_codec` verifies `LongFast` (`0x08`) & `LongTurbo` (`0x76`) channel hashes, `AQ==` expansion, AES-CTR text/NodeInfo/Position/Routing roundtrips, and Meshtastic 2.5+ PKI (`channel==0`, X25519 + AES-256-CCM + 8 B tag + 4 B extraNonce) DM roundtrips & tamper rejection
+- [ ] `pio test -e native` passes all existing 42 + new test suites with zero warnings (`-Wall -Wextra -Werror`)
 
 **Verification:**
-- [x] Tests pass: `pio test -e native`
+- [ ] Tests pass: `pio test -e native`
 
 **Files likely touched:**
-- `lib/core/include/lily/core/radio_types.hpp`
-- `lib/core/include/lily/core/radio_regions.hpp`
-- `lib/core/include/lily/core/link_budget.hpp`
-- `test/test_link_budget/test_link_budget.cpp`
-- `test/test_radio_regions/test_radio_regions.cpp`
+- `lib/core/include/lily/core/crypto_primitives.hpp`
+- `lib/core/include/lily/core/mesh_types.hpp`
+- `lib/core/include/lily/core/meshtastic_codec.hpp`
+- `test/test_crypto/test_crypto.cpp`
+- `test/test_meshtastic_codec/test_meshtastic_codec.cpp`
 
 ---
 
-## Task 2: `RadioLib` + `SpiGuard`-Locked `LilyRadioHal` & `RadioService`
+## Task 2: `MeshService` Runtime, Persistent Identity/Channels & Meshtastic Engine
 
-**Description:** Add `jgromes/RadioLib@^7.1.2` to `[env:tdeck_plus]`, add `ScreenId::RadioConsole` + `ShellState` RF fields & Quick Controls hardware hook callback, and implement `lib/radio_core` (`LilyRadioHal`, `RadioService` with 1.8 V TCXO, DIO2 RF switch, 140 mA OCP, NVS `"radio_v1"`, DIO1 non-blocking RX/TX, 60-sample RSSI sparkline buffer, 24-packet log, `listenOnly` guard, `setEnabled` sleep/wake).
+**Description:** Create `lib/mesh_protocols` (`library.json`, `mesh_service.hpp`, `mesh_service.cpp`) managing persistent NVS node identity & X25519/Ed25519 keys (`"mesh_id_v1"`), LittleFS channel & message storage (`/mesh/`), duplicate packet filtering, observed unknown channel-hash hint tracking, optional GPS position hook, and full Meshtastic RX/TX dispatch wired to `RadioService`.
 
 **Acceptance criteria:**
-- [x] Every SX1262 SPI transfer locks `bsp::SpiBus` mutex cleanly via `LilyRadioHal`
-- [x] `RadioService` never blocks LVGL on TX, enforces `listenOnly` in hardware HAL, and persists `RadioConfig` to NVS `"radio_v1"`
-- [x] `pio test -e native` and `pio run -e tdeck_plus` both succeed with zero warnings
+- [ ] Pre-joins active Meshtastic primary channel (`AQ==`, synced to active preset) and MeshCore `#public` (`0x11`); custom channels & messages persist across reboot on LittleFS
+- [ ] Decodes live Meshtastic `TEXT_MESSAGE`, `NODEINFO`, `POSITION`, `ROUTING` ACK, and PKI DMs; tracks unmatched `channel_hash` observations for Join Channel suggestions
+- [ ] Enforces `RadioService::transmit()` (strictly respecting `listenOnly`) and builds cleanly with zero warnings
 
 **Verification:**
-- [x] Tests pass: `pio test -e native`
-- [x] Build succeeds: `pio run -e tdeck_plus`
+- [ ] Tests pass: `pio test -e native`
+- [ ] Build succeeds: `pio run -e tdeck_plus`
 
 **Files likely touched:**
 - `platformio.ini`
+- `lib/mesh_protocols/library.json`
+- `lib/mesh_protocols/include/lily/mesh/mesh_service.hpp`
+- `lib/mesh_protocols/src/mesh_service.cpp`
+
+---
+
+## Task 3: `Messages`, `Conversation`, `Join Channel` & `Node Identity` UI + Live Meshtastic Hardware Verification
+
+**Description:** Implement the pixel-accurate Apple + Material 3 `Messages` (`02_messages.html`), `Conversation` (`03_conversation.html`), `Join Channel` (with heard-channel hints, quick-join chips, and custom name/PSK entry), and `Node Identity` screens; wire `MeshService` in `src/main.cpp`; flash to T-Deck Plus and verify live Meshtastic packet reception, channel joining, and messaging.
+
+**Acceptance criteria:**
+- [ ] `Messages` shows `[Direct | Channels]` tabs, unread badges synced to Home & Status Bar, live previews, `[C]` FAB, and `[A]` Announce
+- [ ] `Join Channel` allows joining named/PSK channels (and shows detected unknown channel hashes & quick-join chips) with reboot persistence
+- [ ] `Conversation` shows incoming/outgoing bubbles with RSSI/SNR/airtime metadata and sends messages via Enter/Send button
+- [ ] Live hardware verification on T-Deck Plus confirms clean boot, zero crashes, and real Meshtastic RX/TX on `LongTurbo 908.750 MHz`
+
+**Verification:**
+- [ ] Tests pass: `pio test -e native`
+- [ ] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
+- [ ] Manual check: Verified on T-Deck Plus with user
+
+**Files likely touched:**
 - `lib/core/include/lily/core/screen_stack.hpp`
-- `lib/ui_kit/include/lily/ui/screen.hpp` & `src/overlays.cpp`
-- `lib/radio_core/library.json`
-- `lib/radio_core/include/lily/radio/radio_hal.hpp` & `src/radio_hal.cpp`
-- `lib/radio_core/include/lily/radio/radio_service.hpp` & `src/radio_service.cpp`
-
----
-
-## Task 3: Radio Live RX/TX Screen & Raw LoRa Console
-
-**Description:** Implement the pixel-accurate **Radio Live** screen (`04_radio_live.html` — `Live | Config` segmented header, 30 px light frequency readout, SF/BW/CR chips, amber TX power bar, live RSSI/SNR bars, 60-point LVGL sparkline + dashed noise floor, live RX/CRC/TX counters, live StatusBar RX/TX pill, `Send test [T]` real TX) and **Raw LoRa Console (`[L]`)** (scrolling RX/TX log with RSSI/SNR + ASCII/hex + live composer to transmit raw LoRa text).
-
-**Acceptance criteria:**
-- [x] Radio Live matches `04_radio_live.html` layout and updates RSSI/SNR/sparkline/counters and StatusBar live pill dynamically
-- [x] Pressing `Send test [T]` transmits a real LoRa frame (or warns if Listen Only is enabled)
-- [x] Raw LoRa Console logs TX/RX frames and transmits custom typed payloads over SX1262
-- [x] `pio run -e tdeck_plus` compiles cleanly with zero warnings
-
-**Verification:**
-- [x] Build succeeds: `pio run -e tdeck_plus`
-
-**Files likely touched:**
-- `lib/radio_core/include/lily/radio/radio_screens.hpp`
-- `lib/radio_core/src/radio_live_screen.cpp`
-
----
-
-## Task 4: Radio Config Screen with Live Link-Budget Diff & Staged Apply
-
-**Description:** Implement the **Radio Config** screen (`05_radio_config.html` — Profile/Preset chips for Meshtastic / MeshCore / Raw LoRa, Region & Frequency/Slot selectors, BW `62.5/125/250/500`, SF `−/+` stepper `5..12`, CR `4/5..4/8`, Auto LDRO, 2×2 Live Link Estimate grid with cyan/amber before-vs-after deltas, TX power slider `-9..+22 dBm`, Preamble/Sync word `0x2B/0x12/0x34`, RX Continuous/Power save, Boosted RX/CRC/Invert IQ switches, and floating `StagedChangesBar` `Revert / Apply`).
-
-**Acceptance criteria:**
-- [x] Editing any parameter updates the 2×2 Link Estimate cards immediately and surfaces the floating `Revert / Apply` bar without disturbing the active link
-- [x] `Revert` restores applied settings; `Apply` reconfigures the real SX1262, updates Home/StatusBar, and persists `"radio_v1"` to NVS
-- [x] `pio run -e tdeck_plus` compiles cleanly with zero warnings
-
-**Verification:**
-- [x] Build succeeds: `pio run -e tdeck_plus`
-
-**Files likely touched:**
-- `lib/radio_core/src/radio_config_screen.cpp`
-
----
-
-## Task 5: Wire `RadioService` in `main.cpp`, Flash & Verify Live SX1262 on T-Deck Plus
-
-**Description:** Initialize `RadioService` in `src/main.cpp`, bind Quick Controls `LoRa radio` / `Listen only` callbacks, register the real Radio screens, flash `/dev/ttyACM0`, capture serial boot + TX verification logs, and verify live RF UI, sparkline, test TX, config staging/persistence, and zero SPI contention on the physical T-Deck Plus.
-
-**Acceptance criteria:**
-- [x] SX1262 initializes cleanly with `RADIOLIB_ERR_NONE` (1.8 V TCXO + DIO2 RF switch) and enters continuous RX
-- [x] `Send test [T]` completes real TX via DIO1 IRQ and returns to RX; Listen Only blocks TX cleanly
-- [x] Radio Config changes (including exact-kHz `Freq (MHz)` input, `1k/25k/125k/1M` step, `LongTurbo`, and `MC US West` presets) apply live and survive reboot via NVS; zero SPI glitches with LVGL display
-- [x] All tasks verified and committed atomically on `main`
-
-**Verification:**
-- [x] Tests pass: `pio test -e native` (42/42 passing)
-- [x] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
-- [x] Manual check: Live hardware & UI verification with user on T-Deck Plus
-
-**Files likely touched:**
+- `lib/ui_kit/src/overlays.cpp`
+- `lib/mesh_protocols/include/lily/mesh/mesh_screens.hpp`
+- `lib/mesh_protocols/src/messages_screen.cpp`
+- `lib/mesh_protocols/src/conversation_screen.cpp`
+- `lib/mesh_protocols/src/channel_screens.cpp`
 - `src/main.cpp`
-- `lib/core/include/lily/core/radio_types.hpp` & `radio_regions.hpp`
-- `lib/radio_core/src/radio_config_screen.cpp` & `radio_service.cpp`
-- `lib/ui_kit/src/screen.cpp`, `lvgl_bridge.cpp`, `components.cpp`, `home_screen.cpp`, `overlays.cpp`
 
 ---
 
-## Checkpoint: `radio-core` Complete & Verified on Hardware
-- [x] All native unit tests pass (`pio test -e native` — 42/42)
-- [x] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
-- [x] Live SX1262 RX/TX, RSSI sparkline, link-budget diffing, exact-kHz tuning, `LongTurbo` / `MC US West` presets, NVS persistence, and Quick Controls verified on T-Deck Plus
-- [x] All tasks committed atomically to `main`; ready to spec next module (`mesh-protocols` or `gps-service`)
+## Checkpoint 1: Meshtastic Live & Verified on Hardware
+- [ ] All native tests pass (`pio test -e native`)
+- [ ] Meshtastic channels, NodeInfo, DMs (including PKI), and Messages UI verified on T-Deck Plus
+
+---
+
+## Task 4: MeshCore Wire Codec (`GRP_TXT`, `#public`, `#hashtag` KDF, Signed `ADVERT`, X25519 `TXT_MSG` & `ACK`) (TDD)
+
+**Description:** Using red-green-refactor TDD, implement pure C++17 `meshcore_codec.hpp` covering MeshCore v1 packet header & route/transport framing, `#public` (`0x11`) & `#hashtag` (`SHA-256("#name")[0..15]`) key derivation, community hashtag auto-matcher for observed channel hashes, `GRP_TXT` (AES-128-ECB + 2 B HMAC-SHA256), signed Ed25519 `ADVERT` encode/verify, X25519 `TXT_MSG` DMs, and `ACK`.
+
+**Acceptance criteria:**
+- [ ] `test_meshcore_codec` verifies `#public` hash `0x11`, `#test` KDF `9cd8fcf22a47333b591d96a2b848b73f`, `GRP_TXT` Encrypt-then-MAC roundtrip & tampered-MAC rejection, `ADVERT` Ed25519 sign/verify, `TXT_MSG` X25519 DM roundtrip, and hashtag hint matching
+- [ ] `pio test -e native` passes all tests with zero warnings
+
+**Verification:**
+- [ ] Tests pass: `pio test -e native`
+
+**Files likely touched:**
+- `lib/core/include/lily/core/meshcore_codec.hpp`
+- `test/test_meshcore_codec/test_meshcore_codec.cpp`
+
+---
+
+## Task 5: Wire MeshCore Engine into `MeshService`, Polish `#hashtag` Channel Hints & End-to-End Hardware Verification
+
+**Description:** Wire MeshCore RX/TX (`GRP_TXT`, `ADVERT`, `TXT_MSG`, `ACK`, automatic `#hashtag` hint matching on observed unknown hashes) into `MeshService` and `Messages`/`JoinChannel`/`NodeIdentity` screens so switching Radio profile between Meshtastic and MeshCore seamlessly activates the matching protocol. Flash and verify both protocols live on T-Deck Plus.
+
+**Acceptance criteria:**
+- [ ] Switching to MeshCore (`MC US West 927.875 MHz` / `MC US/CA 910.525 MHz`) enables `#public`, `#hashtag` channel joining (e.g. `#socal`, `#test`), detected hashtag hints, signed `Send Advert`, and X25519 DMs
+- [ ] `pio test -e native` and `pio run -e tdeck_plus` pass cleanly with zero warnings
+- [ ] Verified live on T-Deck Plus and committed atomically on `main`
+
+**Verification:**
+- [ ] Tests pass: `pio test -e native`
+- [ ] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
+- [ ] Manual check: Both Meshtastic and MeshCore verified on T-Deck Plus
+
+**Files likely touched:**
+- `lib/mesh_protocols/src/mesh_service.cpp`
+- `lib/mesh_protocols/src/channel_screens.cpp`
+- `CAPABILITY-MAP.md`
+- `tasks/todo.md`
+
+---
+
+## Checkpoint 2: `mesh-protocols` Complete & Verified on Hardware
+- [ ] All native unit tests pass (`pio test -e native`)
+- [ ] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
+- [ ] Both Meshtastic and MeshCore verified on T-Deck Plus
+- [ ] All tasks committed atomically to `main`; ready to spec `gps-service`
