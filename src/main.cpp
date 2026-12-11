@@ -7,6 +7,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include "lily/bsp/bsp.hpp"
+#include "lily/bsp/usb_sd_transfer.hpp"
 #include "lily/core/radio_regions.hpp"
 #include "lily/gps/gps_screens.hpp"
 #include "lily/gps/gps_service.hpp"
@@ -26,6 +27,7 @@ namespace {
 
 lily::bsp::Bsp gBsp;
 lily::bsp::BspDiagReport gDiag{};
+lily::bsp::UsbSdTransfer gUsbTransfer;
 lily::radio::RadioService gRadio;
 lily::mesh::MeshService* gMesh = nullptr;
 lily::gps::GpsService* gGps = nullptr;
@@ -210,6 +212,16 @@ void syncGpsToShell(bool allowBarRefresh) {
   }
 }
 
+lily::bsp::UsbGpsInfo queryUsbGps(void*) {
+  lily::bsp::UsbGpsInfo info{};
+  if (gGps != nullptr && gGps->snapshot().hasFix) {
+    info.hasFix = true;
+    info.latE7 = gGps->snapshot().latE7;
+    info.lonE7 = gGps->snapshot().lonE7;
+  }
+  return info;
+}
+
 void logBootTelemetry() {
   const auto& rc = gRadio.config();
   const auto& rm = gRadio.metrics();
@@ -358,6 +370,7 @@ void setup() {
   gShell.setHooks(hooks);
 
   syncStateFromHardware();
+  gUsbTransfer.init(gBsp, queryUsbGps, nullptr);
   gShell.init(gBsp, gBridge);
 
   gBridge.tick(millis());
@@ -374,7 +387,10 @@ void loop() {
 
   while (Serial.available() > 0) {
     const int c = Serial.read();
-    if (c == 'd' || c == 'D') {
+    if (c == 0x02) {
+      gUsbTransfer.handleCommand();
+      break;  // Yield back to LVGL / radio between files so UI stays responsive
+    } else if (c == 'd' || c == 'D') {
       logBootTelemetry();
     }
   }

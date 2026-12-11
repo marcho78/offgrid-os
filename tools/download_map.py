@@ -198,6 +198,7 @@ def main() -> int:
     downloaded = 0
     skipped = 0
     failed = 0
+    consecutive_failures = 0
     t0 = time.monotonic()
 
     for idx, (z, x, y) in enumerate(tiles, start=1):
@@ -225,10 +226,15 @@ def main() -> int:
             with open(tile_path, "wb") as f:
                 f.write(raw)
             downloaded += 1
+            consecutive_failures = 0
         except (urllib.error.URLError, OSError, ValueError) as exc:
             failed += 1
+            consecutive_failures += 1
             if failed <= 5:
                 print(f"\n  [warn] Z{z}/{x}/{y} failed: {exc}")
+            if downloaded == 0 and consecutive_failures >= 5:
+                print("\nAborting: no network connectivity to tile server.")
+                return 1
 
         if idx % 10 == 0 or idx == len(tiles):
             elapsed = max(0.01, time.monotonic() - t0)
