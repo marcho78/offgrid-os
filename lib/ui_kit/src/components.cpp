@@ -470,6 +470,7 @@ ListRowParts addListRow(lv_obj_t* groupCard, const ListRowSpec& spec, lv_group_t
 
   if (interactive) {
     lv_obj_set_clickable(parts.row, true);
+    lv_obj_set_scroll_on_focus(parts.row, true);
     lv_obj_add_style(parts.row, Theme::rowFocusStyle(), LV_STATE_FOCUS_KEY);
     lv_obj_add_style(parts.row, Theme::pressedStyle(), LV_STATE_PRESSED);
     if (group != nullptr) {
@@ -565,6 +566,7 @@ lv_obj_t* ExpressiveSlider::create(lv_obj_t* parent,
   lv_obj_set_flex_align(root_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_column(root_, 3, 0);
   lv_obj_set_clickable(root_, true);
+  lv_obj_set_scroll_on_focus(root_, true);
   lv_obj_set_user_flag(root_, kUserFlagHorizontalSlider, true);
   lv_obj_set_style_radius(root_, quickPill_ ? 13 : 6, LV_STATE_FOCUS_KEY);
   lv_obj_set_style_outline_color(root_, lv_color_hex(colors::kPrimary), LV_STATE_FOCUS_KEY);
@@ -1035,6 +1037,7 @@ lv_obj_t* VerticalVolumePill::create(lv_obj_t* parent,
   lv_obj_set_flex_align(root_, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_row(root_, 3, 0);
   lv_obj_set_clickable(root_, true);
+  lv_obj_set_scroll_on_focus(root_, true);
   lv_obj_set_user_flag(root_, kUserFlagVerticalSlider, true);
   lv_obj_set_style_outline_color(root_, lv_color_hex(colors::kPrimary), LV_STATE_FOCUS_KEY);
   lv_obj_set_style_outline_width(root_, 2, LV_STATE_FOCUS_KEY);

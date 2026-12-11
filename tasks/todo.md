@@ -106,13 +106,13 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Implement `ScreenManager`, the 3×2 **Home** screen (`Messages`, `Radio`, `GPS`, `Sound`, `Apps`, `Settings` + bottom search pill), pull-down **Quick Controls** sheet (6 pill toggles + live hardware Brightness & Volume sliders), **Universal Search** overlay, **Shortcuts (`?`)** cheat sheet, **Apps Library** screen, **Settings Overview** screen, and placeholder detail screens for downstream modules.
 
 **Acceptance criteria:**
-- [ ] Home renders the 3×2 tile grid with category icon wells, badges, live status bar, and bottom search pill
-- [ ] Quick Controls toggles and Brightness slider immediately adjust hardware display brightness and persist to `SettingsNvs`
-- [ ] Typing on Home launches Universal Search; `?` opens Shortcuts; `⌫` navigates back; trackball roll-up-at-top or status-bar tap/swipe opens Quick Controls
+- [x] Home renders the 3×2 tile grid with category icon wells, badges, live status bar, and bottom search pill
+- [x] Quick Controls toggles and Brightness slider immediately adjust hardware display brightness and persist to `SettingsNvs`
+- [x] Typing on Home launches Universal Search; `?` opens Shortcuts; `⌫` navigates back; trackball roll-up-at-top or status-bar tap/swipe opens Quick Controls
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Build succeeds: `pio run -e tdeck_plus`
+- [x] Tests pass: `pio test -e native`
+- [x] Build succeeds: `pio run -e tdeck_plus`
 
 **Dependencies:** Task 4
 
