@@ -117,13 +117,13 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Implement the three physical input drivers over `bsp` bus guards and interrupts: GT911 capacitive touch (`0x5D`/`0x14` auto-detect, `INT=16`, landscape mapping), ESP32-C3 keyboard (`0x55` non-blocking char poll + `0x01` backlight control with safe inter-transaction delay), and interrupt-driven trackball (`GPIO 1, 2, 3, 15` + click `GPIO 0`) wired through `TrackballProcessor`.
 
 **Acceptance criteria:**
-- [ ] `Touch` auto-detects GT911 at `0x5D` or `0x14` under `I2cGuard` and outputs landscape `0..319 × 0..239` coordinates
-- [ ] `Keyboard` polls characters from `0x55` without stalling I²C and sets keyboard backlight safely despite slave no-ACK write quirk
-- [ ] `Trackball` captures ISR pulses on `GPIO 1, 2, 3, 15` and button state on `GPIO 0`, emitting clean navigation/click/hold events
+- [x] `Touch` auto-detects GT911 at `0x5D` or `0x14` under `I2cGuard` and outputs landscape `0..319 × 0..239` coordinates
+- [x] `Keyboard` polls characters from `0x55` without stalling I²C and sets keyboard backlight safely despite slave no-ACK write quirk
+- [x] `Trackball` captures ISR pulses on `GPIO 1, 2, 3, 15` and button state on `GPIO 0`, emitting clean navigation/click/hold events
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Build succeeds: `pio run -e tdeck_plus`
+- [x] Tests pass: `pio test -e native`
+- [x] Build succeeds: `pio run -e tdeck_plus`
 
 **Dependencies:** Task 4
 
