@@ -53,14 +53,14 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Implement pixel-accurate `GpsScreen` (`06_gps.html` with PSRAM-backed 144×144 4-constellation polar Sky Plot, 6-row live telemetry card, and `Send position [P]`) and `GpsSettingsScreen` (`07_gps_settings.html`); wire `GpsService`, live clock sync, Quick Controls GPS hook, and `MeshService` position provider in `src/main.cpp`; flash and verify live MIA-M10Q reception on T-Deck Plus.
 
 **Acceptance criteria:**
-- [ ] `GPS` screen renders 4-constellation polar Sky Plot (circle/square/triangle/diamond, filled = used, hollow = tracked), live readouts, fix pill, and working `Send position [P]`
-- [ ] `GPS Settings` persists Receiver, Constellations, Power mode, Update rate, Location sharing, Precise location, Coordinates, Units, Clock sync, and Timezone across reboot
-- [ ] Status Bar & Quick Controls reflect live GPS state, clock, and toggle smoothly; zero crashes and ≥ 7.5 KB stack headroom verified on `/dev/ttyACM0`
+- [x] `GPS` screen renders 4-constellation polar Sky Plot (circle/square/triangle/diamond, filled = used, hollow = tracked), live readouts, fix pill, and working `Send position [P]`
+- [x] `GPS Settings` persists Receiver, Constellations, Power mode, Update rate, Location sharing, Precise location, Coordinates, Units, Clock sync, and Timezone across reboot
+- [x] Status Bar & Quick Controls reflect live GPS state, clock, and toggle smoothly; zero crashes and ≥ 7.5 KB stack headroom verified on `/dev/ttyACM0`
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
-- [ ] Manual check: Live MIA-M10Q telemetry and GPS UI verified on T-Deck Plus
+- [x] Tests pass: `pio test -e native` (61/61 passed)
+- [x] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
+- [x] Manual check: Live MIA-M10Q telemetry (`3D fix`, `12/17` satellites, UTC ticking, `8776 B` stack headroom) verified on T-Deck Plus
 
 **Files likely touched:**
 - `lib/gps_service/include/lily/gps/gps_screens.hpp`
@@ -72,7 +72,7 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 ---
 
 ## Checkpoint: `gps-service` Complete & Verified on Hardware
-- [ ] All native unit tests pass (`pio test -e native`)
-- [ ] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
-- [ ] Live MIA-M10Q GNSS stream, Sky Plot, GPS Settings, clock sync, and `Send position [P]` verified on T-Deck Plus
-- [ ] All tasks committed atomically to `main`; ready to spec `audio-input`
+- [x] All native unit tests pass (`pio test -e native`)
+- [x] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
+- [x] Live MIA-M10Q GNSS stream, Sky Plot, GPS Settings, clock sync, and `Send position [P]` verified on T-Deck Plus
+- [x] All tasks committed atomically to `main`; ready to spec `audio-input`

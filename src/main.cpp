@@ -8,6 +8,8 @@
 #include <freertos/task.h>
 #include "lily/bsp/bsp.hpp"
 #include "lily/core/radio_regions.hpp"
+#include "lily/gps/gps_screens.hpp"
+#include "lily/gps/gps_service.hpp"
 #include "lily/mesh/mesh_screens.hpp"
 #include "lily/mesh/mesh_service.hpp"
 #include "lily/radio/radio_screens.hpp"
@@ -26,11 +28,13 @@ lily::bsp::Bsp gBsp;
 lily::bsp::BspDiagReport gDiag{};
 lily::radio::RadioService gRadio;
 lily::mesh::MeshService* gMesh = nullptr;
+lily::gps::GpsService* gGps = nullptr;
 lily::ui::LvglBridge gBridge;
 lily::ui::ScreenManager gShell;
 
 uint32_t gBootMs = 0;
 uint32_t gLastBatMs = 0;
+uint32_t gLastGpsSyncMs = 0;
 bool gPrintedDelayedBanner = false;
 lily::core::ScreenId gLastLoggedScreen = lily::core::ScreenId::Home;
 uint32_t gLastLoggedStackMinBytes = 0xFFFFFFFFU;
@@ -127,13 +131,67 @@ void onQuickListenOnlyToggle(bool listenOnly, void*) {
   Serial.printf("[RADIO] listenOnly=%d\n", listenOnly ? 1 : 0);
 }
 
+void onQuickGpsToggle(bool on, void*) {
+  if (gGps == nullptr) return;
+  const auto err = gGps->setEnabled(on);
+  gShell.state().gpsOn = gGps->config().enabled;
+  if (!on) {
+    gShell.state().gpsFix = false;
+    gShell.state().gpsSats = 0;
+  }
+  gShell.refreshStatusBar();
+  Serial.printf("[GPS] setEnabled(%d) -> %s\n", on ? 1 : 0, lily::core::errorToString(err));
+}
+
+lily::core::Error onGpsBroadcast(int32_t latE7,
+                                 int32_t lonE7,
+                                 int32_t altMeters,
+                                 uint32_t epochSec,
+                                 void*) {
+  if (gMesh == nullptr) return lily::core::Error::NotInitialized;
+  const auto err = gMesh->sendPosition(latE7, lonE7, altMeters, epochSec);
+  Serial.printf("[GPS TX] latE7=%ld lonE7=%ld alt=%ldm -> %s\n", static_cast<long>(latE7),
+                static_cast<long>(lonE7), static_cast<long>(altMeters),
+                lily::core::errorToString(err));
+  return err;
+}
+
+void syncGpsToShell(bool allowBarRefresh) {
+  if (gGps == nullptr) return;
+  auto& st = gShell.state();
+  const auto& cfg = gGps->config();
+  const auto& snap = gGps->snapshot();
+  const bool nextOn = cfg.enabled;
+  const bool nextFix = cfg.enabled && snap.hasFix;
+  const uint8_t nextSats = nextFix ? snap.satsUsed : snap.satCount;
+
+  bool changed = (st.gpsOn != nextOn) || (st.gpsFix != nextFix) || (st.gpsSats != nextSats) ||
+                 (st.gpsDetected != gGps->isDetected());
+  st.gpsOn = nextOn;
+  st.gpsFix = nextFix;
+  st.gpsSats = nextSats;
+  st.gpsDetected = gGps->isDetected();
+  st.gpsBaud = gGps->baudRate();
+
+  char clk[8]{};
+  if (gGps->formatDisplayClock(clk) && std::strcmp(st.clockStr, clk) != 0) {
+    std::strncpy(st.clockStr, clk, sizeof(st.clockStr) - 1);
+    st.clockStr[sizeof(st.clockStr) - 1] = '\0';
+    changed = true;
+  }
+
+  if (changed && allowBarRefresh) {
+    gShell.refreshStatusBar();
+  }
+}
+
 void logBootTelemetry() {
   const auto& rc = gRadio.config();
   const auto& rm = gRadio.metrics();
   const uint32_t stackFreeBytes =
       static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr)) * sizeof(StackType_t);
   Serial.println("========================================");
-  Serial.println("LilyOS 0.4.0 (mesh-protocols) Boot Telemetry");
+  Serial.println("LilyOS 0.5.0 (gps-service) Boot Telemetry");
   Serial.println("========================================");
   Serial.printf("Reset:    %s | LoopStackMinFree: %lu B (of 16384 B)\n",
                 resetReasonName(esp_reset_reason()),
@@ -177,9 +235,22 @@ void logBootTelemetry() {
                   static_cast<unsigned>(gMesh->peerCount()),
                   static_cast<unsigned>(gMesh->messageCount()));
   }
-  Serial.printf("GPS:      %s (%lu baud)\n", gDiag.gps.detected ? "OK" : "NO_NMEA",
-                static_cast<unsigned long>(gDiag.gps.baudRate));
-  Serial.println("[LilyOS] Shell + SX1262 + Meshtastic & MeshCore engines ready");
+  if (gGps != nullptr) {
+    const auto& gcfg = gGps->config();
+    const auto& gsnap = gGps->snapshot();
+    Serial.printf("GPS:      %s (%lu baud) det=%d en=%d fix=%uD sats=%u/%u nmea=%lu utc=%02u:%02u:%02u\n",
+                  gGps->chipName(), static_cast<unsigned long>(gGps->baudRate()),
+                  gGps->isDetected() ? 1 : 0, gcfg.enabled ? 1 : 0,
+                  static_cast<unsigned>(gsnap.fixMode), static_cast<unsigned>(gsnap.satsUsed),
+                  static_cast<unsigned>(gsnap.satCount),
+                  static_cast<unsigned long>(gsnap.sentenceCount),
+                  static_cast<unsigned>(gsnap.utcHour), static_cast<unsigned>(gsnap.utcMin),
+                  static_cast<unsigned>(gsnap.utcSec));
+  } else {
+    Serial.printf("GPS:      %s (%lu baud)\n", gDiag.gps.detected ? "OK" : "NO_NMEA",
+                  static_cast<unsigned long>(gDiag.gps.baudRate));
+  }
+  Serial.println("[LilyOS] Shell + SX1262 + Mesh + GNSS engines ready");
   Serial.println("========================================");
 }
 
@@ -203,19 +274,9 @@ void syncStateFromHardware() {
 
   st.gpsDetected = gDiag.gps.detected;
   st.gpsBaud = gDiag.gps.baudRate;
-  st.gpsOn = gDiag.gps.detected;
-
-  if (gDiag.gps.detected && std::strncmp(gDiag.gps.sampleSentence + 3, "RMC,", 4) == 0) {
-    const char* p = gDiag.gps.sampleSentence + 7;
-    if (p[0] >= '0' && p[0] <= '2' && p[1] >= '0' && p[1] <= '9' && p[2] >= '0' && p[2] <= '5' &&
-        p[3] >= '0' && p[3] <= '9') {
-      snprintf(st.clockStr, sizeof(st.clockStr), "%c%c:%c%c", p[0], p[1], p[2], p[3]);
-    }
-    const char* comma = std::strchr(p, ',');
-    if (comma != nullptr && comma[1] == 'A') {
-      st.gpsFix = true;
-      st.gpsSats = 8;
-    }
+  st.gpsOn = (gGps != nullptr) ? gGps->config().enabled : gDiag.gps.detected;
+  if (gGps != nullptr) {
+    syncGpsToShell(false);
   }
 }
 
@@ -241,6 +302,15 @@ void setup() {
     gMesh->setIncomingCallback(onMeshIncoming, nullptr);
   }
 
+  gGps = new lily::gps::GpsService();
+  if (gGps != nullptr) {
+    gGps->init(gBsp, gDiag.gps.baudRate, gDiag.gps.detected);
+    gGps->setBroadcastCallback(onGpsBroadcast, nullptr);
+    if (gMesh != nullptr) {
+      gMesh->setPositionProvider(lily::gps::GpsService::provideMeshPosition, gGps);
+    }
+  }
+
   const auto bridgeErr = gBridge.init(gBsp);
   if (bridgeErr != lily::core::Error::Ok) {
     Serial.printf("[E] LvglBridge init failed: %s\n", lily::core::errorToString(bridgeErr));
@@ -252,10 +322,14 @@ void setup() {
   if (gMesh != nullptr) {
     lily::mesh::registerMeshScreens(gShell, *gMesh, gRadio);
   }
+  if (gGps != nullptr) {
+    lily::gps::registerGpsScreens(gShell, *gGps);
+  }
 
   lily::ui::ShellHooks hooks{};
   hooks.onLoraEnabledChanged = onQuickLoraToggle;
   hooks.onListenOnlyChanged = onQuickListenOnlyToggle;
+  hooks.onGpsEnabledChanged = onQuickGpsToggle;
   gShell.setHooks(hooks);
 
   syncStateFromHardware();
@@ -281,6 +355,13 @@ void loop() {
   }
 
   gRadio.tick(now);
+  if (gGps != nullptr) {
+    gGps->tick(now);
+    if ((now - gLastGpsSyncMs) >= 1000U) {
+      gLastGpsSyncMs = now;
+      syncGpsToShell(true);
+    }
+  }
   if (gMesh != nullptr) {
     gMesh->tick(now);
     const uint16_t unread = gMesh->totalUnreadCount();
