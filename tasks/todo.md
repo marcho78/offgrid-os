@@ -33,13 +33,13 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Add `lvgl/lvgl@^9.2.2` to `platformio.ini` (ignored in `native`), configure `include/lv_conf.h` for ESP32-S3 320×240 RGB565, and generate crisp 4-bit anti-aliased SIL OFL **Inter** + **JetBrains Mono** bitmap fonts (`tnum` tabular numerals + UI glyphs `·`, `−`, `°`, `±`, `⌫`, `↵`) via `scripts/gen_fonts.sh`.
 
 **Acceptance criteria:**
-- [ ] `include/lv_conf.h` enables RGB565, custom tick, flex/grid layouts, and disables unused LVGL demos/extra widgets to keep Flash lean
-- [ ] `lib/ui_kit/src/fonts/` contains compiled Inter (`10, 11, 12, 13, 15, 20, 22, 30 px`) and JetBrains Mono (`11–12 px`) fonts with tabular numerals
-- [ ] `pio test -e native` and `pio run -e tdeck_plus` both succeed cleanly
+- [x] `include/lv_conf.h` enables RGB565, custom tick, flex/grid layouts, and disables unused LVGL demos/extra widgets to keep Flash lean
+- [x] `lib/ui_kit/src/fonts/` contains compiled Inter (`10, 11, 12, 13, 15, 20, 22, 30 px`) and JetBrains Mono (`11–12 px`) fonts with tabular numerals
+- [x] `pio test -e native` and `pio run -e tdeck_plus` both succeed cleanly
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Build succeeds: `pio run -e tdeck_plus`
+- [x] Tests pass: `pio test -e native`
+- [x] Build succeeds: `pio run -e tdeck_plus`
 
 **Dependencies:** Task 1
 

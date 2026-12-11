@@ -1,0 +1,9 @@
+{
+  "name": "ui_kit",
+  "version": "0.1.0",
+  "description": "LilyOS Apple+Material 3 LVGL 9 Design System and OS Shell",
+  "build": {
+    "includeDir": "include",
+    "srcDir": "src"
+  }
+}
