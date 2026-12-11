@@ -53,13 +53,13 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Implement the pixel-accurate **Radio Live** screen (`04_radio_live.html` — `Live | Config` segmented header, 30 px light frequency readout, SF/BW/CR chips, amber TX power bar, live RSSI/SNR bars, 60-point LVGL sparkline + dashed noise floor, live RX/CRC/TX counters, live StatusBar RX/TX pill, `Send test [T]` real TX) and **Raw LoRa Console (`[L]`)** (scrolling RX/TX log with RSSI/SNR + ASCII/hex + live composer to transmit raw LoRa text).
 
 **Acceptance criteria:**
-- [ ] Radio Live matches `04_radio_live.html` layout and updates RSSI/SNR/sparkline/counters and StatusBar live pill dynamically
-- [ ] Pressing `Send test [T]` transmits a real LoRa frame (or warns if Listen Only is enabled)
-- [ ] Raw LoRa Console logs TX/RX frames and transmits custom typed payloads over SX1262
-- [ ] `pio run -e tdeck_plus` compiles cleanly with zero warnings
+- [x] Radio Live matches `04_radio_live.html` layout and updates RSSI/SNR/sparkline/counters and StatusBar live pill dynamically
+- [x] Pressing `Send test [T]` transmits a real LoRa frame (or warns if Listen Only is enabled)
+- [x] Raw LoRa Console logs TX/RX frames and transmits custom typed payloads over SX1262
+- [x] `pio run -e tdeck_plus` compiles cleanly with zero warnings
 
 **Verification:**
-- [ ] Build succeeds: `pio run -e tdeck_plus`
+- [x] Build succeeds: `pio run -e tdeck_plus`
 
 **Files likely touched:**
 - `lib/radio_core/include/lily/radio/radio_screens.hpp`
