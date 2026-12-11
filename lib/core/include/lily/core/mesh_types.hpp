@@ -30,6 +30,7 @@ struct MeshPeer {
   uint8_t pubKey[32]{};     // Meshtastic X25519 pubKey or MeshCore Ed25519 pubKey
   bool hasPubKey = false;
   uint8_t pubHash = 0;      // pubKey[0] (MeshCore 1-byte src/dest hash)
+  uint8_t nodeRole = 0;     // MeshCore: 1=Chat, 2=Repeater, 3=RoomServer, 4=Sensor
   char shortName[8] = "";
   char longName[28] = "";
   float lastRssiDbm = -120.0f;

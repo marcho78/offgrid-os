@@ -83,11 +83,11 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Using red-green-refactor TDD, implement pure C++17 `meshcore_codec.hpp` covering MeshCore v1 packet header & route/transport framing, `#public` (`0x11`) & `#hashtag` (`SHA-256("#name")[0..15]`) key derivation, community hashtag auto-matcher for observed channel hashes, `GRP_TXT` (AES-128-ECB + 2 B HMAC-SHA256), signed Ed25519 `ADVERT` encode/verify, X25519 `TXT_MSG` DMs, and `ACK`.
 
 **Acceptance criteria:**
-- [ ] `test_meshcore_codec` verifies `#public` hash `0x11`, `#test` KDF `9cd8fcf22a47333b591d96a2b848b73f`, `GRP_TXT` Encrypt-then-MAC roundtrip & tampered-MAC rejection, `ADVERT` Ed25519 sign/verify, `TXT_MSG` X25519 DM roundtrip, and hashtag hint matching
-- [ ] `pio test -e native` passes all tests with zero warnings
+- [x] `test_meshcore_codec` verifies `#public` hash `0x11`, `#test` KDF `9cd8fcf22a47333b591d96a2b848b73f`, `GRP_TXT` Encrypt-then-MAC roundtrip & tampered-MAC rejection, `ADVERT` Ed25519 sign/verify, `TXT_MSG` X25519 DM roundtrip, and hashtag hint matching
+- [x] `pio test -e native` passes all tests with zero warnings
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
+- [x] Tests pass: `pio test -e native` (56/56 passed)
 
 **Files likely touched:**
 - `lib/core/include/lily/core/meshcore_codec.hpp`
