@@ -17,7 +17,7 @@ Approved module decomposition and dependency build order for **LilyOS** (LILYGO 
 `bsp` → `ui-kit` → (`radio-core`, `gps-service`, `audio-input`) → `mesh-protocols` → `connectivity` → `lua-apps`
 
 ## Module Spec Index
-- `SPEC-bsp.md` *(draft — awaiting review)*
+- `SPEC-bsp.md` *(approved)*
 - `SPEC-ui-kit.md` *(pending)*
 - `SPEC-radio-core.md` *(pending)*
 - `SPEC-gps-service.md` *(pending)*
