@@ -10,14 +10,14 @@ Priority order: **Wi-Fi & Bluetooth first (Tasks 1–2), then Offline Map Downlo
 **Description:** Create pure C++17 `lib/core/include/lily/core/connectivity_types.hpp` and comprehensive native unit tests `test/test_connectivity/test_connectivity.cpp`.
 
 **Acceptance criteria:**
-- [ ] `WifiConfig` NVS defaults, upsert (up to 4 saved SSIDs), forget, and sanitization tested
-- [ ] `asciiToHidReport` maps lowercase, uppercase, shifted symbols, digits, Enter/BS/Tab/Esc, and trackball arrows accurately
-- [ ] `estimateMapDownload`, `parseNominatimLatLon`, `parseLatLonInput`, and `applyDarkStreetFilterRgb565` verified
-- [ ] Safe file/note path helpers (`sanitizeNoteFilename`, `joinSafePath`, `isTextViewableExt`) reject traversal (`..`) and handle edge cases
-- [ ] `pio test -e native` passes all tests cleanly under `-Wall -Wextra -Werror`
+- [x] `WifiConfig` NVS defaults, upsert (up to 4 saved SSIDs), forget, and sanitization tested
+- [x] `asciiToHidReport` maps lowercase, uppercase, shifted symbols, digits, Enter/BS/Tab/Esc, and trackball arrows accurately
+- [x] `estimateMapDownload`, `parseNominatimLatLon`, `parseLatLonInput`, and `applyDarkStreetFilterRgb565` verified
+- [x] Safe file/note path helpers (`sanitizeNoteFilename`, `joinSafePath`, `isTextViewableExt`) reject traversal (`..`) and handle edge cases
+- [x] `pio test -e native` passes all tests cleanly under `-Wall -Wextra -Werror`
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
+- [x] Tests pass: `pio test -e native` (test_connectivity 4/4 passed)
 
 ---
 
