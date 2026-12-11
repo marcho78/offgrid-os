@@ -9,11 +9,11 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Using red-green-refactor TDD, implement pure C++17 `gps_types.hpp` and `nmea_parser.hpp` in `lib/core` covering NMEA checksum verification, multi-constellation `RMC`/`GGA`/`GSA`/`GSV` parsing (`GPS`, `Galileo`, `GLONASS`, `BeiDou`), `usedInFix` cross-referencing, UTC epoch conversion, `Decimal`/`DDM`/`DMS` formatting, ~1 km privacy fuzzing, Metric/Imperial conversion, polar sky-plot math, and UBX-CFG-VALSET / UBX-RXM-PMREQ packet builders.
 
 **Acceptance criteria:**
-- [ ] `test_nmea_parser` verifies real MIA-M10Q `GNRMC`, `GNGGA`, `GNGSA`, `GPGSV`/`GAGSV`/`GLGSV`/`GBGSV` parsing, bad-checksum rejection, `usedInFix` tagging, UTC epoch math, coordinate formats, privacy fuzzing, polar projection, and UBX Fletcher-8 checksums
-- [ ] `pio test -e native` passes all existing 56 + new test cases with zero warnings (`-Wall -Wextra -Werror`)
+- [x] `test_nmea_parser` verifies real MIA-M10Q `GNRMC`, `GNGGA`, `GNGSA`, `GPGSV`/`GAGSV`/`GLGSV`/`GBGSV` parsing, bad-checksum rejection, `usedInFix` tagging, UTC epoch math, coordinate formats, privacy fuzzing, polar projection, and UBX Fletcher-8 checksums
+- [x] `pio test -e native` passes all existing 56 + new test cases with zero warnings (`-Wall -Wextra -Werror`)
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
+- [x] Tests pass: `pio test -e native` (60/60 passed)
 
 **Files likely touched:**
 - `lib/core/include/lily/core/gps_types.hpp`
