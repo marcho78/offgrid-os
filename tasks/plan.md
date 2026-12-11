@@ -1,17 +1,21 @@
-# Implementation Plan: `gps-service` (Module 5)
+# Implementation Plan: `audio-input` (Module 6)
 
 ## Architecture Summary
-- **`lib/core/include/lily/core/gps_types.hpp`**: Portable `GnssConstellation`, `GpsFixMode`, `GpsPowerMode`, `CoordFormat`, `GpsConfig`, `SatelliteInfo`, `GpsSnapshot`, `sanitizeGpsConfig()`, `defaultGpsConfig()`, coordinate formatters (`Decimal` / `DDM` / `DMS`), privacy fuzzing (~1.1 km grid), Metric/Imperial formatters, and polar sky-plot projection.
-- **`lib/core/include/lily/core/nmea_parser.hpp`**: Pure C++17 zero-allocation NMEA-0183 parser (`RMC`, `GGA`, `GSA`, `GSV`) supporting multi-constellation talker IDs (`$GP`, `$GA`, `$GL`, `$GB`/`$BD`, `$GN`), XOR checksum validation, UTC epoch calculation, `GSA` active-PRN cross-referencing into `SatelliteInfo::usedInFix`, and **u-blox M10 UBX** frame builder (`UBX-CFG-VALSET` for constellations & measurement period, `UBX-RXM-PMREQ` for software sleep/wake).
-- **`lib/gps_service`**:
-  - `GpsService`: Continuous non-blocking `Serial1` (`GPIO 44 RX / GPIO 43 TX`) reader using BSP-detected baud (`38400` MIA-M10Q / `9600` L76K), NVS `"gps_v1"` config persistence, UBX hardware command sender, periodic mesh position broadcaster, and `PositionProviderFn` bridge into `MeshService`.
-  - `gps_screens.cpp`: Pixel-accurate `GpsScreen` (`06_gps.html` with PSRAM-backed 144×144 4-constellation polar Sky Plot + 6-row readout card + `Send position [P]`) and `GpsSettingsScreen` (`07_gps_settings.html` with receiver, constellations, power mode, rate, location sharing, coordinate format, units, clock sync, and timezone).
-- **Mesh & Shell Integration**:
-  - Add `MeshService::sendPosition()` (encodes Meshtastic `POSITION_APP` protobuf packet OR MeshCore signed `ADVERT` with GPS coordinates, respecting `listenOnly`).
-  - Add `ShellHooks::onGpsEnabledChanged` so Quick Controls' **GPS** pill toggles `GpsService::setEnabled(on)` live.
-  - Wire `GpsService` in `src/main.cpp` (heap-allocated so `loopTask` stack headroom remains ≥ 7.5 KB), syncing Status Bar clock (`HH:MM`), fix icon, and satellite count live.
+Module 6 activates the LILYGO T-Deck Plus's speaker (`MAX98357A` I2S0), on-demand microphone (`ES7210` I2C `0x40` + I2S1), and full physical keyboard & trackball tuning UI while keeping `loopTask` non-blocking and `GPIO 0` untouched:
+
+1. **Portable DSP & WAV Layer (`lib/core/include/lily/core/audio_synth.hpp`):**
+   - Pure C++17 `AudioConfig` (`msgTone`, `channelTone`, `quietStartHour`, `quietEndHour`, `keyRepeatPreset`, `symbolLock`).
+   - Logarithmic volume Q15 gain curve (`volumePctToGainQ15`), overnight-safe `isInQuietHours`, enveloped multi-note `ToneSynthesizer` (16 kHz 16-bit PCM with smooth attack/release ramps — zero DC pop), RIFF PCM WAV header parser/writer (`parseWavHeader`, `writeWavHeader`), and peak/RMS VU level meter (`computeVuLevelPct`).
+2. **Real-Time Audio Runtime (`lib/audio_input`):**
+   - `AudioService` drives `MAX98357A` (`GPIO 5 WS / GPIO 7 BCK / GPIO 6 DOUT`) over ESP-IDF `driver/i2s_std.h` on **I2S0** via a dedicated Core 0 FreeRTOS playback task (`4 KB` stack) fed by a command queue — never blocking LVGL!
+   - Streams SD `.wav` files (`/memos/`, `/sounds/`) in 2 KB chunks, holding `bsp::SpiGuard` strictly during each SD read.
+   - On-demand `ES7210` ADC driver (`I2C 0x40` + **I2S1** `GPIO 48/47/21/14`): powers on and installs I2S1 RX only while actively recording a voice memo to `/memos/memo_NNNN.wav`, then finalizes the 44-byte WAV header and puts `ES7210` back to low-power standby.
+3. **Apple + Material 3 Screens (`lib/audio_input/src/audio_screens.cpp`):**
+   - `SoundScreen` (`08_sound.html` 1:1): `VerticalVolumePill`, live-previewable `Message tone` & `Channel tone` pickers, `Key clicks`, `Quiet hours`, pink `Play test tone` pill, and `Memos` header button.
+   - `VoiceMemosScreen` (`ScreenId::VoiceMemos`): live VU meter, `Record [R]` / `Stop`, scrollable `/memos/*.wav` & `/sounds/*.wav` player/manager.
+   - `KeyboardTrackballScreen` (`11_keyboard_trackball.html` 1:1): live `Test area` (`Last key` keycap + `0xXX` mono hex readout + real `lv_textarea`), live ESP32-C3 backlight slider & timeout, typing switches, and live trackball speed/accel/hold tuning.
 
 ## Task Breakdown
-1. **Task 1 (TDD):** Portable `gps_types.hpp` + `nmea_parser.hpp` (NMEA-0183 + UBX + formatters + polar math) + `test_nmea_parser` Unity tests.
-2. **Task 2:** `lib/gps_service` (`GpsService` runtime, NVS store, UBX commands) + `MeshService::sendPosition()` + `ShellHooks::onGpsEnabledChanged`.
-3. **Task 3:** `GpsScreen` (PSRAM Sky Plot + live readouts + `Send position [P]`) & `GpsSettingsScreen`, wire in `src/main.cpp`, flash & verify live MIA-M10Q on T-Deck Plus.
+1. **Task 1 (TDD):** Portable `audio_synth.hpp` + `test_audio_synth` unit tests (`pio test -e native`, `-Wall -Wextra -Werror`).
+2. **Task 2:** `AudioService` runtime (`MAX98357A` I2S0 worker task, SD WAV streaming, on-demand `ES7210` I2S1 recorder, NVS `"audio_v1"`) + `ShellHooks::onSilentChanged` / `onKeyPressed` + `ScreenId::VoiceMemos`.
+3. **Task 3:** `SoundScreen`, `VoiceMemosScreen`, `KeyboardTrackballScreen`, full OS wiring in `src/main.cpp` (incoming mesh alerts, key clicks, Quick Controls Silent, GPS quiet-hours clock), flash & live hardware verification on `/dev/ttyACM0`.

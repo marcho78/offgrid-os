@@ -10,7 +10,7 @@ Approved module decomposition and dependency build order for **LilyOS** (LILYGO 
 | `mesh-protocols` | Real over-the-air Meshtastic & MeshCore engines (crypto, framing, `#public`/`#hashtag`/PSK channels, DMs, adverts, node discovery, optional GPS position hook) + Messages, Join Channel, Nodes & Conversation screens | `radio-core`, `ui-kit` |
 | `gps-service` | Auto-detected MIA-M10Q / L76K GNSS driver (NMEA + UBX/PAIR), UTC clock sync, 4-constellation polar Sky Plot, GPS & GPS Settings screens (wires live coordinates into `mesh-protocols`) | `bsp`, `ui-kit` |
 | `audio-input` | MAX98357A speaker tones/alerts & SD WAV/MP3 playback, on-demand ES7210 mic voice memos, Sound screen (vertical volume pill, tones, quiet hours), Keyboard & Trackball screen (live key tester, backlight timeout, typing/trackball tuning) | `bsp`, `ui-kit` |
-| `connectivity` | Wi-Fi scan/connect + NTP sync, BLE 5 scanner + BLE HID wireless keyboard, MicroSD Files & Notes, full Settings suite (Node identity, Display, Battery, Storage, About) | `bsp`, `ui-kit`, `radio-core`, `gps-service`, `audio-input` |
+| `connectivity` | Wi-Fi scan/connect + NTP sync + on-device Wi-Fi Offline Map Downloader (choose region/zoom/style straight to MicroSD `/maps/`), BLE 5 scanner + BLE HID wireless keyboard, MicroSD Files & Notes, full Settings suite (Node identity, Display, Battery, Storage, About) | `bsp`, `ui-kit`, `radio-core`, `gps-service`, `audio-input` |
 | `lua-apps` | Sandboxed Lua 5.4 app runtime loading `/apps/<name>/manifest.json` + `main.lua` from MicroSD, high-level LilyOS UI & safe hardware APIs, crash dialog, App Manager + starter example SD apps | `ui-kit`, `radio-core`, `gps-service`, `audio-input`, `connectivity` |
 
 ## Build Order (Acyclic DAG)
@@ -22,6 +22,6 @@ Approved module decomposition and dependency build order for **LilyOS** (LILYGO 
 - `SPEC-radio-core.md` *(done — verified on hardware)*
 - `SPEC-mesh-protocols.md` *(done — verified on hardware)*
 - `SPEC-gps-service.md` *(done — verified on hardware)*
-- `SPEC-audio-input.md` *(pending)*
+- `SPEC-audio-input.md` *(approved)*
 - `SPEC-connectivity.md` *(pending)*
 - `SPEC-lua-apps.md` *(pending)*
