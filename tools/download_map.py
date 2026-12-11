@@ -2,63 +2,64 @@
 """
 LilyOS Offline Map Tile Downloader
 ----------------------------------
-Downloads standard 256x256 Web Mercator XYZ tiles to a MicroSD card folder
-(/maps/<style>/{z}/{x}/{y}.jpg or .png) for use with LilyOS on LILYGO T-Deck Plus.
+Downloads free, no-API-key 256x256 Web Mercator XYZ tiles to a MicroSD card folder
+(/maps/<style>/{z}/{x}/{y}.jpg or .png) for LilyOS on LILYGO T-Deck Plus.
 
-Examples:
-  # Preview tile count & size for a 30 km radius around Los Angeles (Z8..Z14):
-  python3 tools/download_map.py --lat 34.0522 --lon -118.2437 --radius-km 30 --dry-run
-
-  # Download dark-mode map tiles directly to your mounted MicroSD card:
-  python3 tools/download_map.py --lat 34.0522 --lon -118.2437 --radius-km 30 \
-      --min-zoom 8 --max-zoom 14 --style dark --out /run/media/$USER/SDCARD/maps
-
-  # Download topographic hiking map for a bounding box:
-  python3 tools/download_map.py --bbox 33.6 -118.5 34.3 -117.6 \
-      --min-zoom 9 --max-zoom 14 --style topo --out ./maps
+Styles:
+  dark   - High-contrast Dark Mode Street Map (Esri Streets styled dark via ImageMagick;
+           falls back to Esri Dark Gray Canvas if ImageMagick is not installed)
+  street - Esri World Street Map (native JPEG, fast 12 ms decode on ESP32-S3)
+  topo   - Esri World Topo Map (contours, terrain & trails, native JPEG)
+  osm    - OpenStreetMap Standard
+  sat    - Esri World Imagery Satellite (native JPEG)
 """
 
 import argparse
+import hashlib
 import io
 import math
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
 
-try:
-    from PIL import Image  # Optional: enables fast compact JPEG conversion
-
-    HAS_PIL = True
-except ImportError:
-    HAS_PIL = False
+HAS_MAGICK = shutil.which("magick") is not None
 
 STYLES = {
     "dark": {
-        "url": "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-        "native_ext": "png",
-        "desc": "CartoDB Dark Matter (matches LilyOS dark theme)",
+        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+        "fallback_url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+        "ext": "jpg",
+        "dark_filter": True,
+        "desc": "Dark Mode Street Map (Esri Streets dark-styled JPEG)",
     },
-    "voyager": {
-        "url": "https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
-        "native_ext": "png",
-        "desc": "CartoDB Voyager (clean street map)",
+    "street": {
+        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+        "ext": "jpg",
+        "dark_filter": False,
+        "desc": "Esri World Street Map (native JPEG)",
+    },
+    "topo": {
+        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+        "ext": "jpg",
+        "dark_filter": False,
+        "desc": "Esri World Topo Map (terrain & trails, native JPEG)",
     },
     "osm": {
         "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-        "native_ext": "png",
-        "desc": "OpenStreetMap Standard",
-    },
-    "topo": {
-        "url": "https://a.tile.opentopomap.org/{z}/{x}/{y}.png",
-        "native_ext": "png",
-        "desc": "OpenTopoMap (contours & trails)",
+        "ext": "png",
+        "dark_filter": False,
+        "desc": "OpenStreetMap Standard (PNG)",
     },
     "sat": {
         "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-        "native_ext": "jpg",
-        "desc": "Esri World Imagery (satellite)",
+        "ext": "jpg",
+        "dark_filter": False,
+        "desc": "Esri World Imagery Satellite (native JPEG)",
     },
 }
 
@@ -107,17 +108,44 @@ def fetch_tile(url: str, timeout: float = 15.0) -> bytes:
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "LilyOS-OfflineMapDownloader/1.0 (LILYGO T-Deck Plus)",
-            "Accept": "image/png,image/jpeg,*/*",
+            "User-Agent": "LilyOS-TDeckPlus/0.5 (Offline handheld map tool)",
+            "Accept": "image/jpeg,image/png,*/*",
         },
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read()
 
 
+def apply_dark_style_jpeg(raw_jpg: bytes, quality: int = 80) -> bytes:
+    proc = subprocess.run(
+        [
+            "magick",
+            "jpg:-",
+            "-modulate",
+            "100,55,100",
+            "-negate",
+            "-modulate",
+            "85,120,0",
+            "-level",
+            "4%,96%",
+            "-sampling-factor",
+            "4:2:0",
+            "-strip",
+            "-quality",
+            str(quality),
+            "jpg:-",
+        ],
+        input=raw_jpg,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+    )
+    return proc.stdout
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Download offline slippy-map tiles for LilyOS MicroSD (/maps/<style>/z/x/y)."
+        description="Download free offline slippy-map tiles for LilyOS MicroSD (/maps/<style>/z/x/y)."
     )
     parser.add_argument("--lat", type=float, help="Center latitude (degrees)")
     parser.add_argument("--lon", type=float, help="Center longitude (degrees)")
@@ -129,7 +157,7 @@ def main() -> int:
         metavar=("MIN_LAT", "MIN_LON", "MAX_LAT", "MAX_LON"),
         help="Bounding box instead of --lat/--lon/--radius-km",
     )
-    parser.add_argument("--min-zoom", type=int, default=8, help="Min zoom level (default: 8)")
+    parser.add_argument("--min-zoom", type=int, default=4, help="Min zoom level (default: 4)")
     parser.add_argument("--max-zoom", type=int, default=14, help="Max zoom level (default: 14)")
     parser.add_argument(
         "--style",
@@ -143,18 +171,12 @@ def main() -> int:
         help="Destination /maps root folder (e.g. /run/media/$USER/SD/maps)",
     )
     parser.add_argument(
-        "--format",
-        choices=["auto", "jpg", "png"],
-        default="auto",
-        help="Saved tile format (auto uses fast JPEG if Pillow is installed, else native)",
-    )
-    parser.add_argument(
         "--delay-ms",
         type=int,
-        default=120,
-        help="Polite delay between requests in ms (default: 120)",
+        default=60,
+        help="Polite delay between requests in ms (default: 60)",
     )
-    parser.add_argument("--jpeg-quality", type=int, default=82, help="JPEG quality 1-95 (default: 82)")
+    parser.add_argument("--jpeg-quality", type=int, default=78, help="JPEG quality 1-95 (default: 78)")
     parser.add_argument("--dry-run", action="store_true", help="Show tile count & estimated size only")
 
     args = parser.parse_args()
@@ -170,22 +192,21 @@ def main() -> int:
         parser.error("Zoom must satisfy 2 <= min-zoom <= max-zoom <= 16")
 
     style_cfg = STYLES[args.style]
-    if args.format == "auto":
-        out_ext = "jpg" if (style_cfg["native_ext"] == "jpg" or HAS_PIL) else "png"
-    elif args.format == "jpg":
-        if style_cfg["native_ext"] != "jpg" and not HAS_PIL:
-            print("Note: Pillow not installed; saving native .png (LilyOS supports PNG directly).")
-            out_ext = "png"
-        else:
-            out_ext = "jpg"
-    else:
-        out_ext = "png"
+    use_dark_filter = bool(style_cfg.get("dark_filter")) and HAS_MAGICK
+    url_tpl = (
+        style_cfg["url"]
+        if (not style_cfg.get("dark_filter") or HAS_MAGICK)
+        else style_cfg["fallback_url"]
+    )
+    out_ext = style_cfg["ext"]
 
     tiles = collect_tiles(min_lat, min_lon, max_lat, max_lon, args.min_zoom, args.max_zoom)
-    est_kb = len(tiles) * (11 if out_ext == "jpg" else 16)
+    est_kb = len(tiles) * (10 if out_ext == "jpg" else 16)
     style_dir = os.path.join(args.out, args.style)
 
     print(f"Style:       {args.style} — {style_cfg['desc']}")
+    if style_cfg.get("dark_filter") and not HAS_MAGICK:
+        print("Note:        ImageMagick 'magick' not found; using Esri Dark Gray Canvas fallback.")
     print(f"Region:      lat [{min_lat:.4f}, {max_lat:.4f}], lon [{min_lon:.4f}, {max_lon:.4f}]")
     print(f"Zoom levels: Z{args.min_zoom}..Z{args.max_zoom}")
     print(f"Tiles:       {len(tiles):,} ({out_ext.upper()}, est. ~{est_kb / 1024.0:.1f} MB)")
@@ -199,6 +220,7 @@ def main() -> int:
     skipped = 0
     failed = 0
     consecutive_failures = 0
+    first_hashes: set[str] = set()
     t0 = time.monotonic()
 
     for idx, (z, x, y) in enumerate(tiles, start=1):
@@ -209,25 +231,27 @@ def main() -> int:
             continue
 
         os.makedirs(tile_dir, exist_ok=True)
-        url = style_cfg["url"].format(z=z, x=x, y=y)
+        url = url_tpl.format(z=z, x=x, y=y)
         try:
             raw = fetch_tile(url)
-            if out_ext == "jpg" and style_cfg["native_ext"] != "jpg" and HAS_PIL:
-                img = Image.open(io.BytesIO(raw)).convert("RGB")
-                buf = io.BytesIO()
-                img.save(buf, format="JPEG", quality=args.jpeg_quality, optimize=True)
-                raw = buf.getvalue()
-            elif out_ext == "png" and style_cfg["native_ext"] != "png" and HAS_PIL:
-                img = Image.open(io.BytesIO(raw)).convert("RGB")
-                buf = io.BytesIO()
-                img.save(buf, format="PNG", optimize=True)
-                raw = buf.getvalue()
+            if len(raw) < 200 or not (raw[:2] == b"\xff\xd8" or raw[:4] == b"\x89PNG"):
+                raise ValueError(f"unexpected tile payload ({len(raw)} bytes)")
+
+            if use_dark_filter:
+                raw = apply_dark_style_jpeg(raw, quality=args.jpeg_quality)
+
+            # Detect broken tile servers returning identical API-key error tiles
+            if downloaded < 12:
+                first_hashes.add(hashlib.md5(raw).hexdigest())
+                if downloaded == 11 and len(first_hashes) == 1:
+                    print("\nAborting: tile server returned 12 identical placeholder tiles (possible API key error).")
+                    return 1
 
             with open(tile_path, "wb") as f:
                 f.write(raw)
             downloaded += 1
             consecutive_failures = 0
-        except (urllib.error.URLError, OSError, ValueError) as exc:
+        except (urllib.error.URLError, OSError, ValueError, subprocess.CalledProcessError) as exc:
             failed += 1
             consecutive_failures += 1
             if failed <= 5:

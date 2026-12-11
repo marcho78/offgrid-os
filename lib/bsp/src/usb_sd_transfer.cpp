@@ -97,6 +97,40 @@ bool UsbSdTransfer::ensureParentDirsLocked(const char* path) {
   return true;
 }
 
+bool UsbSdTransfer::removeRecursiveLocked(const char* path) {
+  if (path == nullptr || path[0] != '/' || std::strlen(path) <= 1 ||
+      std::strstr(path, "..") != nullptr) {
+    return false;
+  }
+  if (!SD.exists(path)) return true;
+  File f = SD.open(path);
+  if (!f) return false;
+  if (!f.isDirectory()) {
+    f.close();
+    return SD.remove(path);
+  }
+  File child = f.openNextFile();
+  while (child) {
+    char childPath[160];
+    const char* cname = child.name();
+    if (cname[0] == '/') {
+      snprintf(childPath, sizeof(childPath), "%s", cname);
+    } else {
+      snprintf(childPath, sizeof(childPath), "%s/%s", path, cname);
+    }
+    const bool isDir = child.isDirectory();
+    child.close();
+    if (isDir) {
+      removeRecursiveLocked(childPath);
+    } else {
+      SD.remove(childPath);
+    }
+    child = f.openNextFile();
+  }
+  f.close();
+  return SD.rmdir(path);
+}
+
 void UsbSdTransfer::handleCommand() {
   if (bsp_ == nullptr) {
     Serial.println("ERR NOT_INIT");
@@ -117,6 +151,24 @@ void UsbSdTransfer::handleCommand() {
     }
     Serial.printf("GPS %d %ld %ld\n", info.hasFix ? 1 : 0, static_cast<long>(info.latE7),
                   static_cast<long>(info.lonE7));
+    return;
+  }
+
+  if (cmd == 'X' && hdr[1] == ' ') {
+    const char* path = hdr + 2;
+    if (!bsp_->storage().sdMounted() || path[0] != '/' || std::strlen(path) <= 1 ||
+        std::strstr(path, "..") != nullptr) {
+      Serial.println("ERR BAD_PATH");
+      return;
+    }
+    bool ok = false;
+    {
+      SpiGuard guard(bsp_->spi(), 500);
+      if (guard.acquired()) {
+        ok = removeRecursiveLocked(path);
+      }
+    }
+    Serial.println(ok ? "OK" : "ERR RM");
     return;
   }
 

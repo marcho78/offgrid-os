@@ -160,12 +160,14 @@ bool MapTileCache::decodeTileIntoSlot(size_t slot, bool isJpg, size_t rawLen) {
   lgfx::LGFX_Sprite spr;
   spr.setColorDepth(lgfx::color_depth_t::rgb565_nonswapped);
   spr.setBuffer(dst, 256, 256, 0);
-  spr.fillScreen(kDarkFallbackRgb565);
+  spr.fillScreen(0x0A0E10U);
 
   const bool ok = isJpg ? spr.drawJpg(rawBuf_, rawLen, 0, 0)
                         : spr.drawPng(rawBuf_, rawLen, 0, 0);
   if (ok) {
     ++tilesDecoded_;
+  } else {
+    Serial.printf("[MAP] decode fail jpg=%d len=%u\n", isJpg ? 1 : 0, static_cast<unsigned>(rawLen));
   }
   return ok;
 }

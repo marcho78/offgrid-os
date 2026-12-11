@@ -50,6 +50,14 @@ def query_gps(ser: serial.Serial) -> tuple[bool, float, float]:
     return (has_fix, lat, lon)
 
 
+def wipe_remote_dir(ser: serial.Serial, remote_path: str) -> bool:
+    ser.reset_input_buffer()
+    ser.write(f"\x02X {remote_path}\n".encode("utf-8"))
+    ser.flush()
+    resp = read_line_matching(ser, ("OK", "ERR "), timeout=30.0)
+    return resp == "OK"
+
+
 def remote_file_size(ser: serial.Serial, remote_path: str) -> int:
     ser.reset_input_buffer()
     ser.write(f"\x02S {remote_path}\n".encode("utf-8"))
@@ -109,6 +117,7 @@ def main() -> int:
     parser.add_argument("dst", nargs="?", help="Destination path on T-Deck SD (e.g. /maps)")
     parser.add_argument("--port", default="/dev/ttyACM0", help="Serial port (default: /dev/ttyACM0)")
     parser.add_argument("--query-gps", action="store_true", help="Print live GPS fix from T-Deck and exit")
+    parser.add_argument("--wipe", action="store_true", help="Recursively delete DST on SD before uploading")
     parser.add_argument("--force", action="store_true", help="Overwrite files even if same size exists")
     args = parser.parse_args()
 
@@ -126,6 +135,11 @@ def main() -> int:
 
         dst_root = args.dst if args.dst.startswith("/") else "/" + args.dst
         dst_root = dst_root.rstrip("/")
+
+        if args.wipe:
+            print(f"Wiping {dst_root} on T-Deck SD...")
+            if not wipe_remote_dir(ser, dst_root):
+                print(f"Warning: wipe of {dst_root} returned error (may not exist yet).")
 
         files: list[tuple[str, str]] = []
         if os.path.isfile(args.src):

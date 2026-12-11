@@ -34,6 +34,7 @@ class UsbSdTransfer {
   bool readExact(uint8_t* out, size_t len, uint32_t timeoutMs);
   static uint32_t crc32(const uint8_t* data, size_t len);
   static bool ensureParentDirsLocked(const char* path);
+  static bool removeRecursiveLocked(const char* path);
 
   Bsp* bsp_ = nullptr;
   UsbGpsQueryFn gpsFn_ = nullptr;

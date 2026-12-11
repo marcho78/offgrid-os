@@ -437,11 +437,11 @@ class GpsMapScreen final : public ui::IScreen {
 
   bool onShortcutKey(char ch, ui::ScreenManager& mgr) override {
     mgr_ = &mgr;
-    if (ch == '+' || ch == '=') {
+    if (ch == '+' || ch == '=' || ch == 'i' || ch == 'I') {
       adjustZoom(+1);
       return true;
     }
-    if (ch == '-' || ch == '_') {
+    if (ch == '-' || ch == '_' || ch == 'o' || ch == 'O') {
       adjustZoom(-1);
       return true;
     }
@@ -527,7 +527,7 @@ class GpsMapScreen final : public ui::IScreen {
     if (next > 16) next = 16;
     if (static_cast<uint8_t>(next) != zoom_) {
       zoom_ = static_cast<uint8_t>(next);
-      dirty_ = true;
+      renderAll();
     }
   }
 
@@ -541,7 +541,7 @@ class GpsMapScreen final : public ui::IScreen {
     } else if (mgr_ != nullptr) {
       mgr_->showToast("Waiting for GPS fix", ui::ToastTone::Warn, 1600);
     }
-    dirty_ = true;
+    renderAll();
   }
 
   void cycleStyle() {
@@ -555,7 +555,7 @@ class GpsMapScreen final : public ui::IScreen {
       return;
     }
     styleIdx_ = static_cast<uint8_t>((styleIdx_ + 1U) % tileCache_->styleCount());
-    dirty_ = true;
+    renderAll();
   }
 
   void cycleNodeFocus() {
@@ -576,7 +576,7 @@ class GpsMapScreen final : public ui::IScreen {
     followGps_ = false;
     viewLat_ = static_cast<double>(nodes_[focusedNodeIdx_].latE7) / 1e7;
     viewLon_ = static_cast<double>(nodes_[focusedNodeIdx_].lonE7) / 1e7;
-    dirty_ = true;
+    renderAll();
   }
 
   void refreshNodesList() {
