@@ -9,14 +9,14 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Vendor official MIT-licensed Lua 5.4.7 C sources into `lib/lua_vm/` (shared by `tdeck_plus` and `native`), implement portable `lib/core/include/lily/core/lua_app_types.hpp` (manifest schema & parser, permission flags, jailed path resolver, memory budget tracker, RGB565 2D canvas rasterizer + 5×7 font), and prove sandbox safety (blocked globals, OOM cap, instruction watchdog, error reporting) via `test/test_lua_apps/test_lua_apps.cpp`.
 
 **Acceptance criteria:**
-- [ ] Official Lua 5.4.7 compiles cleanly in both `env:native` and `env:tdeck_plus` (`lib/lua_vm`)
-- [ ] `parseLuaManifestJson` validates required fields, slugs, safe relative `entry`, `api == 1`, icon enum, and permission bitmask
-- [ ] `resolveAppReadPath` & `resolveAppDataPath` reject `..`, leading `/`, `\`, and overlong paths
-- [ ] `CanvasRgb565` draws clipped pixels/lines/rects/round-rects/circles/5×7 text safely
-- [ ] Real Lua 5.4.7 VM native tests confirm blocked globals, `256 KB` memory-cap recovery, infinite-loop watchdog abort, and syntax/runtime error diagnostics
+- [x] Official Lua 5.4.7 compiles cleanly in both `env:native` and `env:tdeck_plus` (`lib/lua_vm`)
+- [x] `parseLuaManifestJson` validates required fields, slugs, safe relative `entry`, `api == 1`, icon enum, and permission bitmask
+- [x] `resolveAppReadPath` & `resolveAppDataPath` reject `..`, leading `/`, `\`, and overlong paths
+- [x] `CanvasRgb565` draws clipped pixels/lines/rects/round-rects/circles/5×7 text safely
+- [x] Real Lua 5.4.7 VM native tests confirm blocked globals, `256 KB` memory-cap recovery, infinite-loop watchdog abort, and syntax/runtime error diagnostics
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native` (100% green under `-Wall -Wextra -Werror`)
+- [x] Tests pass: `pio test -e native` (81/81 green under `-Wall -Wextra -Werror`)
 
 **Dependencies:** None
 

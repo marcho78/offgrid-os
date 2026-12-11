@@ -1,0 +1,26 @@
+{
+  "name": "lua_vm",
+  "version": "5.4.7",
+  "description": "Vendored Lua 5.4.7 core VM (MIT) with unsafe OS/IO/package/debug libs stripped for LilyOS sandboxing",
+  "license": "MIT",
+  "build": {
+    "includeDir": "src",
+    "srcDir": "src",
+    "srcFilter": [
+      "+<*.c>",
+      "-<lua.c>",
+      "-<luac.c>",
+      "-<linit.c>",
+      "-<liolib.c>",
+      "-<loadlib.c>",
+      "-<ldblib.c>",
+      "-<loslib.c>"
+    ],
+    "unflags": [
+      "-Werror"
+    ],
+    "flags": [
+      "-w"
+    ]
+  }
+}
