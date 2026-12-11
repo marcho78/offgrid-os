@@ -1,0 +1,9 @@
+{
+  "name": "core",
+  "version": "0.1.0",
+  "description": "Portable host-testable core primitives for LilyOS",
+  "build": {
+    "includeDir": "include",
+    "srcDir": "src"
+  }
+}

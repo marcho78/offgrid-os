@@ -34,13 +34,13 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Using red-green-refactor TDD, implement the portable core contracts in `lib/core`: uniform `Error`/`Result<T>`, fixed-capacity `EventBus` with pub/sub and typed `OsEvent` payloads, and `SettingsModel` with schema versioning, defaults, and range validation/clamping.
 
 **Acceptance criteria:**
-- [ ] `Result<T>` and `Error` cover all documented failure modes with zero dynamic allocation
-- [ ] `EventBus` delivers published events to subscribed listeners, supports safe unsubscription, and handles full-queue overflow deterministically
-- [ ] `SettingsModel` provides valid LilyOS defaults and clamps out-of-range brightness, timeouts, trackball speed, and node name lengths
+- [x] `Result<T>` and `Error` cover all documented failure modes with zero dynamic allocation
+- [x] `EventBus` delivers published events to subscribed listeners, supports safe unsubscription, and handles full-queue overflow deterministically
+- [x] `SettingsModel` provides valid LilyOS defaults and clamps out-of-range brightness, timeouts, trackball speed, and node name lengths
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native -f test_event_bus` and `pio test -e native -f test_settings_model`
-- [ ] Full native suite & target build succeed: `pio test -e native && pio run -e tdeck_plus`
+- [x] Tests pass: `pio test -e native -f test_event_bus` and `pio test -e native -f test_settings_model`
+- [x] Full native suite & target build succeed: `pio test -e native && pio run -e tdeck_plus`
 
 **Dependencies:** Task 1
 
