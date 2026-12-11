@@ -18,6 +18,7 @@ enum class ScreenId : uint8_t {
   GpsMap,
   GpsSettings,
   Sound,
+  VoiceMemos,
   Apps,
   Settings,
   KeyboardSettings,

@@ -22,6 +22,10 @@ struct ShellHooks {
   void* radioCtx = nullptr;
   void (*onGpsEnabledChanged)(bool enabled, void* ctx) = nullptr;
   void* gpsCtx = nullptr;
+  void (*onSilentChanged)(bool silent, void* ctx) = nullptr;
+  void (*onVolumeChanged)(uint8_t volumePct, void* ctx) = nullptr;
+  void (*onKeyPressed)(uint8_t ascii, void* ctx) = nullptr;
+  void* audioCtx = nullptr;
 };
 
 struct ShellState {
@@ -66,6 +70,7 @@ class IScreen {
     (void)mgr;
     return false;
   }
+  virtual void onRawKeyObserved(uint8_t ascii) { (void)ascii; }
   virtual bool onTrackball(core::TrackballAction action, uint8_t steps, ScreenManager& mgr) {
     (void)action;
     (void)steps;

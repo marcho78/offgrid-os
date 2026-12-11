@@ -1,0 +1,10 @@
+{
+  "name": "audio_input",
+  "version": "0.1.0",
+  "description": "LilyOS MAX98357A speaker audio engine, on-demand ES7210 voice memo recorder, Sound & Keyboard/Trackball UI",
+  "dependencies": {
+    "core": "*",
+    "bsp": "*",
+    "ui_kit": "*"
+  }
+}

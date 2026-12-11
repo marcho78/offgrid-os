@@ -26,13 +26,13 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Create `lib/audio_input` (`library.json`, `audio_service.hpp`, `audio_service.cpp`) with Core 0 FreeRTOS I2S0 playback task, lock-minimal SD WAV streaming, on-demand `ES7210` I²C `0x40` + I2S1 WAV voice memo recorder, NVS `"audio_v1"` persistence; add `ScreenId::VoiceMemos`, `ShellHooks::onSilentChanged`, and `ShellHooks::onKeyPressed`.
 
 **Acceptance criteria:**
-- [ ] `AudioService` compiles cleanly on ESP32-S3 with ESP-IDF `driver/i2s_std.h` (`I2S0` TX + on-demand `I2S1` RX), never blocks LVGL, and enforces `SpiGuard`/`I2cGuard` discipline
-- [ ] Quick Controls Silent toggle and physical keystroke hook invoke `ShellHooks` cleanly
-- [ ] `pio test -e native` and `pio run -e tdeck_plus` pass cleanly with zero warnings in project code
+- [x] `AudioService` compiles cleanly on ESP32-S3 with ESP-IDF `driver/i2s_std.h` (`I2S0` TX + on-demand `I2S1` RX), never blocks LVGL, and enforces `SpiGuard`/`I2cGuard` discipline
+- [x] Quick Controls Silent toggle and physical keystroke hook invoke `ShellHooks` cleanly
+- [x] `pio test -e native` and `pio run -e tdeck_plus` pass cleanly with zero warnings in project code
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Build succeeds: `pio run -e tdeck_plus`
+- [x] Tests pass: `pio test -e native` (69/69 passed)
+- [x] Build succeeds: `pio run -e tdeck_plus` (RAM 11.9%, Flash 17.0%, zero project warnings)
 
 **Files likely touched:**
 - `platformio.ini`

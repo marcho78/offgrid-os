@@ -441,6 +441,12 @@ void ScreenManager::onStatusBarPullDown() {
 }
 
 bool ScreenManager::onRawKey(uint8_t ascii, bool focusedIsTextArea) {
+  if (hooks_.onKeyPressed != nullptr) {
+    hooks_.onKeyPressed(ascii, hooks_.audioCtx);
+  }
+  if (activeScreen_ != nullptr) {
+    activeScreen_->onRawKeyObserved(ascii);
+  }
   if (pendingNav_ != PendingNavKind::None) {
     return true;
   }

@@ -51,6 +51,9 @@ const CatalogMeta kSearchMeta[] = {
     {{core::ScreenId::Sound, "Sound", "volume speaker tone quiet hours mute audio", "App"},
      &lily_icon_sound,
      colors::kHueSound},
+    {{core::ScreenId::VoiceMemos, "Voice Memos", "record microphone wav audio playback es7210 memo", "App"},
+     &lily_icon_sound,
+     colors::kHueSound},
     {{core::ScreenId::Apps, "Apps", "lua sd card library utilities launcher", "App"},
      &lily_icon_apps,
      colors::kHueApps},
@@ -424,6 +427,9 @@ void QuickControlsOverlay::toggleByIndex(size_t idx) {
       break;
     case 5:
       st.silent = !st.silent;
+      if (mgr_->hooks().onSilentChanged != nullptr) {
+        mgr_->hooks().onSilentChanged(st.silent, mgr_->hooks().audioCtx);
+      }
       break;
     default:
       break;
@@ -587,6 +593,9 @@ void QuickControlsOverlay::onVolumeChange(int32_t val, void* ctx) {
   }
   const uint8_t pct = static_cast<uint8_t>(val < 0 ? 0 : (val > 100 ? 100 : val));
   self->mgr_->bsp().settings().volumePct = pct;
+  if (self->mgr_->hooks().onVolumeChanged != nullptr) {
+    self->mgr_->hooks().onVolumeChanged(pct, self->mgr_->hooks().audioCtx);
+  }
   self->dirtySettings_ = true;
 }
 
