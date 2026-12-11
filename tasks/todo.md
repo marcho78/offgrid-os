@@ -1,155 +1,111 @@
-# Task List: `ui-kit` (Module 2)
+# Task List: `radio-core` (Module 3)
 
 Commit discipline: **Implement → Test → Verify → Commit on `main` → Next task.**
 
 ---
 
-## Task 1: `lib/core` ScreenStack & SearchIndex (TDD)
+## Task 1: Portable Radio Models, 21 Regions, Presets & Link-Budget Math (TDD)
 
-**Description:** Using red-green-refactor TDD, implement portable navigation stack state (`screen_stack.hpp` with per-level focus index save/restore, duplicate-top guard, home reset) and universal search matcher (`search_index.hpp` with case-insensitive prefix > substring ranking across apps, settings, and actions).
+**Description:** Using red-green-refactor TDD, implement pure C++17 `radio_types.hpp`, `radio_regions.hpp` (all 21 regions, Meshtastic slot hash & 9 presets, MeshCore 5 regional presets, Raw LoRa quick presets), and `link_budget.hpp` (Semtech SX1262 airtime, bitrate, sensitivity, link budget, auto-LDRO) in `lib/core`, covered by Unity native tests.
 
 **Acceptance criteria:**
-- [x] `ScreenStack` tracks push/pop depth up to capacity, restores saved focus indices on pop, guards against duplicate consecutive screens, and supports `goHome()`
-- [x] `SearchIndex` matches case-insensitively across title & keywords, ranks prefix matches ahead of substring matches, and handles empty/no-match queries cleanly
-- [x] `pio test -e native` passes all existing + new test suites with zero warnings
+- [ ] `computeLinkBudget()` matches Semtech SX1262 / `05_radio_config.html` formulas for SF5–SF12 and BW 62.5/125/250/500 kHz including auto-LDRO
+- [ ] All 21 regions, Meshtastic slot-to-MHz calculation (`US` LongFast = `906.875 MHz`, `EU_868` = `869.525 MHz`), MeshCore presets (`910.525`, `869.618`, `915.800`), sync words (`0x2B` vs `0x12`), config sanitization, and staged diff counter verified by unit tests
+- [ ] `pio test -e native` passes all existing 31 + new test suites with zero warnings
 
 **Verification:**
-- [x] Tests pass: `pio test -e native`
-
-**Dependencies:** None
+- [ ] Tests pass: `pio test -e native`
 
 **Files likely touched:**
-- `lib/core/include/lily/core/screen_stack.hpp`
-- `lib/core/include/lily/core/search_index.hpp`
-- `test/test_screen_stack/test_screen_stack.cpp`
-- `test/test_search_index/test_search_index.cpp`
-
-**Estimated scope:** Small (4 files)
+- `lib/core/include/lily/core/radio_types.hpp`
+- `lib/core/include/lily/core/radio_regions.hpp`
+- `lib/core/include/lily/core/link_budget.hpp`
+- `test/test_link_budget/test_link_budget.cpp`
+- `test/test_radio_regions/test_radio_regions.cpp`
 
 ---
 
-## Task 2: LVGL 9 configuration & Inter / JetBrains Mono bitmap fonts
+## Task 2: `RadioLib` + `SpiGuard`-Locked `LilyRadioHal` & `RadioService`
 
-**Description:** Add `lvgl/lvgl@^9.2.2` to `platformio.ini` (ignored in `native`), configure `include/lv_conf.h` for ESP32-S3 320×240 RGB565, and generate crisp 4-bit anti-aliased SIL OFL **Inter** + **JetBrains Mono** bitmap fonts (`tnum` tabular numerals + UI glyphs `·`, `−`, `°`, `±`, `⌫`, `↵`) via `scripts/gen_fonts.sh`.
+**Description:** Add `jgromes/RadioLib@^7.1.2` to `[env:tdeck_plus]`, add `ScreenId::RadioConsole` + `ShellState` RF fields & Quick Controls hardware hook callback, and implement `lib/radio_core` (`LilyRadioHal`, `RadioService` with 1.8 V TCXO, DIO2 RF switch, 140 mA OCP, NVS `"radio_v1"`, DIO1 non-blocking RX/TX, 60-sample RSSI sparkline buffer, 24-packet log, `listenOnly` guard, `setEnabled` sleep/wake).
 
 **Acceptance criteria:**
-- [x] `include/lv_conf.h` enables RGB565, custom tick, flex/grid layouts, and disables unused LVGL demos/extra widgets to keep Flash lean
-- [x] `lib/ui_kit/src/fonts/` contains compiled Inter (`10, 11, 12, 13, 15, 20, 22, 30 px`) and JetBrains Mono (`11–12 px`) fonts with tabular numerals
-- [x] `pio test -e native` and `pio run -e tdeck_plus` both succeed cleanly
+- [ ] Every SX1262 SPI transfer locks `bsp::SpiBus` mutex cleanly via `LilyRadioHal`
+- [ ] `RadioService` never blocks LVGL on TX, enforces `listenOnly` in hardware HAL, and persists `RadioConfig` to NVS `"radio_v1"`
+- [ ] `pio test -e native` and `pio run -e tdeck_plus` both succeed with zero warnings
 
 **Verification:**
-- [x] Tests pass: `pio test -e native`
-- [x] Build succeeds: `pio run -e tdeck_plus`
-
-**Dependencies:** Task 1
+- [ ] Tests pass: `pio test -e native`
+- [ ] Build succeeds: `pio run -e tdeck_plus`
 
 **Files likely touched:**
 - `platformio.ini`
-- `include/lv_conf.h`
-- `scripts/gen_fonts.sh`
-- `lib/ui_kit/library.json`
-- `lib/ui_kit/src/fonts/*.c`
-
-**Estimated scope:** Medium (5+ generated font C files)
+- `lib/core/include/lily/core/screen_stack.hpp`
+- `lib/ui_kit/include/lily/ui/screen.hpp` & `src/overlays.cpp`
+- `lib/radio_core/library.json`
+- `lib/radio_core/include/lily/radio/radio_hal.hpp` & `src/radio_hal.cpp`
+- `lib/radio_core/include/lily/radio/radio_service.hpp` & `src/radio_service.cpp`
 
 ---
 
-## Task 3: Theme tokens, crisp UI icons & LVGL↔BSP Bridge
+## Task 3: Radio Live RX/TX Screen & Raw LoRa Console
 
-**Description:** Implement `theme.hpp/.cpp` (exact Apple+Material color palette, reusable LVGL styles, font accessors), `icons.hpp/.cpp` (crisp monochrome icons matching the concept's SVG glyphs), and `lvgl_bridge.hpp/.cpp` (connecting `bsp::Display`, `Touch`, `Trackball`, and `Keyboard` to LVGL 9 display + pointer + keypad input devices).
+**Description:** Implement the pixel-accurate **Radio Live** screen (`04_radio_live.html` — `Live | Config` segmented header, 30 px light frequency readout, SF/BW/CR chips, amber TX power bar, live RSSI/SNR bars, 60-point LVGL sparkline + dashed noise floor, live RX/CRC/TX counters, live StatusBar RX/TX pill, `Send test [T]` real TX) and **Raw LoRa Console (`[L]`)** (scrolling RX/TX log with RSSI/SNR + ASCII/hex + live composer to transmit raw LoRa text).
 
 **Acceptance criteria:**
-- [x] All design tokens from `docs/design-tokens.md` are exposed centrally via `lily::ui::colors` and `lily::ui::Theme`
-- [x] `LvglBridge` drives LVGL 9 flush via `bsp::Display::flushRect()` with double-buffered partial SRAM buffers and routes touch, trackball, and keyboard cleanly
-- [x] `pio run -e tdeck_plus` compiles cleanly with zero warnings
+- [ ] Radio Live matches `04_radio_live.html` layout and updates RSSI/SNR/sparkline/counters and StatusBar live pill dynamically
+- [ ] Pressing `Send test [T]` transmits a real LoRa frame (or warns if Listen Only is enabled)
+- [ ] Raw LoRa Console logs TX/RX frames and transmits custom typed payloads over SX1262
+- [ ] `pio run -e tdeck_plus` compiles cleanly with zero warnings
 
 **Verification:**
-- [x] Tests pass: `pio test -e native`
-- [x] Build succeeds: `pio run -e tdeck_plus`
-
-**Dependencies:** Task 2
+- [ ] Build succeeds: `pio run -e tdeck_plus`
 
 **Files likely touched:**
-- `lib/ui_kit/include/lily/ui/theme.hpp` & `lib/ui_kit/src/theme.cpp`
-- `lib/ui_kit/include/lily/ui/icons.hpp` & `lib/ui_kit/src/icons.cpp`
-- `lib/ui_kit/include/lily/ui/lvgl_bridge.hpp` & `lib/ui_kit/src/lvgl_bridge.cpp`
-
-**Estimated scope:** Medium (6 small files)
+- `lib/radio_core/include/lily/radio/radio_screens.hpp`
+- `lib/radio_core/src/radio_live_screen.cpp`
 
 ---
 
-## Task 4: Apple + Material 3 Reusable Component Kit
+## Task 4: Radio Config Screen with Live Link-Budget Diff & Staged Apply
 
-**Description:** Implement the full reusable LilyOS component kit in `lib/ui_kit`: `StatusBar` (with dynamic live RX/TX/Msg pill), `AppHeader`, `GroupedList` & `ListRow`, `M3Switch` (expanding knob + check), `ExpressiveSlider` (horizontal gapped handle + end stop & vertical volume pill), `SegmentedControl`, `FilterChip`, `KeycapBadge`, `FabButton`, `ActionPill`, `StagedChangesBar`, and `ToastBanner`.
+**Description:** Implement the **Radio Config** screen (`05_radio_config.html` — Profile/Preset chips for Meshtastic / MeshCore / Raw LoRa, Region & Frequency/Slot selectors, BW `62.5/125/250/500`, SF `−/+` stepper `5..12`, CR `4/5..4/8`, Auto LDRO, 2×2 Live Link Estimate grid with cyan/amber before-vs-after deltas, TX power slider `-9..+22 dBm`, Preamble/Sync word `0x2B/0x12/0x34`, RX Continuous/Power save, Boosted RX/CRC/Invert IQ switches, and floating `StagedChangesBar` `Revert / Apply`).
 
 **Acceptance criteria:**
-- [x] Every core component matches the geometry, radii, spacing, and tonal/focus states from `docs/design-tokens.md`
-- [x] Focusable components participate cleanly in LVGL focus groups for trackball navigation and respond identically to touch taps
-- [x] `pio run -e tdeck_plus` compiles cleanly with zero warnings
+- [ ] Editing any parameter updates the 2×2 Link Estimate cards immediately and surfaces the floating `Revert / Apply` bar without disturbing the active link
+- [ ] `Revert` restores applied settings; `Apply` reconfigures the real SX1262, updates Home/StatusBar, and persists `"radio_v1"` to NVS
+- [ ] `pio run -e tdeck_plus` compiles cleanly with zero warnings
 
 **Verification:**
-- [x] Tests pass: `pio test -e native`
-- [x] Build succeeds: `pio run -e tdeck_plus`
-
-**Dependencies:** Task 3
+- [ ] Build succeeds: `pio run -e tdeck_plus`
 
 **Files likely touched:**
-- `lib/ui_kit/include/lily/ui/components.hpp`
-- `lib/ui_kit/src/components.cpp`
-
-**Estimated scope:** Medium (2 files)
+- `lib/radio_core/src/radio_config_screen.cpp`
 
 ---
 
-## Task 5: OS Shell, Home, Quick Controls, Universal Search & Shortcuts
+## Task 5: Wire `RadioService` in `main.cpp`, Flash & Verify Live SX1262 on T-Deck Plus
 
-**Description:** Implement `ScreenManager`, the 3×2 **Home** screen (`Messages`, `Radio`, `GPS`, `Sound`, `Apps`, `Settings` + bottom search pill), pull-down **Quick Controls** sheet (6 pill toggles + live hardware Brightness & Volume sliders), **Universal Search** overlay, **Shortcuts (`?`)** cheat sheet, **Apps Library** screen, **Settings Overview** screen, and placeholder detail screens for downstream modules.
-
-**Acceptance criteria:**
-- [x] Home renders the 3×2 tile grid with category icon wells, badges, live status bar, and bottom search pill
-- [x] Quick Controls toggles and Brightness slider immediately adjust hardware display brightness and persist to `SettingsNvs`
-- [x] Typing on Home launches Universal Search; `?` opens Shortcuts; `⌫` navigates back; trackball roll-up-at-top or status-bar tap/swipe opens Quick Controls
-
-**Verification:**
-- [x] Tests pass: `pio test -e native`
-- [x] Build succeeds: `pio run -e tdeck_plus`
-
-**Dependencies:** Task 4
-
-**Files likely touched:**
-- `lib/ui_kit/include/lily/ui/screen.hpp` & `lib/ui_kit/src/screen.cpp`
-- `lib/ui_kit/include/lily/ui/overlays.hpp` & `lib/ui_kit/src/overlays.cpp`
-- `lib/ui_kit/include/lily/ui/home_screen.hpp` & `lib/ui_kit/src/home_screen.cpp`
-
-**Estimated scope:** Medium (6 files)
-
----
-
-## Task 6: Flash & Verify Live LilyOS Shell on T-Deck Plus
-
-**Description:** Wire `src/main.cpp` to boot directly into the live **LilyOS Shell** on top of `Bsp`, flash to `/dev/ttyACM0`, capture serial boot/memory telemetry, and verify visuals and multi-modal input (trackball, touch, keyboard) interactively on the physical T-Deck Plus.
+**Description:** Initialize `RadioService` in `src/main.cpp`, bind Quick Controls `LoRa radio` / `Listen only` callbacks, register the real Radio screens, flash `/dev/ttyACM0`, capture serial boot + TX verification logs, and verify live RF UI, sparkline, test TX, config staging/persistence, and zero SPI contention on the physical T-Deck Plus.
 
 **Acceptance criteria:**
-- [x] Firmware flashes cleanly to `/dev/ttyACM0` and boots into the crisp 320×240 Apple+Material Home screen with live battery & GPS/radio indicators
-- [x] Trackball focus ring, click, `⌫` back, `?` shortcuts, Home typing search, touch taps, and Quick Controls live brightness slider all verified smooth on real hardware
-- [x] Zero SPI/I²C contention or crashes; memory usage logged cleanly
+- [ ] SX1262 initializes cleanly with `RADIOLIB_ERR_NONE` (1.8 V TCXO + DIO2 RF switch) and enters continuous RX
+- [ ] `Send test [T]` completes real TX via DIO1 IRQ and returns to RX; Listen Only blocks TX cleanly
+- [ ] Radio Config changes apply live and survive reboot via NVS; zero SPI glitches with LVGL display
+- [ ] All tasks verified and committed atomically on `main`
 
 **Verification:**
-- [x] Tests pass: `pio test -e native`
-- [x] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
-- [x] Manual check: Visual & physical input verification with user on T-Deck Plus
-
-**Dependencies:** Task 5
+- [ ] Tests pass: `pio test -e native`
+- [ ] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
+- [ ] Manual check: Live hardware & UI verification with user on T-Deck Plus
 
 **Files likely touched:**
 - `src/main.cpp`
 
-**Estimated scope:** Small (1 file)
-
 ---
 
-## Checkpoint: `ui-kit` Complete & Verified on Hardware
-- [x] All native unit tests pass (`pio test -e native`)
-- [x] Target firmware builds cleanly (`pio run -e tdeck_plus`)
-- [x] Live Apple+Material 3 UI/UX verified on T-Deck Plus
-- [x] All tasks committed atomically to `main`; ready to spec `radio-core`
+## Checkpoint: `radio-core` Complete & Verified on Hardware
+- [ ] All native unit tests pass (`pio test -e native`)
+- [ ] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
+- [ ] Live SX1262 RX/TX, RSSI sparkline, link-budget diffing, NVS persistence, and Quick Controls verified on T-Deck Plus
+- [ ] All tasks committed atomically to `main`; ready to spec `gps-service`
