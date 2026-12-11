@@ -758,9 +758,9 @@ lv_obj_t* SegmentedControl::create(lv_obj_t* parent,
     clearContainerChrome(btns_[i]);
     lv_obj_set_height(btns_[i], 20);
     lv_obj_set_width(btns_[i], LV_SIZE_CONTENT);
-    lv_obj_set_style_min_width(btns_[i], 48, 0);
-    lv_obj_set_style_pad_left(btns_[i], 8, 0);
-    lv_obj_set_style_pad_right(btns_[i], 8, 0);
+    lv_obj_set_style_min_width(btns_[i], 36, 0);
+    lv_obj_set_style_pad_left(btns_[i], 7, 0);
+    lv_obj_set_style_pad_right(btns_[i], 7, 0);
     lv_obj_set_style_radius(btns_[i], 10, 0);
     lv_obj_set_flex_flow(btns_[i], LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(btns_[i], LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,

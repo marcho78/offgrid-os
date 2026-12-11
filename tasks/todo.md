@@ -72,12 +72,12 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Implement the **Radio Config** screen (`05_radio_config.html` — Profile/Preset chips for Meshtastic / MeshCore / Raw LoRa, Region & Frequency/Slot selectors, BW `62.5/125/250/500`, SF `−/+` stepper `5..12`, CR `4/5..4/8`, Auto LDRO, 2×2 Live Link Estimate grid with cyan/amber before-vs-after deltas, TX power slider `-9..+22 dBm`, Preamble/Sync word `0x2B/0x12/0x34`, RX Continuous/Power save, Boosted RX/CRC/Invert IQ switches, and floating `StagedChangesBar` `Revert / Apply`).
 
 **Acceptance criteria:**
-- [ ] Editing any parameter updates the 2×2 Link Estimate cards immediately and surfaces the floating `Revert / Apply` bar without disturbing the active link
-- [ ] `Revert` restores applied settings; `Apply` reconfigures the real SX1262, updates Home/StatusBar, and persists `"radio_v1"` to NVS
-- [ ] `pio run -e tdeck_plus` compiles cleanly with zero warnings
+- [x] Editing any parameter updates the 2×2 Link Estimate cards immediately and surfaces the floating `Revert / Apply` bar without disturbing the active link
+- [x] `Revert` restores applied settings; `Apply` reconfigures the real SX1262, updates Home/StatusBar, and persists `"radio_v1"` to NVS
+- [x] `pio run -e tdeck_plus` compiles cleanly with zero warnings
 
 **Verification:**
-- [ ] Build succeeds: `pio run -e tdeck_plus`
+- [x] Build succeeds: `pio run -e tdeck_plus`
 
 **Files likely touched:**
 - `lib/radio_core/src/radio_config_screen.cpp`
