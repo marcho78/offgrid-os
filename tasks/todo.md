@@ -60,13 +60,13 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Using red-green-refactor TDD, implement the pure host-testable Li-Po battery discharge lookup/median filter (`battery_curve.hpp`) and input state machines (`input_processors.hpp`: trackball speed 1–5 scaling, velocity acceleration, click vs. `500 ms` hold detection; keyboard auto-capitalization, double-space-to-period, and backlight idle auto-timeout).
 
 **Acceptance criteria:**
-- [ ] `BatteryCurve` converts millivolts to 0–100% smoothly via monotonic Li-Po LUT, clamps extremes, and rejects single-sample ADC spikes via median filter
-- [ ] `TrackballProcessor` converts directional pulses into scaled steps with optional acceleration and cleanly distinguishes short click vs. hold (`>= holdMs`)
-- [ ] `TextInputProcessor` handles sentence-start auto-capitalization, double-space-to-period, and keyboard backlight inactivity timeout transitions
+- [x] `BatteryCurve` converts millivolts to 0–100% smoothly via monotonic Li-Po LUT, clamps extremes, and rejects single-sample ADC spikes via median filter
+- [x] `TrackballProcessor` converts directional pulses into scaled steps with optional acceleration and cleanly distinguishes short click vs. hold (`>= holdMs`)
+- [x] `TextInputProcessor` handles sentence-start auto-capitalization, double-space-to-period, and keyboard backlight inactivity timeout transitions
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native -f test_battery_curve` and `pio test -e native -f test_input_processors`
-- [ ] Full native suite & target build succeed: `pio test -e native && pio run -e tdeck_plus`
+- [x] Tests pass: `pio test -e native -f test_battery_curve` and `pio test -e native -f test_input_processors`
+- [x] Full native suite & target build succeed: `pio test -e native && pio run -e tdeck_plus`
 
 **Dependencies:** Task 2
 
@@ -81,9 +81,9 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 ---
 
 ## Checkpoint 1: Core Portable Layer
-- [ ] All native Unity test suites pass with zero warnings
-- [ ] `tdeck_plus` firmware compiles cleanly
-- [ ] Each completed task committed atomically to `main`
+- [x] All native Unity test suites pass with zero warnings
+- [x] `tdeck_plus` firmware compiles cleanly
+- [x] Each completed task committed atomically to `main`
 
 ---
 
