@@ -6,10 +6,15 @@
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <new>
 #include "lily/audio/audio_screens.hpp"
 #include "lily/audio/audio_service.hpp"
 #include "lily/bsp/bsp.hpp"
 #include "lily/bsp/usb_sd_transfer.hpp"
+#include "lily/conn/ble_service.hpp"
+#include "lily/conn/companion_bridge.hpp"
+#include "lily/conn/conn_screens.hpp"
+#include "lily/conn/wifi_service.hpp"
 #include "lily/core/radio_regions.hpp"
 #include "lily/gps/gps_screens.hpp"
 #include "lily/gps/gps_service.hpp"
@@ -34,12 +39,17 @@ lily::radio::RadioService gRadio;
 lily::mesh::MeshService* gMesh = nullptr;
 lily::gps::GpsService* gGps = nullptr;
 lily::audio::AudioService* gAudio = nullptr;
+lily::conn::WifiService* gWifi = nullptr;
+lily::conn::BleService* gBle = nullptr;
+lily::conn::CompanionBridge* gCompanion = nullptr;
 lily::ui::LvglBridge gBridge;
 lily::ui::ScreenManager gShell;
 
 uint32_t gBootMs = 0;
 uint32_t gLastBatMs = 0;
 uint32_t gLastGpsSyncMs = 0;
+uint32_t gLastWifiRev = 0;
+uint32_t gLastBleRev = 0;
 bool gPrintedDelayedBanner = false;
 bool gHadGpsLockChime = false;
 lily::core::ScreenId gLastLoggedScreen = lily::core::ScreenId::Home;
@@ -74,6 +84,15 @@ const char* resetReasonName(esp_reset_reason_t r) {
   }
 }
 
+template <typename T>
+T* allocInPsram() {
+  void* mem = heap_caps_malloc(sizeof(T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (mem == nullptr) {
+    return new T();
+  }
+  return new (mem) T();
+}
+
 void onMeshIncoming(const lily::core::MeshMessage& msg, void*) {
   if (gMesh != nullptr) {
     const uint16_t unread = gMesh->totalUnreadCount();
@@ -81,6 +100,9 @@ void onMeshIncoming(const lily::core::MeshMessage& msg, void*) {
   }
   if (gAudio != nullptr && !msg.outgoing) {
     gAudio->playMessageAlert(msg.isChannel, false);
+  }
+  if (gCompanion != nullptr && !msg.outgoing) {
+    gCompanion->onIncomingMeshMessage(msg);
   }
   char pill[24];
   snprintf(pill, sizeof(pill), "MSG · %.14s", msg.senderName);
@@ -178,12 +200,68 @@ void onShellKeyPressed(uint8_t, void*) {
   }
 }
 
+void onQuickWifiToggle(bool on, void*) {
+  if (gWifi == nullptr) return;
+  if (on && gBle != nullptr && gBle->isEnabled()) {
+    gBle->setEnabled(false);
+    gShell.state().bluetoothOn = false;
+    gShell.state().bleConnected = false;
+    gShell.state().bleHidActive = false;
+    gShell.state().bleHidConnected = false;
+    gShell.showToast("Paused Bluetooth for Wi-Fi", lily::ui::ToastTone::Info, 1800);
+  }
+  const auto err = gWifi->setEnabled(on);
+  gShell.state().wifiOn = gWifi->isEnabled();
+  if (!gWifi->isEnabled()) {
+    gShell.state().wifiConnected = false;
+    gShell.state().wifiSsid[0] = '\0';
+  }
+  gShell.refreshStatusBar();
+  Serial.printf("[WIFI] setEnabled(%d) -> %s\n", on ? 1 : 0, lily::core::errorToString(err));
+}
+
+void onQuickBluetoothToggle(bool on, void*) {
+  if (gBle == nullptr) return;
+  if (on && gWifi != nullptr && gWifi->isEnabled()) {
+    gWifi->setEnabled(false);
+    gShell.state().wifiOn = false;
+    gShell.state().wifiConnected = false;
+    gShell.state().wifiSsid[0] = '\0';
+    gShell.showToast("Paused Wi-Fi for Bluetooth", lily::ui::ToastTone::Info, 1800);
+  }
+  const auto err = gBle->setEnabled(on);
+  if (err == lily::core::Error::OutOfMemory) {
+    gShell.showToast("Not enough free RAM for BLE", lily::ui::ToastTone::Warn, 2200);
+  }
+  gShell.state().bluetoothOn = gBle->isEnabled();
+  gShell.state().bleConnected = gBle->isClientConnected();
+  gShell.state().bleHidActive =
+      gBle->isEnabled() && gBle->profile() == lily::conn::BleProfile::Keyboard;
+  gShell.state().bleHidConnected = gBle->isHidConnected();
+  snprintf(gShell.state().bleLabel, sizeof(gShell.state().bleLabel), "%s",
+           lily::conn::bleProfileName(gBle->profile()));
+  gShell.refreshStatusBar();
+  Serial.printf("[BLE] setEnabled(%d) profile=%s name=%s -> %s\n", on ? 1 : 0,
+                lily::conn::bleProfileName(gBle->profile()), gBle->advertisedName(),
+                lily::core::errorToString(err));
+}
+
 bool provideLocalHour(uint8_t& outHour, void*) {
-  if (gGps == nullptr) return false;
-  const auto& snap = gGps->snapshot();
-  if (!snap.hasTime) return false;
-  int32_t mins = static_cast<int32_t>(snap.utcHour) * 60 + static_cast<int32_t>(snap.utcMin) +
-                 static_cast<int32_t>(gGps->config().tzOffsetMinutes);
+  const int16_t tzMin = (gGps != nullptr) ? gGps->config().tzOffsetMinutes : -480;
+  uint8_t utcH = 0;
+  uint8_t utcM = 0;
+  uint8_t utcS = 0;
+  bool haveTime = false;
+  if (gGps != nullptr && gGps->snapshot().hasTime) {
+    utcH = gGps->snapshot().utcHour;
+    utcM = gGps->snapshot().utcMin;
+    haveTime = true;
+  } else if (gWifi != nullptr && gWifi->getUtcTime(utcH, utcM, utcS)) {
+    haveTime = true;
+  }
+  if (!haveTime) return false;
+  int32_t mins = static_cast<int32_t>(utcH) * 60 + static_cast<int32_t>(utcM) +
+                 static_cast<int32_t>(tzMin);
   mins %= 1440;
   if (mins < 0) mins += 1440;
   outHour = static_cast<uint8_t>(mins / 60);
@@ -246,7 +324,9 @@ void syncGpsToShell(bool allowBarRefresh) {
   st.gpsBaud = gGps->baudRate();
 
   char clk[8]{};
-  if (gGps->formatDisplayClock(clk) && std::strcmp(st.clockStr, clk) != 0) {
+  const bool gotClock = gGps->formatDisplayClock(clk) ||
+                        (gWifi != nullptr && gWifi->formatLocalClock(cfg.tzOffsetMinutes, clk));
+  if (gotClock && std::strcmp(st.clockStr, clk) != 0) {
     std::strncpy(st.clockStr, clk, sizeof(st.clockStr) - 1);
     st.clockStr[sizeof(st.clockStr) - 1] = '\0';
     changed = true;
@@ -280,7 +360,7 @@ void logBootTelemetry() {
   const uint32_t stackFreeBytes =
       static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr)) * sizeof(StackType_t);
   Serial.println("========================================");
-  Serial.println("LilyOS 0.6.0 (audio-input) Boot Telemetry");
+  Serial.println("LilyOS 0.7.0 (connectivity: Wi-Fi + BLE) Boot Telemetry");
   Serial.println("========================================");
   Serial.printf("Reset:    %s | LoopStackMinFree: %lu B (of 16384 B)\n",
                 resetReasonName(esp_reset_reason()),
@@ -347,7 +427,23 @@ void logBootTelemetry() {
                   gAudio->isSilent() ? 1 : 0,
                   gBsp.settings().keyClicks ? 1 : 0);
   }
-  Serial.println("[LilyOS] Shell + SX1262 + Mesh + GNSS + Audio engines ready");
+  if (gWifi != nullptr && gBle != nullptr) {
+    Serial.printf("Conn:     Wi-Fi=%s(%s) | BLE=%s/%s(bonds=%u, %s)\n",
+                  gWifi->isEnabled() ? (gWifi->isConnected() ? "CONN" : "ON") : "OFF",
+                  gWifi->isConnected() ? gWifi->ipAddress() : gWifi->statusText(),
+                  gBle->isEnabled() ? (gBle->isClientConnected() ? "CONN" : "ON") : "OFF",
+                  lily::conn::bleProfileName(gBle->profile()),
+                  static_cast<unsigned>(gBle->bondedCount()), gBle->statusText());
+  }
+  if (gCompanion != nullptr) {
+    Serial.printf("Api:      TCP=%s (mc5000=%d mt4403=%d) | BLE_comp=%d | rx=%lu tx=%lu\n",
+                  gCompanion->tcpServerActive() ? "LISTEN" : "OFF",
+                  gCompanion->mcTcpConnected() ? 1 : 0, gCompanion->mtTcpConnected() ? 1 : 0,
+                  gCompanion->bleCompanionConnected() ? 1 : 0,
+                  static_cast<unsigned long>(gCompanion->rxCmdCount()),
+                  static_cast<unsigned long>(gCompanion->txRespCount()));
+  }
+  Serial.println("[LilyOS] Shell + SX1262 + Mesh + GNSS + Audio + Wi-Fi/BLE ready");
   Serial.println("========================================");
 }
 
@@ -372,6 +468,8 @@ void syncStateFromHardware() {
   st.gpsDetected = gDiag.gps.detected;
   st.gpsBaud = gDiag.gps.baudRate;
   st.gpsOn = (gGps != nullptr) ? gGps->config().enabled : gDiag.gps.detected;
+  st.wifiOn = (gWifi != nullptr) && gWifi->isEnabled();
+  st.bluetoothOn = (gBle != nullptr) && gBle->isEnabled();
   if (gGps != nullptr) {
     syncGpsToShell(false);
   }
@@ -393,13 +491,13 @@ void setup() {
   gRadio.setRxCallback(onRadioRx, nullptr);
   gRadio.setTxCallback(onRadioTxDone, nullptr);
 
-  gMesh = new lily::mesh::MeshService();
+  gMesh = allocInPsram<lily::mesh::MeshService>();
   if (gMesh != nullptr) {
     gMesh->init(gBsp, gRadio);
     gMesh->setIncomingCallback(onMeshIncoming, nullptr);
   }
 
-  gGps = new lily::gps::GpsService();
+  gGps = allocInPsram<lily::gps::GpsService>();
   if (gGps != nullptr) {
     gGps->init(gBsp, gDiag.gps.baudRate, gDiag.gps.detected);
     gGps->setBroadcastCallback(onGpsBroadcast, nullptr);
@@ -408,10 +506,26 @@ void setup() {
     }
   }
 
-  gAudio = new lily::audio::AudioService();
+  gAudio = allocInPsram<lily::audio::AudioService>();
   if (gAudio != nullptr) {
     gAudio->init(gBsp);
     gAudio->setLocalHourProvider(provideLocalHour, nullptr);
+  }
+
+  gWifi = allocInPsram<lily::conn::WifiService>();
+  if (gWifi != nullptr) {
+    gWifi->init(gBsp);
+  }
+
+  gBle = new lily::conn::BleService();
+  if (gBle != nullptr) {
+    gBle->init(gBsp, gMesh != nullptr ? gMesh->identity().meshtasticNodeId : 0U);
+  }
+
+  gCompanion = allocInPsram<lily::conn::CompanionBridge>();
+  if (gCompanion != nullptr && gMesh != nullptr && gGps != nullptr && gWifi != nullptr &&
+      gBle != nullptr) {
+    gCompanion->init(gBsp, gRadio, *gMesh, *gGps, *gWifi, *gBle);
   }
 
   const auto bridgeErr = gBridge.init(gBsp);
@@ -431,6 +545,9 @@ void setup() {
   if (gAudio != nullptr) {
     lily::audio::registerAudioInputScreens(gShell, *gAudio);
   }
+  if (gWifi != nullptr && gBle != nullptr && gCompanion != nullptr) {
+    lily::conn::registerConnectivityScreens(gShell, *gWifi, *gBle, *gCompanion);
+  }
 
   lily::ui::ShellHooks hooks{};
   hooks.onLoraEnabledChanged = onQuickLoraToggle;
@@ -439,6 +556,8 @@ void setup() {
   hooks.onSilentChanged = onQuickSilentToggle;
   hooks.onVolumeChanged = onQuickVolumeChange;
   hooks.onKeyPressed = onShellKeyPressed;
+  hooks.onWifiEnabledChanged = onQuickWifiToggle;
+  hooks.onBluetoothEnabledChanged = onQuickBluetoothToggle;
   gShell.setHooks(hooks);
 
   syncStateFromHardware();
@@ -469,10 +588,84 @@ void loop() {
         gAudio->playSystemSound(lily::core::audio::SystemSound::TestTone, true);
         Serial.println("[AUDIO] Playing test tone");
       }
+    } else if (c == 'w' || c == 'W') {
+      if (gWifi != nullptr) {
+        gWifi->setEnabled(true);
+        gWifi->startScan();
+        Serial.println("[WIFI] Started scan");
+      }
+    } else if (c == 'b' || c == 'B') {
+      if (gBle != nullptr) {
+        if (gWifi != nullptr && gWifi->isEnabled()) gWifi->setEnabled(false);
+        const auto err = gBle->setEnabled(true);
+        if (err == lily::core::Error::Ok) {
+          gBle->startScan(5000);
+        }
+        Serial.printf("[BLE] %s (%s) + Scan -> %s (heap=%lu KB)\n",
+                      lily::conn::bleProfileName(gBle->profile()), gBle->advertisedName(),
+                      lily::core::errorToString(err),
+                      static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024UL));
+      }
+    } else if (c == 'c' || c == 'C' || c == 'm' || c == 'M' || c == 'k' || c == 'K') {
+      if (gBle != nullptr) {
+        if (gWifi != nullptr && gWifi->isEnabled()) gWifi->setEnabled(false);
+        lily::conn::BleProfile target = lily::conn::BleProfile::MeshCore;
+        if (c == 'm' || c == 'M') target = lily::conn::BleProfile::Meshtastic;
+        else if (c == 'k' || c == 'K') target = lily::conn::BleProfile::Keyboard;
+        gBle->setProfile(target);
+        const auto err = gBle->setEnabled(true);
+        Serial.printf("[BLE] Profile=%s Name=%s -> %s (heap=%lu KB)\n",
+                      lily::conn::bleProfileName(gBle->profile()), gBle->advertisedName(),
+                      lily::core::errorToString(err),
+                      static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024UL));
+      }
+    } else if (c == 'x' || c == 'X') {
+      if (gWifi != nullptr) gWifi->setEnabled(false);
+      if (gBle != nullptr) gBle->setEnabled(false);
+      Serial.printf("[CONN] Wi-Fi & BLE OFF (heap=%lu KB)\n",
+                    static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024UL));
     }
   }
 
   gRadio.tick(now);
+  if (gWifi != nullptr) {
+    gWifi->tick(now);
+    const uint32_t wrev = gWifi->revision();
+    if (wrev != gLastWifiRev) {
+      gLastWifiRev = wrev;
+      auto& st = gShell.state();
+      st.wifiOn = gWifi->isEnabled();
+      st.wifiConnected = gWifi->isConnected();
+      snprintf(st.wifiSsid, sizeof(st.wifiSsid), "%s", gWifi->connectedSsid());
+      if (gWifi->isConnected()) {
+        Serial.printf("[WIFI] Connected SSID=%s IP=%s RSSI=%d dBm NTP=%d\n",
+                      gWifi->connectedSsid(), gWifi->ipAddress(),
+                      static_cast<int>(gWifi->rssiDbm()), gWifi->ntpSynced() ? 1 : 0);
+      } else if (!gWifi->isScanning() && gWifi->apCount() > 0) {
+        Serial.printf("[WIFI] Scan done: %u APs (top=%s %d dBm)\n",
+                      static_cast<unsigned>(gWifi->apCount()),
+                      gWifi->apAt(0)->ssid, static_cast<int>(gWifi->apAt(0)->rssi));
+      }
+    }
+  }
+  if (gBle != nullptr) {
+    gBle->tick(now);
+    const uint32_t brev = gBle->revision();
+    if (brev != gLastBleRev) {
+      gLastBleRev = brev;
+      auto& st = gShell.state();
+      st.bluetoothOn = gBle->isEnabled();
+      st.bleConnected = gBle->isClientConnected();
+      st.bleHidActive =
+          gBle->isEnabled() && gBle->profile() == lily::conn::BleProfile::Keyboard;
+      st.bleHidConnected = gBle->isHidConnected();
+      snprintf(st.bleLabel, sizeof(st.bleLabel), "%s",
+               lily::conn::bleProfileName(gBle->profile()));
+    }
+  }
+  if (gCompanion != nullptr) {
+    gCompanion->tick(now);
+  }
   if (gGps != nullptr) {
     gGps->tick(now);
     if ((now - gLastGpsSyncMs) >= 1000U) {

@@ -1,0 +1,13 @@
+{
+  "name": "connectivity",
+  "version": "0.1.0",
+  "description": "LilyOS Wi-Fi STA + NTP + TCP Companion (:4403/:5000), BLE 5 Companion (MeshCore/Meshtastic) + Opt-In HID Keyboard, Offline Maps, Files, Notes & Settings",
+  "dependencies": {
+    "core": "*",
+    "bsp": "*",
+    "ui_kit": "*",
+    "radio_core": "*",
+    "mesh_protocols": "*",
+    "gps_service": "*"
+  }
+}

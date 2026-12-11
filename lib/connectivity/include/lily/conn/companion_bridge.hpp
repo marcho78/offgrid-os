@@ -1,0 +1,129 @@
+#pragma once
+
+#include <WiFi.h>
+#include <cstddef>
+#include <cstdint>
+#include "lily/bsp/bsp.hpp"
+#include "lily/conn/ble_service.hpp"
+#include "lily/conn/wifi_service.hpp"
+#include "lily/core/companion_protocol.hpp"
+#include "lily/core/mesh_types.hpp"
+#include "lily/core/result.hpp"
+#include "lily/gps/gps_service.hpp"
+#include "lily/mesh/mesh_service.hpp"
+#include "lily/radio/radio_service.hpp"
+
+namespace lily::conn {
+
+// Bridges external companion apps (meshGO!, MeshCore app, Meshtastic app, and custom apps)
+// to LilyOS over BOTH:
+//   - Bluetooth LE GATT (MeshCore NUS 6E400001 or Meshtastic 6BA1B218)
+//   - Wi-Fi TCP servers (Meshtastic :4403 AND MeshCore :5000 simultaneously when Wi-Fi connected)
+//
+// Designed to be allocated in PSRAM via placement new so internal DRAM cost is zero.
+class CompanionBridge {
+ public:
+  static constexpr size_t kMcMsgQueueCap = 16;
+
+  core::Error init(bsp::Bsp& bsp,
+                   radio::RadioService& radio,
+                   mesh::MeshService& mesh,
+                   gps::GpsService& gps,
+                   WifiService& wifi,
+                   BleService& ble);
+
+  void tick(uint32_t nowMs);
+
+  // Called from main.cpp onMeshIncoming whenever an RF message arrives
+  void onIncomingMeshMessage(const core::MeshMessage& msg);
+
+  bool tcpServerActive() const { return tcpActive_; }
+  bool mcTcpConnected() const { return mcTcpConn_; }
+  bool mtTcpConnected() const { return mtTcpConn_; }
+  bool bleCompanionConnected() const;
+
+  const char* mcTcpPeerIp() const { return mcPeerIp_; }
+  const char* mtTcpPeerIp() const { return mtPeerIp_; }
+
+  uint32_t rxCmdCount() const { return rxCmdCount_; }
+  uint32_t txRespCount() const { return txRespCount_; }
+  uint32_t revision() const { return revision_; }
+
+ private:
+  struct QueuedMcMsg {
+    bool isChannel = true;
+    uint8_t chSlot = 0;
+    uint8_t pubKey6[6]{};
+    uint8_t pathLen = 0;
+    float snrDb = 0.0f;
+    uint32_t timestampSec = 0;
+    char text[204]{};
+  };
+
+  void startTcpServers();
+  void stopTcpServers();
+  void pollTcpClients();
+  void pollBleInbound();
+
+  // MeshCore protocol (BLE NUS + TCP :5000)
+  void handleMeshCoreFrame(const uint8_t* data, size_t len, bool viaTcp);
+  void sendMeshCoreResp(const uint8_t* payload, size_t len, bool viaTcp);
+  void sendMeshCorePush(const uint8_t* payload, size_t len);
+  const core::MeshChannel* findMeshCoreChannelBySlot(uint8_t slot) const;
+  uint8_t findMeshCoreSlotByChannelId(uint8_t channelId) const;
+
+  // Meshtastic protocol (BLE 6BA1B218 + TCP :4403)
+  void handleMeshtasticToRadio(const uint8_t* data, size_t len, bool viaTcp);
+  void sendMeshtasticFromRadio(const uint8_t* payload, size_t len, bool viaTcp);
+  void sendMeshtasticBroadcast(const uint8_t* payload, size_t len);
+  const core::MeshChannel* findMeshtasticChannelBySlot(uint8_t slot) const;
+  uint8_t findMeshtasticSlotByChannelId(uint8_t channelId) const;
+  uint32_t nextMtSeq() { return ++mtSeqId_; }
+
+  uint32_t currentEpochSec() const;
+
+  bsp::Bsp* bsp_ = nullptr;
+  radio::RadioService* radio_ = nullptr;
+  mesh::MeshService* mesh_ = nullptr;
+  gps::GpsService* gps_ = nullptr;
+  WifiService* wifi_ = nullptr;
+  BleService* ble_ = nullptr;
+  bool initialized_ = false;
+
+  // Wi-Fi TCP companion servers
+  WiFiServer mcTcpServer_{core::companion::meshcore::kTcpPort};
+  WiFiClient mcTcpClient_{};
+  WiFiServer mtTcpServer_{core::companion::meshtastic::kTcpPort};
+  WiFiClient mtTcpClient_{};
+  bool tcpActive_ = false;
+  bool mcTcpConn_ = false;
+  bool mtTcpConn_ = false;
+  char mcPeerIp_[20] = "";
+  char mtPeerIp_[20] = "";
+
+  // Stream framers (live in PSRAM as class members)
+  core::companion::meshcore::MeshCoreTcpFramer mcFramer_{};
+  core::companion::meshtastic::MeshtasticTcpFramer mtFramer_{};
+
+  // MeshCore incoming message FIFO for CMD_SYNC_NEXT_MESSAGE
+  QueuedMcMsg mcMsgQueue_[kMcMsgQueueCap]{};
+  size_t mcMsgHead_ = 0;
+  size_t mcMsgTail_ = 0;
+  size_t mcMsgCount_ = 0;
+
+  uint8_t mcAppVer_ = 3;
+  uint32_t mtSeqId_ = 1;
+  uint32_t syncedEpochBase_ = 0;
+  uint32_t syncedEpochAtMs_ = 0;
+
+  // Off-stack scratch buffers (live in PSRAM)
+  uint8_t rxScratch_[512]{};
+  uint8_t txScratch_[512]{};
+  uint8_t wrapScratch_[520]{};
+
+  uint32_t rxCmdCount_ = 0;
+  uint32_t txRespCount_ = 0;
+  uint32_t revision_ = 1;
+};
+
+}  // namespace lily::conn

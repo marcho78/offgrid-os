@@ -459,6 +459,9 @@ bool ScreenManager::onRawKey(uint8_t ascii, bool focusedIsTextArea) {
   if (isQuickControlsOpen()) {
     return quickControls_->handleKey(ascii);
   }
+  if (activeScreen_ != nullptr && activeScreen_->onCaptureRawKey(ascii, *this)) {
+    return true;
+  }
 
   if (!focusedIsTextArea) {
     if (ascii == '?') {

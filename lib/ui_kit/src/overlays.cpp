@@ -45,6 +45,9 @@ const CatalogMeta kSearchMeta[] = {
     {{core::ScreenId::GpsMap, "Map", "offline map tiles gps nodes topo street dark", "App"},
      &lily_icon_gps,
      colors::kHueGps},
+    {{core::ScreenId::MapDownloader, "Offline Maps", "download wifi map region tiles street topo satellite", "Utility"},
+     &lily_icon_gps,
+     colors::kHueGps},
     {{core::ScreenId::GpsSettings, "GPS Settings", "constellation nmea power position share", "Settings"},
      &lily_icon_gps,
      colors::kHueGps},
@@ -72,10 +75,10 @@ const CatalogMeta kSearchMeta[] = {
     {{core::ScreenId::NotesApp, "Notes", "text memo scratchpad editor", "Utility"},
      &lily_icon_note,
      colors::kHueMessages},
-    {{core::ScreenId::WifiSettings, "Wi-Fi", "network wireless ntp scan internet", "Utility"},
+    {{core::ScreenId::WifiSettings, "Wi-Fi", "network wireless ntp tcp meshgo meshtastic scan internet", "Utility"},
      &lily_icon_wifi,
      colors::kHueMessages},
-    {{core::ScreenId::BluetoothSettings, "Bluetooth", "ble hid keyboard scan wireless", "Utility"},
+    {{core::ScreenId::BluetoothSettings, "Bluetooth", "ble meshcore meshgo meshtastic companion hid keyboard scan wireless", "Utility"},
      &lily_icon_bluetooth,
      colors::kHueMessages},
     {{core::ScreenId::BatterySettings, "Battery", "power voltage charge percent", "Settings"},
@@ -387,8 +390,16 @@ void QuickControlsOverlay::syncFromState() {
     snprintf(gpsSub, sizeof(gpsSub), "Searching");
   }
   stylePill(2, st.gpsOn, gpsSub);
-  stylePill(3, st.bluetoothOn, st.bluetoothOn ? "On" : "Off");
-  stylePill(4, st.wifiOn, st.wifiOn ? "On" : "Off");
+  const char* btSub = "Off";
+  if (st.bluetoothOn) {
+    btSub = st.bleConnected ? "Connected" : (st.bleLabel[0] != '\0' ? st.bleLabel : "On");
+  }
+  stylePill(3, st.bluetoothOn, btSub);
+  const char* wifiSub = "Off";
+  if (st.wifiOn) {
+    wifiSub = (st.wifiConnected && st.wifiSsid[0] != '\0') ? st.wifiSsid : "On";
+  }
+  stylePill(4, st.wifiOn, wifiSub);
   stylePill(5, st.silent, st.silent ? "On" : "Off");
 
   brightnessSlider_.setValue(mgr_->bsp().settings().displayBrightnessPct, false);
@@ -421,9 +432,15 @@ void QuickControlsOverlay::toggleByIndex(size_t idx) {
       break;
     case 3:
       st.bluetoothOn = !st.bluetoothOn;
+      if (mgr_->hooks().onBluetoothEnabledChanged != nullptr) {
+        mgr_->hooks().onBluetoothEnabledChanged(st.bluetoothOn, mgr_->hooks().connCtx);
+      }
       break;
     case 4:
       st.wifiOn = !st.wifiOn;
+      if (mgr_->hooks().onWifiEnabledChanged != nullptr) {
+        mgr_->hooks().onWifiEnabledChanged(st.wifiOn, mgr_->hooks().connCtx);
+      }
       break;
     case 5:
       st.silent = !st.silent;

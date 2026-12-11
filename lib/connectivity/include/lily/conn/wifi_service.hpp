@@ -1,0 +1,97 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include "lily/bsp/bsp.hpp"
+#include "lily/core/connectivity_types.hpp"
+#include "lily/core/result.hpp"
+
+namespace lily::conn {
+
+enum class WifiState : uint8_t {
+  Off = 0,
+  Idle,
+  Scanning,
+  Connecting,
+  Connected,
+  Failed,
+};
+
+struct WifiApEntry {
+  char ssid[core::conn::kSsidMaxLen]{};
+  int8_t rssi = -100;
+  uint8_t channel = 0;
+  bool encrypted = true;
+  bool saved = false;
+};
+
+class WifiService {
+ public:
+  static constexpr size_t kMaxScanAps = 16;
+
+  core::Error init(bsp::Bsp& bsp);
+  void tick(uint32_t nowMs);
+
+  core::Error setEnabled(bool enabled);
+  bool isEnabled() const { return enabled_; }
+  WifiState state() const { return state_; }
+  bool isConnected() const { return state_ == WifiState::Connected; }
+  bool isScanning() const { return scanning_; }
+
+  core::Error startScan();
+  core::Error connect(const char* ssid, const char* password);
+  void disconnect();
+  bool forgetNetwork(const char* ssid);
+  void setAutoConnect(bool autoConnect);
+  void syncNtpNow();
+
+  const core::conn::WifiConfig& config() const { return config_; }
+  size_t apCount() const { return apCount_; }
+  const WifiApEntry* apAt(size_t idx) const { return idx < apCount_ ? &aps_[idx] : nullptr; }
+
+  const char* connectedSsid() const { return connectedSsid_; }
+  const char* ipAddress() const { return ipStr_; }
+  int8_t rssiDbm() const { return rssiDbm_; }
+  const char* statusText() const { return statusText_; }
+
+  bool ntpSynced() const { return ntpSynced_; }
+  bool getUtcTime(uint8_t& hour, uint8_t& min, uint8_t& sec) const;
+  bool formatLocalClock(int16_t tzOffsetMinutes, char out[8]) const;
+
+  uint32_t revision() const { return revision_; }
+
+ private:
+  void loadConfigFromNvs();
+  void saveConfigToNvs() const;
+  void ingestScanResults(int16_t foundCount);
+  void refreshSavedFlags();
+  void setStatus(const char* msg);
+
+  bsp::Bsp* bsp_ = nullptr;
+  core::conn::WifiConfig config_{};
+  bool initialized_ = false;
+  bool enabled_ = false;
+  bool scanning_ = false;
+  WifiState state_ = WifiState::Off;
+
+  WifiApEntry aps_[kMaxScanAps]{};
+  size_t apCount_ = 0;
+
+  char pendingSsid_[core::conn::kSsidMaxLen]{};
+  char pendingPass_[core::conn::kPassMaxLen]{};
+  bool pendingConnect_ = false;
+  bool autoConnectAfterScan_ = false;
+  uint32_t connectStartMs_ = 0;
+  uint32_t lastPollMs_ = 0;
+
+  char connectedSsid_[core::conn::kSsidMaxLen]{};
+  char ipStr_[20] = "0.0.0.0";
+  int8_t rssiDbm_ = -100;
+  char statusText_[48] = "Off";
+
+  bool ntpRequested_ = false;
+  bool ntpSynced_ = false;
+  uint32_t revision_ = 1;
+};
+
+}  // namespace lily::conn

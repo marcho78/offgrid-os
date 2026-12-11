@@ -8,7 +8,7 @@
 namespace lily::ui {
 
 namespace {
-constexpr uint16_t kBufLines = 40;
+constexpr uint16_t kBufLines = 20;
 constexpr size_t kBufPixels = bsp::pins::kDisplayWidth * kBufLines;
 constexpr size_t kBufBytes = kBufPixels * sizeof(uint16_t);
 }  // namespace

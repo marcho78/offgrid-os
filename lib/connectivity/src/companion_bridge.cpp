@@ -1,0 +1,826 @@
+#include "lily/conn/companion_bridge.hpp"
+
+#include <Arduino.h>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+
+namespace lily::conn {
+
+namespace {
+
+namespace mc = core::companion::meshcore;
+namespace mt = core::companion::meshtastic;
+namespace cdetail = core::companion::detail;
+
+constexpr uint8_t kMcErrUnsupported = 0x01;
+constexpr uint8_t kMcErrNotFound = 0x02;
+constexpr uint8_t kMcErrBadState = 0x06;
+
+void bytesToHex(const uint8_t* src, size_t len, char* dst, size_t dstCap) {
+  static const char kHex[] = "0123456789abcdef";
+  size_t pos = 0;
+  for (size_t i = 0; i < len && pos + 2 < dstCap; ++i) {
+    dst[pos++] = kHex[(src[i] >> 4) & 0x0FU];
+    dst[pos++] = kHex[src[i] & 0x0FU];
+  }
+  dst[pos] = '\0';
+}
+
+}  // namespace
+
+core::Error CompanionBridge::init(bsp::Bsp& bsp,
+                                  radio::RadioService& radio,
+                                  mesh::MeshService& mesh,
+                                  gps::GpsService& gps,
+                                  WifiService& wifi,
+                                  BleService& ble) {
+  if (initialized_) return core::Error::Ok;
+  bsp_ = &bsp;
+  radio_ = &radio;
+  mesh_ = &mesh;
+  gps_ = &gps;
+  wifi_ = &wifi;
+  ble_ = &ble;
+  initialized_ = true;
+  ++revision_;
+  return core::Error::Ok;
+}
+
+bool CompanionBridge::bleCompanionConnected() const {
+  if (ble_ == nullptr || !ble_->isClientConnected()) return false;
+  return ble_->profile() == BleProfile::MeshCore || ble_->profile() == BleProfile::Meshtastic;
+}
+
+uint32_t CompanionBridge::currentEpochSec() const {
+  const time_t nowT = time(nullptr);
+  if (nowT >= 1700000000L) {
+    return static_cast<uint32_t>(nowT);
+  }
+  if (syncedEpochBase_ > 0) {
+    return syncedEpochBase_ + ((millis() - syncedEpochAtMs_) / 1000U);
+  }
+  return 1740000000U + (millis() / 1000U);
+}
+
+void CompanionBridge::startTcpServers() {
+  if (tcpActive_) return;
+  mcTcpServer_.begin(mc::kTcpPort);
+  mcTcpServer_.setNoDelay(true);
+  mtTcpServer_.begin(mt::kTcpPort);
+  mtTcpServer_.setNoDelay(true);
+  mcFramer_.reset();
+  mtFramer_.reset();
+  tcpActive_ = true;
+  ++revision_;
+  Serial.printf("[COMPANION] TCP APIs listening: Meshtastic %s:%u | MeshCore %s:%u\n",
+                wifi_ ? wifi_->ipAddress() : "0.0.0.0", static_cast<unsigned>(mt::kTcpPort),
+                wifi_ ? wifi_->ipAddress() : "0.0.0.0", static_cast<unsigned>(mc::kTcpPort));
+}
+
+void CompanionBridge::stopTcpServers() {
+  if (!tcpActive_) return;
+  if (mcTcpClient_) {
+    mcTcpClient_.stop();
+  }
+  if (mtTcpClient_) {
+    mtTcpClient_.stop();
+  }
+  mcTcpServer_.end();
+  mtTcpServer_.end();
+  mcFramer_.reset();
+  mtFramer_.reset();
+  tcpActive_ = false;
+  mcTcpConn_ = false;
+  mtTcpConn_ = false;
+  mcPeerIp_[0] = '\0';
+  mtPeerIp_[0] = '\0';
+  ++revision_;
+  Serial.println("[COMPANION] TCP APIs stopped");
+}
+
+void CompanionBridge::pollTcpClients() {
+  if (!tcpActive_) return;
+
+  // --- MeshCore TCP (:5000) ---
+  WiFiClient incomingMc = mcTcpServer_.accept();
+  if (incomingMc) {
+    if (mcTcpClient_) {
+      mcTcpClient_.stop();
+    }
+    mcTcpClient_ = incomingMc;
+    mcTcpClient_.setNoDelay(true);
+    mcFramer_.reset();
+    mcTcpConn_ = true;
+    snprintf(mcPeerIp_, sizeof(mcPeerIp_), "%s", mcTcpClient_.remoteIP().toString().c_str());
+    ++revision_;
+    Serial.printf("[COMPANION] MeshCore TCP client connected: %s\n", mcPeerIp_);
+  }
+
+  if (mcTcpConn_) {
+    if (!mcTcpClient_ || !mcTcpClient_.connected()) {
+      mcTcpClient_.stop();
+      mcTcpConn_ = false;
+      mcPeerIp_[0] = '\0';
+      mcFramer_.reset();
+      ++revision_;
+      Serial.println("[COMPANION] MeshCore TCP client disconnected");
+    } else {
+      size_t budget = 256;
+      while (mcTcpClient_.available() > 0 && budget-- > 0) {
+        const int b = mcTcpClient_.read();
+        if (b < 0) break;
+        if (mcFramer_.feedByte(static_cast<uint8_t>(b))) {
+          handleMeshCoreFrame(mcFramer_.frame(), mcFramer_.frameLen(), true);
+        }
+      }
+    }
+  }
+
+  // --- Meshtastic TCP (:4403) ---
+  WiFiClient incomingMt = mtTcpServer_.accept();
+  if (incomingMt) {
+    if (mtTcpClient_) {
+      mtTcpClient_.stop();
+    }
+    mtTcpClient_ = incomingMt;
+    mtTcpClient_.setNoDelay(true);
+    mtFramer_.reset();
+    mtTcpConn_ = true;
+    snprintf(mtPeerIp_, sizeof(mtPeerIp_), "%s", mtTcpClient_.remoteIP().toString().c_str());
+    ++revision_;
+    Serial.printf("[COMPANION] Meshtastic TCP client connected: %s\n", mtPeerIp_);
+  }
+
+  if (mtTcpConn_) {
+    if (!mtTcpClient_ || !mtTcpClient_.connected()) {
+      mtTcpClient_.stop();
+      mtTcpConn_ = false;
+      mtPeerIp_[0] = '\0';
+      mtFramer_.reset();
+      ++revision_;
+      Serial.println("[COMPANION] Meshtastic TCP client disconnected");
+    } else {
+      size_t budget = 256;
+      while (mtTcpClient_.available() > 0 && budget-- > 0) {
+        const int b = mtTcpClient_.read();
+        if (b < 0) break;
+        if (mtFramer_.feedByte(static_cast<uint8_t>(b))) {
+          handleMeshtasticToRadio(mtFramer_.frame(), mtFramer_.frameLen(), true);
+        }
+      }
+    }
+  }
+}
+
+void CompanionBridge::pollBleInbound() {
+  if (ble_ == nullptr || !ble_->isEnabled()) return;
+  size_t len = 0;
+  size_t budget = 6;
+  while (budget-- > 0 && ble_->popInboundPacket(rxScratch_, sizeof(rxScratch_), len)) {
+    if (len == 0) continue;
+    if (ble_->profile() == BleProfile::MeshCore) {
+      handleMeshCoreFrame(rxScratch_, len, false);
+    } else if (ble_->profile() == BleProfile::Meshtastic) {
+      handleMeshtasticToRadio(rxScratch_, len, false);
+    }
+  }
+}
+
+void CompanionBridge::tick(uint32_t) {
+  if (!initialized_) return;
+
+  const bool wifiConn = (wifi_ != nullptr && wifi_->isConnected());
+  if (wifiConn && !tcpActive_) {
+    startTcpServers();
+  } else if (!wifiConn && tcpActive_) {
+    stopTcpServers();
+  }
+
+  pollTcpClients();
+  pollBleInbound();
+}
+
+// ============================================================================
+// Incoming RF Mesh Message -> Push to BLE & TCP Companion Clients
+// ============================================================================
+
+void CompanionBridge::onIncomingMeshMessage(const core::MeshMessage& msg) {
+  if (!initialized_ || msg.outgoing || mesh_ == nullptr) return;
+
+  if (msg.protocol == core::MeshProtocol::MeshCore) {
+    // Queue for CMD_SYNC_NEXT_MESSAGE (even if client isn't connected yet!)
+    if (mcMsgCount_ >= kMcMsgQueueCap) {
+      mcMsgHead_ = (mcMsgHead_ + 1U) % kMcMsgQueueCap;
+      --mcMsgCount_;
+    }
+    QueuedMcMsg& q = mcMsgQueue_[mcMsgTail_];
+    q = QueuedMcMsg{};
+    q.isChannel = msg.isChannel;
+    q.chSlot = msg.isChannel ? findMeshCoreSlotByChannelId(msg.channelId) : 0;
+    q.pathLen = msg.hops;
+    q.snrDb = msg.snrDb;
+    q.timestampSec = msg.timestampSec > 0 ? msg.timestampSec : currentEpochSec();
+
+    if (msg.isChannel) {
+      if (msg.senderName[0] != '\0') {
+        snprintf(q.text, sizeof(q.text), "%s: %s", msg.senderName, msg.text);
+      } else {
+        snprintf(q.text, sizeof(q.text), "%s", msg.text);
+      }
+    } else {
+      const auto* peer = mesh_->findPeer(core::MeshProtocol::MeshCore, msg.peerNodeId);
+      if (peer != nullptr && peer->hasPubKey) {
+        std::memcpy(q.pubKey6, peer->pubKey, 6);
+      } else {
+        cdetail::writeLe32(q.pubKey6, msg.peerNodeId);
+      }
+      snprintf(q.text, sizeof(q.text), "%s", msg.text);
+    }
+
+    mcMsgTail_ = (mcMsgTail_ + 1U) % kMcMsgQueueCap;
+    ++mcMsgCount_;
+
+    const size_t n = mc::encodePushMsgWaiting(txScratch_, sizeof(txScratch_));
+    if (n > 0) {
+      sendMeshCorePush(txScratch_, n);
+    }
+  } else if (msg.protocol == core::MeshProtocol::Meshtastic) {
+    const uint32_t toNode =
+        msg.isChannel ? core::meshtastic::kBroadcastAddr : mesh_->identity().meshtasticNodeId;
+    const uint8_t chSlot = msg.isChannel ? findMeshtasticSlotByChannelId(msg.channelId) : 0;
+    const size_t n = mt::encodeFromRadioTextPacket(
+        nextMtSeq(), msg.peerNodeId, toNode, chSlot, msg.packetId,
+        msg.timestampSec > 0 ? msg.timestampSec : currentEpochSec(), msg.snrDb,
+        static_cast<int32_t>(std::lround(msg.rssiDbm)), msg.text, txScratch_, sizeof(txScratch_));
+    if (n > 0) {
+      sendMeshtasticBroadcast(txScratch_, n);
+    }
+  }
+}
+
+// ============================================================================
+// MeshCore Companion Helpers & Command Handler
+// ============================================================================
+
+void CompanionBridge::sendMeshCoreResp(const uint8_t* payload, size_t len, bool viaTcp) {
+  if (payload == nullptr || len == 0) return;
+  if (viaTcp) {
+    if (mcTcpConn_ && mcTcpClient_ && mcTcpClient_.connected()) {
+      const size_t wlen = mc::MeshCoreTcpFramer::wrapOutbound(payload, len, wrapScratch_,
+                                                              sizeof(wrapScratch_));
+      if (wlen > 0) {
+        mcTcpClient_.write(wrapScratch_, wlen);
+        ++txRespCount_;
+      }
+    }
+  } else if (ble_ != nullptr) {
+    if (ble_->enqueueMeshCoreTx(payload, len)) {
+      ++txRespCount_;
+    }
+  }
+}
+
+void CompanionBridge::sendMeshCorePush(const uint8_t* payload, size_t len) {
+  if (payload == nullptr || len == 0) return;
+  if (mcTcpConn_ && mcTcpClient_ && mcTcpClient_.connected()) {
+    sendMeshCoreResp(payload, len, true);
+  }
+  if (ble_ != nullptr && ble_->isClientConnected() && ble_->profile() == BleProfile::MeshCore) {
+    sendMeshCoreResp(payload, len, false);
+  }
+}
+
+const core::MeshChannel* CompanionBridge::findMeshCoreChannelBySlot(uint8_t slot) const {
+  if (mesh_ == nullptr) return nullptr;
+  uint8_t cur = 0;
+  const size_t n = mesh_->channelCount();
+  for (size_t i = 0; i < n; ++i) {
+    const auto* ch = mesh_->channelAt(i);
+    if (ch != nullptr && ch->protocol == core::MeshProtocol::MeshCore) {
+      if (cur == slot) return ch;
+      ++cur;
+    }
+  }
+  return nullptr;
+}
+
+uint8_t CompanionBridge::findMeshCoreSlotByChannelId(uint8_t channelId) const {
+  if (mesh_ == nullptr) return 0;
+  uint8_t cur = 0;
+  const size_t n = mesh_->channelCount();
+  for (size_t i = 0; i < n; ++i) {
+    const auto* ch = mesh_->channelAt(i);
+    if (ch != nullptr && ch->protocol == core::MeshProtocol::MeshCore) {
+      if (ch->id == channelId) return cur;
+      ++cur;
+    }
+  }
+  return 0;
+}
+
+void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool viaTcp) {
+  if (data == nullptr || len == 0 || bsp_ == nullptr || radio_ == nullptr || mesh_ == nullptr) {
+    return;
+  }
+  const uint8_t cmd = data[0];
+  ++rxCmdCount_;
+  ++revision_;
+
+  switch (cmd) {
+    case mc::kCmdDeviceQuery: {
+      const size_t n = mc::encodeDeviceInfo(7, 32, 8, 0, "LilyOS 0.7", "LILYGO T-Deck Plus",
+                                            "0.7.0", txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdAppStart: {
+      if (len >= 2 && data[1] > 0) {
+        mcAppVer_ = data[1];
+      }
+      const auto& rc = radio_->config();
+      int32_t latE6 = 0;
+      int32_t lonE6 = 0;
+      if (gps_ != nullptr && gps_->snapshot().hasFix) {
+        latE6 = gps_->snapshot().latE7 / 10;
+        lonE6 = gps_->snapshot().lonE7 / 10;
+      }
+      const size_t n = mc::encodeSelfInfo(
+          1, static_cast<uint8_t>(rc.txPowerDbm > 0 ? rc.txPowerDbm : 20), 22,
+          mesh_->identity().ed25519Pub, latE6, lonE6, rc.freqKhz, rc.bwHz, rc.sf, rc.crDenom,
+          bsp_->settings().nodeName, txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      Serial.printf("[COMPANION MC] APP_START v%u (%s) -> SelfInfo %lu.%03lu MHz\n",
+                    static_cast<unsigned>(mcAppVer_), viaTcp ? "TCP" : "BLE",
+                    static_cast<unsigned long>(rc.freqKhz / 1000U),
+                    static_cast<unsigned long>(rc.freqKhz % 1000U));
+      break;
+    }
+
+    case mc::kCmdGetContacts: {
+      uint32_t since = 0;
+      if (len >= 5) {
+        since = cdetail::readLe32(data + 1);
+      }
+      uint32_t matching = 0;
+      uint32_t newestMod = 0;
+      const size_t total = mesh_->peerCount();
+      for (size_t i = 0; i < total; ++i) {
+        const auto* p = mesh_->peerAt(i);
+        if (p == nullptr || p->protocol != core::MeshProtocol::MeshCore) continue;
+        const uint32_t mod = p->lastHeardSec > 0 ? p->lastHeardSec : currentEpochSec();
+        if (since == 0 || mod > since) {
+          ++matching;
+          if (mod > newestMod) newestMod = mod;
+        }
+      }
+      size_t n = mc::encodeContactsStart(matching, txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+
+      for (size_t i = 0; i < total; ++i) {
+        const auto* p = mesh_->peerAt(i);
+        if (p == nullptr || p->protocol != core::MeshProtocol::MeshCore) continue;
+        const uint32_t mod = p->lastHeardSec > 0 ? p->lastHeardSec : currentEpochSec();
+        if (since > 0 && mod <= since) continue;
+
+        uint8_t pub[32]{};
+        if (p->hasPubKey) {
+          std::memcpy(pub, p->pubKey, 32);
+        } else {
+          cdetail::writeLe32(pub, p->nodeId);
+        }
+        const char* name = p->longName[0] != '\0' ? p->longName : p->shortName;
+        const int32_t latE6 = p->hasPosition ? (p->latE7 / 10) : 0;
+        const int32_t lonE6 = p->hasPosition ? (p->lonE7 / 10) : 0;
+        n = mc::encodeContact(pub, p->nodeRole, -1, name, mod, latE6, lonE6, mod, txScratch_,
+                              sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      }
+
+      n = mc::encodeEndOfContacts(newestMod > 0 ? newestMod : currentEpochSec(), txScratch_,
+                                  sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdGetChannel: {
+      if (len < 2 || data[1] >= 8U) {
+        const size_t n = mc::encodeErr(kMcErrNotFound, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+        break;
+      }
+      const uint8_t slot = data[1];
+      const auto* ch = findMeshCoreChannelBySlot(slot);
+      if (ch != nullptr) {
+        const char* repName =
+            (slot == 0 && (ch->isDefault || std::strcmp(ch->name, "#public") == 0)) ? "Public"
+                                                                                    : ch->name;
+        const size_t n = mc::encodeChannelInfo(slot, repName, ch->psk, txScratch_,
+                                               sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      } else {
+        const uint8_t zero16[16]{};
+        const size_t n = mc::encodeChannelInfo(slot, "", zero16, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      }
+      break;
+    }
+
+    case mc::kCmdSetChannel: {
+      if (len < 50) {
+        const size_t n = mc::encodeErr(kMcErrBadState, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+        break;
+      }
+      const uint8_t slot = data[1];
+      char name[33]{};
+      std::memcpy(name, data + 2, 32);
+      name[32] = '\0';
+      const uint8_t* secret = data + 34;
+
+      if (name[0] == '\0') {
+        const auto* existing = findMeshCoreChannelBySlot(slot);
+        if (existing != nullptr && !existing->isDefault) {
+          mesh_->removeChannel(existing->id);
+        }
+      } else if (name[0] == '#') {
+        mesh_->addMeshCoreHashtagChannel(name);
+      } else if (std::strcmp(name, "Public") != 0) {
+        char hexKey[36]{};
+        bytesToHex(secret, 16, hexKey, sizeof(hexKey));
+        mesh_->addMeshCorePskChannel(name, hexKey);
+      }
+      const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdGetDeviceTime: {
+      const size_t n = mc::encodeCurrTime(currentEpochSec(), txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdSetDeviceTime: {
+      if (len >= 5) {
+        syncedEpochBase_ = cdetail::readLe32(data + 1);
+        syncedEpochAtMs_ = millis();
+      }
+      const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdGetBattAndStorage: {
+      const auto bat = bsp_->power().readBattery();
+      const uint16_t mv = bat.millivolts > 0 ? static_cast<uint16_t>(bat.millivolts) : 3950U;
+      const auto st = bsp_->storage().stats();
+      const uint32_t usedKb = static_cast<uint32_t>(st.littlefsUsedBytes / 1024ULL);
+      const uint32_t totalKb = static_cast<uint32_t>(st.littlefsTotalBytes / 1024ULL);
+      const size_t n = mc::encodeBattAndStorage(mv, usedKb, totalKb > 0 ? totalKb : 512U,
+                                                txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdSendSelfAdvert: {
+      mesh_->sendAnnounce();
+      const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdSetAdvertName: {
+      if (len > 1) {
+        const size_t nlen = (len - 1) < (sizeof(bsp_->settings().nodeName) - 1)
+                                ? (len - 1)
+                                : (sizeof(bsp_->settings().nodeName) - 1);
+        std::memcpy(bsp_->settings().nodeName, data + 1, nlen);
+        bsp_->settings().nodeName[nlen] = '\0';
+        bsp_->settingsStore().save(bsp_->settings());
+      }
+      const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdSetRadioParams: {
+      if (len >= 11) {
+        uint32_t freq = cdetail::readLe32(data + 1);
+        uint32_t bw = cdetail::readLe32(data + 5);
+        const uint8_t sf = data[9];
+        const uint8_t cr = data[10];
+        if (freq > 10000000UL) freq /= 1000UL;  // Hz -> kHz safety
+        if (bw > 0 && bw <= 500UL) bw *= 1000UL;
+        auto cfg = radio_->config();
+        cfg.profile = core::RadioProfile::MeshCore;
+        cfg.syncWord = 0x12;
+        if (freq >= 150000UL && freq <= 960000UL) cfg.freqKhz = freq;
+        if (bw >= 7800UL && bw <= 500000UL) cfg.bwHz = bw;
+        if (sf >= 5 && sf <= 12) cfg.sf = sf;
+        if (cr >= 5 && cr <= 8) cfg.crDenom = cr;
+        radio_->applyConfig(cfg, true);
+      }
+      const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdSetRadioTxPower: {
+      if (len >= 2) {
+        int8_t pwr = static_cast<int8_t>(data[1]);
+        if (pwr < 2) pwr = 2;
+        if (pwr > 22) pwr = 22;
+        auto cfg = radio_->config();
+        cfg.txPowerDbm = pwr;
+        radio_->applyConfig(cfg, true);
+      }
+      const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdSendChannelTxtMsg: {
+      if (len < 8) {
+        const size_t n = mc::encodeErr(kMcErrBadState, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+        break;
+      }
+      const uint8_t chSlot = data[2];
+      char text[180]{};
+      const size_t tlen = (len - 7) < (sizeof(text) - 1) ? (len - 7) : (sizeof(text) - 1);
+      std::memcpy(text, data + 7, tlen);
+      text[tlen] = '\0';
+
+      const auto* ch = findMeshCoreChannelBySlot(chSlot);
+      if (ch == nullptr) ch = findMeshCoreChannelBySlot(0);
+      if (ch != nullptr && text[0] != '\0') {
+        const auto err = mesh_->sendChannelMessage(ch->id, text);
+        const size_t n = (err == core::Error::Ok)
+                             ? mc::encodeOk(txScratch_, sizeof(txScratch_))
+                             : mc::encodeErr(kMcErrBadState, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      } else {
+        const size_t n = mc::encodeErr(kMcErrNotFound, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      }
+      break;
+    }
+
+    case mc::kCmdSendTxtMsg: {
+      if (len < 14) {
+        const size_t n = mc::encodeErr(kMcErrBadState, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+        break;
+      }
+      const uint8_t* pub6 = data + 7;
+      char text[180]{};
+      const size_t tlen = (len - 13) < (sizeof(text) - 1) ? (len - 13) : (sizeof(text) - 1);
+      std::memcpy(text, data + 13, tlen);
+      text[tlen] = '\0';
+
+      const core::MeshPeer* match = nullptr;
+      const size_t pCount = mesh_->peerCount();
+      for (size_t i = 0; i < pCount; ++i) {
+        const auto* p = mesh_->peerAt(i);
+        if (p == nullptr || p->protocol != core::MeshProtocol::MeshCore) continue;
+        if (p->hasPubKey && std::memcmp(p->pubKey, pub6, 6) == 0) {
+          match = p;
+          break;
+        }
+      }
+      if (match == nullptr) {
+        for (size_t i = 0; i < pCount; ++i) {
+          const auto* p = mesh_->peerAt(i);
+          if (p != nullptr && p->protocol == core::MeshProtocol::MeshCore && p->pubHash == pub6[0]) {
+            match = p;
+            break;
+          }
+        }
+      }
+
+      if (match != nullptr && text[0] != '\0') {
+        const auto err = mesh_->sendDirectMessage(match->nodeId, text);
+        if (err == core::Error::Ok) {
+          const uint32_t ackTag = cdetail::readLe32(data + 3);
+          const size_t n = mc::encodeSent(true, ackTag, 4000, txScratch_, sizeof(txScratch_));
+          sendMeshCoreResp(txScratch_, n, viaTcp);
+        } else {
+          const size_t n = mc::encodeErr(kMcErrBadState, txScratch_, sizeof(txScratch_));
+          sendMeshCoreResp(txScratch_, n, viaTcp);
+        }
+      } else {
+        const size_t n = mc::encodeErr(kMcErrNotFound, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      }
+      break;
+    }
+
+    case mc::kCmdSyncNextMessage: {
+      if (mcMsgCount_ == 0) {
+        const size_t n = mc::encodeNoMoreMessages(txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+        break;
+      }
+      const QueuedMcMsg q = mcMsgQueue_[mcMsgHead_];
+      mcMsgHead_ = (mcMsgHead_ + 1U) % kMcMsgQueueCap;
+      --mcMsgCount_;
+
+      const bool v3 = (mcAppVer_ >= 3U);
+      size_t n = 0;
+      if (q.isChannel) {
+        n = mc::encodeChannelMsgRecv(v3, q.snrDb, q.chSlot, q.pathLen, 0, q.timestampSec, q.text,
+                                     txScratch_, sizeof(txScratch_));
+      } else {
+        n = mc::encodeContactMsgRecv(v3, q.snrDb, q.pubKey6, q.pathLen, 0, q.timestampSec, q.text,
+                                     txScratch_, sizeof(txScratch_));
+      }
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdGetCustomVars: {
+      txScratch_[0] = mc::kRespCustomVars;
+      sendMeshCoreResp(txScratch_, 1, viaTcp);
+      break;
+    }
+
+    case mc::kCmdSetAdvertLatLon:
+    case 0x09:  // CMD_ADD_UPDATE_CONTACT
+    case 0x0D:  // CMD_RESET_PATH
+    case 0x0F:  // CMD_REMOVE_CONTACT
+    case 0x26:  // CMD_SET_OTHER_PARAMS
+    case 0x36:  // CMD_SET_FLOOD_SCOPE
+    {
+      const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    default: {
+      const size_t n = mc::encodeErr(kMcErrUnsupported, txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+  }
+}
+
+// ============================================================================
+// Meshtastic Companion Helpers & ToRadio Handler
+// ============================================================================
+
+void CompanionBridge::sendMeshtasticFromRadio(const uint8_t* payload, size_t len, bool viaTcp) {
+  if (payload == nullptr || len == 0) return;
+  if (viaTcp) {
+    if (mtTcpConn_ && mtTcpClient_ && mtTcpClient_.connected()) {
+      const size_t wlen = mt::MeshtasticTcpFramer::wrapOutbound(payload, len, wrapScratch_,
+                                                                sizeof(wrapScratch_));
+      if (wlen > 0) {
+        mtTcpClient_.write(wrapScratch_, wlen);
+        ++txRespCount_;
+      }
+    }
+  } else if (ble_ != nullptr) {
+    if (ble_->enqueueMeshtasticFromRadio(payload, len)) {
+      ++txRespCount_;
+    }
+  }
+}
+
+void CompanionBridge::sendMeshtasticBroadcast(const uint8_t* payload, size_t len) {
+  if (payload == nullptr || len == 0) return;
+  if (mtTcpConn_ && mtTcpClient_ && mtTcpClient_.connected()) {
+    sendMeshtasticFromRadio(payload, len, true);
+  }
+  if (ble_ != nullptr && ble_->isClientConnected() && ble_->profile() == BleProfile::Meshtastic) {
+    sendMeshtasticFromRadio(payload, len, false);
+  }
+}
+
+const core::MeshChannel* CompanionBridge::findMeshtasticChannelBySlot(uint8_t slot) const {
+  if (mesh_ == nullptr) return nullptr;
+  uint8_t cur = 0;
+  const size_t n = mesh_->channelCount();
+  for (size_t i = 0; i < n; ++i) {
+    const auto* ch = mesh_->channelAt(i);
+    if (ch != nullptr && ch->protocol == core::MeshProtocol::Meshtastic) {
+      if (cur == slot) return ch;
+      ++cur;
+    }
+  }
+  return nullptr;
+}
+
+uint8_t CompanionBridge::findMeshtasticSlotByChannelId(uint8_t channelId) const {
+  if (mesh_ == nullptr) return 0;
+  uint8_t cur = 0;
+  const size_t n = mesh_->channelCount();
+  for (size_t i = 0; i < n; ++i) {
+    const auto* ch = mesh_->channelAt(i);
+    if (ch != nullptr && ch->protocol == core::MeshProtocol::Meshtastic) {
+      if (ch->id == channelId) return cur;
+      ++cur;
+    }
+  }
+  return 0;
+}
+
+void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, bool viaTcp) {
+  if (data == nullptr || len == 0 || bsp_ == nullptr || radio_ == nullptr || mesh_ == nullptr) {
+    return;
+  }
+  mt::ToRadioParsed parsed{};
+  if (!mt::parseToRadio(data, len, parsed)) return;
+
+  ++rxCmdCount_;
+  ++revision_;
+
+  if (parsed.kind == mt::ToRadioKind::WantConfig) {
+    const auto& id = mesh_->identity();
+    const auto& rc = radio_->config();
+
+    Serial.printf("[COMPANION MT] WantConfig id=%lu (%s)\n",
+                  static_cast<unsigned long>(parsed.wantConfigId), viaTcp ? "TCP" : "BLE");
+
+    // 1. MyNodeInfo
+    size_t n = mt::encodeFromRadioMyInfo(nextMtSeq(), id.meshtasticNodeId, 1, txScratch_,
+                                         sizeof(txScratch_));
+    sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+
+    // 2. DeviceMetadata (T_DECK=50)
+    n = mt::encodeFromRadioMetadata(nextMtSeq(), "2.5.0.lilyos", true, true, txScratch_,
+                                    sizeof(txScratch_));
+    sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+
+    // 3. LoRaConfig
+    n = mt::encodeFromRadioLoRaConfig(
+        nextMtSeq(), rc.region, rc.sf, rc.bwHz / 1000U, rc.crDenom,
+        static_cast<float>(rc.freqKhz) / 1000.0f, rc.txPowerDbm, !radio_->metrics().listenOnly,
+        txScratch_, sizeof(txScratch_));
+    sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+
+    // 4. Channels (slot 0 PRIMARY + secondary slots)
+    uint8_t chSlot = 0;
+    const size_t totalCh = mesh_->channelCount();
+    for (size_t i = 0; i < totalCh && chSlot < 8U; ++i) {
+      const auto* ch = mesh_->channelAt(i);
+      if (ch == nullptr || ch->protocol != core::MeshProtocol::Meshtastic) continue;
+      const uint8_t role = (chSlot == 0) ? 1U : 2U;
+      n = mt::encodeFromRadioChannel(nextMtSeq(), chSlot, role, ch->name, ch->psk, ch->pskLen,
+                                     txScratch_, sizeof(txScratch_));
+      sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+      ++chSlot;
+    }
+
+    // 5. Self NodeInfo
+    char shortName[5]{};
+    mesh_->formatShortName(shortName);
+    const bool selfPos = (gps_ != nullptr && gps_->snapshot().hasFix);
+    n = mt::encodeFromRadioNodeInfo(
+        nextMtSeq(), id.meshtasticNodeId, bsp_->settings().nodeName, shortName, id.x25519Pub,
+        selfPos, selfPos ? gps_->snapshot().latE7 : 0, selfPos ? gps_->snapshot().lonE7 : 0,
+        selfPos ? static_cast<int32_t>(std::lround(gps_->snapshot().altitudeM)) : 0, 0.0f,
+        currentEpochSec(), 0,
+        txScratch_, sizeof(txScratch_));
+    sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+
+    // 6. Peer NodeInfos (cap at 24 to leave comfortable BLE queue headroom)
+    size_t sentPeers = 0;
+    const size_t totalPeers = mesh_->peerCount();
+    for (size_t i = 0; i < totalPeers && sentPeers < 24U; ++i) {
+      const auto* p = mesh_->peerAt(i);
+      if (p == nullptr || p->protocol != core::MeshProtocol::Meshtastic) continue;
+      n = mt::encodeFromRadioNodeInfo(
+          nextMtSeq(), p->nodeId, p->longName, p->shortName, p->hasPubKey ? p->pubKey : nullptr,
+          p->hasPosition, p->latE7, p->lonE7, p->altMeters, p->lastSnrDb,
+          p->lastHeardSec > 0 ? p->lastHeardSec : currentEpochSec(), p->lastHops, txScratch_,
+          sizeof(txScratch_));
+      sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+      ++sentPeers;
+    }
+
+    // 7. ConfigComplete
+    n = mt::encodeFromRadioConfigComplete(nextMtSeq(), parsed.wantConfigId, txScratch_,
+                                          sizeof(txScratch_));
+    sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+  } else if (parsed.kind == mt::ToRadioKind::TextPacket && parsed.text[0] != '\0') {
+    if (parsed.toNode == core::meshtastic::kBroadcastAddr || parsed.toNode == 0) {
+      const auto* ch = findMeshtasticChannelBySlot(parsed.channelIdx);
+      if (ch == nullptr) ch = findMeshtasticChannelBySlot(0);
+      if (ch != nullptr) {
+        mesh_->sendChannelMessage(ch->id, parsed.text);
+      }
+    } else {
+      mesh_->sendDirectMessage(parsed.toNode, parsed.text);
+    }
+  } else if (parsed.kind == mt::ToRadioKind::Disconnect && viaTcp) {
+    if (mtTcpClient_) mtTcpClient_.stop();
+    mtTcpConn_ = false;
+    mtPeerIp_[0] = '\0';
+    ++revision_;
+  }
+}
+
+}  // namespace lily::conn

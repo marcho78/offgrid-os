@@ -1,0 +1,387 @@
+#include "lily/conn/wifi_service.hpp"
+
+#include <Arduino.h>
+#include <Preferences.h>
+#include <WiFi.h>
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+
+namespace lily::conn {
+
+namespace {
+
+constexpr const char* kNvsNs = "lilyos";
+constexpr const char* kNvsWifiKey = "wifi_v1";
+constexpr uint32_t kConnectTimeoutMs = 15000U;
+constexpr time_t kValidEpochFloor = 1700000000;  // Nov 2023+
+
+}  // namespace
+
+core::Error WifiService::init(bsp::Bsp& bsp) {
+  if (initialized_) return core::Error::Ok;
+  bsp_ = &bsp;
+  loadConfigFromNvs();
+
+  WiFi.persistent(false);
+  WiFi.mode(WIFI_OFF);
+  enabled_ = false;
+  state_ = WifiState::Off;
+  setStatus("Off · saves battery");
+
+  initialized_ = true;
+  if (config_.autoConnect && config_.savedCount > 0) {
+    setEnabled(true);
+    connect(config_.saved[0].ssid, config_.saved[0].password);
+  }
+  ++revision_;
+  return core::Error::Ok;
+}
+
+void WifiService::loadConfigFromNvs() {
+  Preferences prefs;
+  if (!prefs.begin(kNvsNs, false)) {
+    config_ = core::conn::defaultWifiConfig();
+    return;
+  }
+  core::conn::WifiConfig raw{};
+  if (prefs.isKey(kNvsWifiKey) &&
+      prefs.getBytes(kNvsWifiKey, &raw, sizeof(raw)) == sizeof(raw)) {
+    config_ = core::conn::sanitizeWifiConfig(raw);
+  } else {
+    config_ = core::conn::defaultWifiConfig();
+    prefs.putBytes(kNvsWifiKey, &config_, sizeof(config_));
+  }
+  prefs.end();
+}
+
+void WifiService::saveConfigToNvs() const {
+  Preferences prefs;
+  if (!prefs.begin(kNvsNs, false)) return;
+  prefs.putBytes(kNvsWifiKey, &config_, sizeof(config_));
+  prefs.end();
+}
+
+void WifiService::setStatus(const char* msg) {
+  snprintf(statusText_, sizeof(statusText_), "%s", msg != nullptr ? msg : "");
+}
+
+core::Error WifiService::setEnabled(bool enabled) {
+  if (!initialized_) return core::Error::NotInitialized;
+  if (enabled == enabled_) return core::Error::Ok;
+
+  if (enabled) {
+    WiFi.mode(WIFI_STA);
+    WiFi.setSleep(false);
+    WiFi.setAutoReconnect(true);
+    enabled_ = true;
+    state_ = WifiState::Idle;
+    connectedSsid_[0] = '\0';
+    std::strcpy(ipStr_, "0.0.0.0");
+    rssiDbm_ = -100;
+    setStatus("Scanning nearby networks...");
+    autoConnectAfterScan_ = config_.autoConnect && (config_.savedCount > 0);
+    startScan();
+    ++revision_;
+    return core::Error::Ok;
+  }
+
+  WiFi.scanDelete();
+  WiFi.disconnect(true, false);
+  WiFi.mode(WIFI_OFF);
+  enabled_ = false;
+  scanning_ = false;
+  pendingConnect_ = false;
+  autoConnectAfterScan_ = false;
+  state_ = WifiState::Off;
+  apCount_ = 0;
+  connectedSsid_[0] = '\0';
+  std::strcpy(ipStr_, "0.0.0.0");
+  rssiDbm_ = -100;
+  ntpRequested_ = false;
+  setStatus("Off · saves battery");
+  ++revision_;
+  return core::Error::Ok;
+}
+
+core::Error WifiService::startScan() {
+  if (!initialized_) return core::Error::NotInitialized;
+  if (!enabled_) {
+    const auto err = setEnabled(true);
+    if (err != core::Error::Ok) return err;
+  }
+  if (scanning_) return core::Error::Ok;
+
+  WiFi.scanDelete();
+  const int16_t res = WiFi.scanNetworks(/*async=*/true, /*show_hidden=*/false);
+  if (res == WIFI_SCAN_FAILED) {
+    setStatus("Scan failed");
+    ++revision_;
+    return core::Error::HardwareFault;
+  }
+  scanning_ = true;
+  if (state_ != WifiState::Connected && state_ != WifiState::Connecting) {
+    state_ = WifiState::Scanning;
+    setStatus("Scanning 2.4 GHz...");
+  }
+  ++revision_;
+  return core::Error::Ok;
+}
+
+core::Error WifiService::connect(const char* ssid, const char* password) {
+  if (!initialized_) return core::Error::NotInitialized;
+  if (ssid == nullptr || ssid[0] == '\0') return core::Error::InvalidArg;
+  if (!enabled_) {
+    setEnabled(true);
+  }
+
+  snprintf(pendingSsid_, sizeof(pendingSsid_), "%s", ssid);
+  snprintf(pendingPass_, sizeof(pendingPass_), "%s", password != nullptr ? password : "");
+
+  if (scanning_) {
+    WiFi.scanDelete();
+    scanning_ = false;
+  }
+  WiFi.disconnect(false, false);
+  if (pendingPass_[0] != '\0') {
+    WiFi.begin(pendingSsid_, pendingPass_);
+  } else {
+    WiFi.begin(pendingSsid_);
+  }
+
+  pendingConnect_ = true;
+  autoConnectAfterScan_ = false;
+  connectStartMs_ = millis();
+  state_ = WifiState::Connecting;
+  ntpRequested_ = false;
+  char msg[48];
+  snprintf(msg, sizeof(msg), "Connecting to %.28s...", pendingSsid_);
+  setStatus(msg);
+  ++revision_;
+  return core::Error::Ok;
+}
+
+void WifiService::disconnect() {
+  if (!enabled_) return;
+  WiFi.disconnect(false, false);
+  pendingConnect_ = false;
+  autoConnectAfterScan_ = false;
+  connectedSsid_[0] = '\0';
+  std::strcpy(ipStr_, "0.0.0.0");
+  rssiDbm_ = -100;
+  ntpRequested_ = false;
+  state_ = WifiState::Idle;
+  setStatus("Disconnected");
+  ++revision_;
+}
+
+bool WifiService::forgetNetwork(const char* ssid) {
+  if (ssid == nullptr || ssid[0] == '\0') return false;
+  const bool wasCurrent = (std::strcmp(connectedSsid_, ssid) == 0);
+  const bool removed = core::conn::forgetSavedNetwork(config_, ssid);
+  if (removed) {
+    saveConfigToNvs();
+    refreshSavedFlags();
+  }
+  if (wasCurrent) {
+    disconnect();
+  }
+  ++revision_;
+  return removed;
+}
+
+void WifiService::setAutoConnect(bool autoConnect) {
+  if (config_.autoConnect == autoConnect) return;
+  config_.autoConnect = autoConnect;
+  saveConfigToNvs();
+  ++revision_;
+}
+
+void WifiService::syncNtpNow() {
+  if (state_ != WifiState::Connected) return;
+  configTime(0, 0, "pool.ntp.org", "time.nist.gov", "time.google.com");
+  ntpRequested_ = true;
+  ++revision_;
+}
+
+void WifiService::refreshSavedFlags() {
+  for (size_t i = 0; i < apCount_; ++i) {
+    aps_[i].saved = (core::conn::findSavedPassword(config_, aps_[i].ssid) != nullptr);
+  }
+}
+
+void WifiService::ingestScanResults(int16_t foundCount) {
+  apCount_ = 0;
+  if (foundCount > 0) {
+    for (int16_t i = 0; i < foundCount; ++i) {
+      const String s = WiFi.SSID(i);
+      if (s.length() == 0) continue;
+      char clean[core::conn::kSsidMaxLen]{};
+      snprintf(clean, sizeof(clean), "%s", s.c_str());
+
+      const int32_t rssiRaw = WiFi.RSSI(i);
+      const int8_t rssi = static_cast<int8_t>(rssiRaw < -120 ? -120 : (rssiRaw > 0 ? 0 : rssiRaw));
+      const uint8_t ch = static_cast<uint8_t>(WiFi.channel(i));
+      const bool enc = (WiFi.encryptionType(i) != WIFI_AUTH_OPEN);
+
+      // Deduplicate by SSID, keeping strongest RSSI
+      bool updated = false;
+      for (size_t j = 0; j < apCount_; ++j) {
+        if (std::strcmp(aps_[j].ssid, clean) == 0) {
+          if (rssi > aps_[j].rssi) {
+            aps_[j].rssi = rssi;
+            aps_[j].channel = ch;
+            aps_[j].encrypted = enc;
+          }
+          updated = true;
+          break;
+        }
+      }
+      if (!updated && apCount_ < kMaxScanAps) {
+        auto& e = aps_[apCount_++];
+        std::strcpy(e.ssid, clean);
+        e.rssi = rssi;
+        e.channel = ch;
+        e.encrypted = enc;
+        e.saved = (core::conn::findSavedPassword(config_, clean) != nullptr);
+      }
+    }
+
+    // Sort strongest RSSI first
+    std::sort(aps_, aps_ + apCount_,
+              [](const WifiApEntry& a, const WifiApEntry& b) { return a.rssi > b.rssi; });
+  }
+  WiFi.scanDelete();
+  scanning_ = false;
+  if (state_ == WifiState::Scanning) {
+    state_ = WifiState::Idle;
+    char msg[40];
+    snprintf(msg, sizeof(msg), "Found %u network%s", static_cast<unsigned>(apCount_),
+             apCount_ == 1 ? "" : "s");
+    setStatus(msg);
+  }
+  ++revision_;
+
+  if (autoConnectAfterScan_ && state_ == WifiState::Idle) {
+    autoConnectAfterScan_ = false;
+    for (size_t i = 0; i < apCount_; ++i) {
+      const char* pass = core::conn::findSavedPassword(config_, aps_[i].ssid);
+      if (pass != nullptr) {
+        connect(aps_[i].ssid, pass);
+        break;
+      }
+    }
+  }
+}
+
+void WifiService::tick(uint32_t nowMs) {
+  if (!initialized_ || !enabled_) return;
+  if ((nowMs - lastPollMs_) < 250U) return;
+  lastPollMs_ = nowMs;
+
+  if (scanning_) {
+    const int16_t sc = WiFi.scanComplete();
+    if (sc >= 0) {
+      ingestScanResults(sc);
+    } else if (sc == WIFI_SCAN_FAILED) {
+      scanning_ = false;
+      if (state_ == WifiState::Scanning) {
+        state_ = WifiState::Idle;
+        setStatus("Scan failed");
+      }
+      ++revision_;
+    }
+  }
+
+  const wl_status_t st = WiFi.status();
+  if (st == WL_CONNECTED) {
+    if (state_ != WifiState::Connected) {
+      state_ = WifiState::Connected;
+      pendingConnect_ = false;
+      const String ssid = WiFi.SSID();
+      snprintf(connectedSsid_, sizeof(connectedSsid_), "%s",
+               ssid.length() > 0 ? ssid.c_str() : pendingSsid_);
+      const IPAddress ip = WiFi.localIP();
+      snprintf(ipStr_, sizeof(ipStr_), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+      rssiDbm_ = static_cast<int8_t>(WiFi.RSSI());
+
+      if (pendingSsid_[0] != '\0' && std::strcmp(connectedSsid_, pendingSsid_) == 0) {
+        core::conn::upsertSavedNetwork(config_, pendingSsid_, pendingPass_);
+        saveConfigToNvs();
+        refreshSavedFlags();
+      }
+      setStatus("Connected");
+      if (!ntpRequested_) {
+        syncNtpNow();
+      }
+      ++revision_;
+    } else {
+      const int8_t curRssi = static_cast<int8_t>(WiFi.RSSI());
+      if (std::abs(static_cast<int>(curRssi) - static_cast<int>(rssiDbm_)) >= 4) {
+        rssiDbm_ = curRssi;
+        ++revision_;
+      }
+    }
+
+    if (!ntpSynced_) {
+      const time_t epoch = std::time(nullptr);
+      if (epoch >= kValidEpochFloor) {
+        ntpSynced_ = true;
+        ++revision_;
+      }
+    }
+  } else if (pendingConnect_) {
+    if (st == WL_NO_SSID_AVAIL) {
+      pendingConnect_ = false;
+      state_ = WifiState::Failed;
+      setStatus("Network not found");
+      ++revision_;
+    } else if (st == WL_CONNECT_FAILED) {
+      pendingConnect_ = false;
+      state_ = WifiState::Failed;
+      setStatus("Auth failed · check password");
+      ++revision_;
+    } else if ((nowMs - connectStartMs_) >= kConnectTimeoutMs) {
+      pendingConnect_ = false;
+      WiFi.disconnect(false, false);
+      state_ = WifiState::Failed;
+      setStatus("Connection timed out");
+      ++revision_;
+    }
+  } else if (state_ == WifiState::Connected) {
+    // Lost connection
+    state_ = WifiState::Idle;
+    connectedSsid_[0] = '\0';
+    std::strcpy(ipStr_, "0.0.0.0");
+    rssiDbm_ = -100;
+    setStatus("Link dropped");
+    ++revision_;
+  }
+}
+
+bool WifiService::getUtcTime(uint8_t& hour, uint8_t& min, uint8_t& sec) const {
+  const time_t epoch = std::time(nullptr);
+  if (epoch < kValidEpochFloor) return false;
+  struct tm utcTm{};
+  gmtime_r(&epoch, &utcTm);
+  hour = static_cast<uint8_t>(utcTm.tm_hour);
+  min = static_cast<uint8_t>(utcTm.tm_min);
+  sec = static_cast<uint8_t>(utcTm.tm_sec);
+  return true;
+}
+
+bool WifiService::formatLocalClock(int16_t tzOffsetMinutes, char out[8]) const {
+  uint8_t h = 0;
+  uint8_t m = 0;
+  uint8_t s = 0;
+  if (!getUtcTime(h, m, s)) return false;
+  int32_t mins = static_cast<int32_t>(h) * 60 + static_cast<int32_t>(m) +
+                 static_cast<int32_t>(tzOffsetMinutes);
+  mins %= 1440;
+  if (mins < 0) mins += 1440;
+  snprintf(out, 8, "%02ld:%02ld", static_cast<long>(mins / 60), static_cast<long>(mins % 60));
+  return true;
+}
+
+}  // namespace lily::conn

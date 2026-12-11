@@ -517,7 +517,11 @@ class AppsLibraryScreen final : public IScreen {
 
     ListRowSpec wifiRow{};
     wifiRow.title = "Wi-Fi";
-    wifiRow.value = mgr.state().wifiOn ? "On" : "Off";
+    wifiRow.value = mgr.state().wifiOn
+                        ? ((mgr.state().wifiConnected && mgr.state().wifiSsid[0] != '\0')
+                               ? mgr.state().wifiSsid
+                               : "On")
+                        : "Off";
     wifiRow.icon = &lily_icon_wifi;
     wifiRow.hue = colors::kHueMessages;
     wifiRow.rightKind = RowRightKind::ValueChevron;
@@ -527,7 +531,11 @@ class AppsLibraryScreen final : public IScreen {
 
     ListRowSpec bleRow{};
     bleRow.title = "Bluetooth";
-    bleRow.value = mgr.state().bluetoothOn ? "On" : "Off";
+    bleRow.value = mgr.state().bluetoothOn
+                       ? (mgr.state().bleConnected
+                              ? "Connected"
+                              : (mgr.state().bleLabel[0] != '\0' ? mgr.state().bleLabel : "On"))
+                       : "Off";
     bleRow.icon = &lily_icon_bluetooth;
     bleRow.hue = colors::kHueMessages;
     bleRow.rightKind = RowRightKind::ValueChevron;
@@ -657,10 +665,22 @@ class SettingsOverviewScreen final : public IScreen {
               false, group, mgr);
     addNavRow(g1, "GPS", mgr.state().gpsFix ? "On · 3D fix" : (mgr.state().gpsOn ? "On" : "Off"),
               &lily_icon_gps, colors::kHueGps, core::ScreenId::GpsSettings, true, group, mgr);
-    addNavRow(g1, "Bluetooth", mgr.state().bluetoothOn ? "On" : "Off", &lily_icon_bluetooth,
-              colors::kHueMessages, core::ScreenId::BluetoothSettings, true, group, mgr);
-    addNavRow(g1, "Wi-Fi", mgr.state().wifiOn ? "On" : "Off", &lily_icon_wifi,
-              colors::kHueMessages, core::ScreenId::WifiSettings, true, group, mgr);
+    const char* btVal = "Off";
+    if (mgr.state().bluetoothOn) {
+      btVal = mgr.state().bleConnected
+                  ? "Connected"
+                  : (mgr.state().bleLabel[0] != '\0' ? mgr.state().bleLabel : "On");
+    }
+    addNavRow(g1, "Bluetooth", btVal, &lily_icon_bluetooth, colors::kHueMessages,
+              core::ScreenId::BluetoothSettings, true, group, mgr);
+    const char* wifiVal = "Off";
+    if (mgr.state().wifiOn) {
+      wifiVal = (mgr.state().wifiConnected && mgr.state().wifiSsid[0] != '\0')
+                    ? mgr.state().wifiSsid
+                    : "On";
+    }
+    addNavRow(g1, "Wi-Fi", wifiVal, &lily_icon_wifi, colors::kHueMessages,
+              core::ScreenId::WifiSettings, true, group, mgr);
 
     // Group 2: Sound, Keyboard & Display
     lv_obj_t* g2 = createGroupedList(body);
@@ -697,7 +717,7 @@ class SettingsOverviewScreen final : public IScreen {
     }
     addNavRow(g3, "Storage", storVal, &lily_icon_sd, colors::kHueSystem,
               core::ScreenId::StorageSettings, true, group, mgr);
-    addNavRow(g3, "About", "LilyOS 0.2.0", &lily_icon_info, colors::kHueSystem,
+    addNavRow(g3, "About", "LilyOS 0.7.0", &lily_icon_info, colors::kHueSystem,
               core::ScreenId::AboutSettings, true, group, mgr);
   }
 

@@ -26,6 +26,9 @@ struct ShellHooks {
   void (*onVolumeChanged)(uint8_t volumePct, void* ctx) = nullptr;
   void (*onKeyPressed)(uint8_t ascii, void* ctx) = nullptr;
   void* audioCtx = nullptr;
+  void (*onWifiEnabledChanged)(bool enabled, void* ctx) = nullptr;
+  void (*onBluetoothEnabledChanged)(bool enabled, void* ctx) = nullptr;
+  void* connCtx = nullptr;
 };
 
 struct ShellState {
@@ -34,7 +37,13 @@ struct ShellState {
   bool gpsOn = true;
   bool bluetoothOn = false;
   bool wifiOn = false;
+  bool wifiConnected = false;
+  bool bleConnected = false;
+  bool bleHidActive = false;
+  bool bleHidConnected = false;
   bool silent = false;
+  char wifiSsid[33] = "";
+  char bleLabel[20] = "MeshCore";
 
   uint32_t loraFreqKhz = 915000;
   uint8_t loraSf = 9;
@@ -65,6 +74,11 @@ class IScreen {
   virtual void onShow(ScreenManager& mgr) { (void)mgr; }
   virtual void onHide(ScreenManager& mgr) { (void)mgr; }
   virtual void onDestroy() {}
+  virtual bool onCaptureRawKey(uint8_t ascii, ScreenManager& mgr) {
+    (void)ascii;
+    (void)mgr;
+    return false;
+  }
   virtual bool onShortcutKey(char ch, ScreenManager& mgr) {
     (void)ch;
     (void)mgr;

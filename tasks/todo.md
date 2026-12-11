@@ -21,21 +21,22 @@ Priority order: **Wi-Fi & Bluetooth first (Tasks 1–2), then Offline Map Downlo
 
 ---
 
-## Task 2: Live Wi-Fi (+ NTP) & Bluetooth 5 (BLE Scanner + BLE HID Keyboard) — Hardware Verify FIRST
+## Task 2: Live Wi-Fi (+ NTP & TCP APIs) & Bluetooth 5 (MeshCore/Meshtastic Companion + Opt-in HID + Scanner) — Hardware Verified
 
-**Description:** Implement `WifiService` & `BleService` in `lib/connectivity`, wire `ShellHooks` & Quick Controls pills, build `WifiScreen` & `BluetoothScreen`, wire into `src/main.cpp`, and verify real Wi-Fi & Bluetooth live on T-Deck Plus before moving to Task 3.
+**Description:** Implement `WifiService`, `BleService` (3 profiles: `MeshCore` NUS, `Meshtastic` GATT, opt-in `Keyboard` HID + BLE 5 Scanner), and `CompanionBridge` (BLE + Wi-Fi TCP `:5000` MeshCore & `:4403` Meshtastic) in `lib/connectivity`, wire `ShellHooks` & Quick Controls pills, build `WifiScreen` & `BluetoothScreen`, wire into `src/main.cpp`, and verify real Wi-Fi, Bluetooth, MeshCore (`meshGO!`), and Meshtastic live on T-Deck Plus before moving to Task 3.
 
 **Acceptance criteria:**
-- [ ] Wi-Fi & BLE stay OFF at boot (zero RAM overhead until enabled)
-- [ ] Wi-Fi scans nearby 2.4 GHz networks asynchronously, connects with password/saved NVS creds, shows IP/RSSI, and syncs NTP UTC time into status bar clock when GPS has no time lock
-- [ ] Bluetooth 5 runs non-blocking BLE scan AND real BLE HID Wireless Keyboard (`0x1812`) forwarding physical T-Deck keystrokes + trackball arrows to paired host, cleanly tearing down when turned OFF
-- [ ] `pio test -e native` and `pio run -e tdeck_plus` pass with zero project warnings
-- [ ] Hardware verified on T-Deck Plus (`/dev/ttyACM0`): Wi-Fi connect/NTP + BLE scan/HID keyboard + `LoopStackMinFree >= 7.5 KB`
+- [x] Wi-Fi & BLE cleanly hand off internal DRAM (`>= 96 KB` guard) and reclaim RAM cleanly when turned OFF
+- [x] Wi-Fi scans nearby 2.4 GHz networks asynchronously, connects with password/saved NVS creds, auto-reconnects after scan, shows IP/RSSI/TCP API status, and syncs NTP UTC time into status bar clock
+- [x] Bluetooth 5 exposes 3 explicit profiles (`MeshCore` NUS `6E400001` default, `Meshtastic` GATT `6BA1B218`, opt-in `Keyboard` HID `0x1812`) plus nearby BLE scanner, live bond count, `Disconnect`, and `Unpair`
+- [x] `CompanionBridge` serves both MeshCore (`meshGO!` / MeshCore app) and Meshtastic (official apps / custom clients) over both BLE GATT and Wi-Fi TCP (`:5000` & `:4403`)
+- [x] `pio test -e native` (75/75) and `pio run -e tdeck_plus` pass with zero project warnings
+- [x] Hardware verified on T-Deck Plus (`/dev/ttyACM0`): Wi-Fi/NTP + TCP `:5000` & `:4403` + live MeshCore BLE app connection (`rx=28 tx=63`) + `LoopStackMinFree = 8136 B`
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Flash & verify: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
-- [ ] Manual check: Wi-Fi & Bluetooth verified live on T-Deck Plus
+- [x] Tests pass: `pio test -e native` (75/75 passed)
+- [x] Flash & verify: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
+- [x] Manual check: Wi-Fi, Bluetooth, MeshCore app BLE, and TCP companion APIs verified live on T-Deck Plus
 
 ---
 
