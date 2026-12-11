@@ -9,12 +9,12 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Using red-green-refactor TDD, implement pure C++17 `radio_types.hpp`, `radio_regions.hpp` (all 21 regions, Meshtastic slot hash & 9 presets, MeshCore 5 regional presets, Raw LoRa quick presets), and `link_budget.hpp` (Semtech SX1262 airtime, bitrate, sensitivity, link budget, auto-LDRO) in `lib/core`, covered by Unity native tests.
 
 **Acceptance criteria:**
-- [ ] `computeLinkBudget()` matches Semtech SX1262 / `05_radio_config.html` formulas for SF5–SF12 and BW 62.5/125/250/500 kHz including auto-LDRO
-- [ ] All 21 regions, Meshtastic slot-to-MHz calculation (`US` LongFast = `906.875 MHz`, `EU_868` = `869.525 MHz`), MeshCore presets (`910.525`, `869.618`, `915.800`), sync words (`0x2B` vs `0x12`), config sanitization, and staged diff counter verified by unit tests
-- [ ] `pio test -e native` passes all existing 31 + new test suites with zero warnings
+- [x] `computeLinkBudget()` matches Semtech SX1262 / `05_radio_config.html` formulas for SF5–SF12 and BW 62.5/125/250/500 kHz including auto-LDRO
+- [x] All 21 regions, Meshtastic slot-to-MHz calculation (`US` LongFast = `906.875 MHz`, `EU_868` = `869.525 MHz`), MeshCore presets (`910.525`, `869.618`, `915.800`), sync words (`0x2B` vs `0x12`), config sanitization, and staged diff counter verified by unit tests
+- [x] `pio test -e native` passes all existing 31 + new test suites with zero warnings
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
+- [x] Tests pass: `pio test -e native`
 
 **Files likely touched:**
 - `lib/core/include/lily/core/radio_types.hpp`
