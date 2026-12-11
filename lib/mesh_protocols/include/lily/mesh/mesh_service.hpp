@@ -1,0 +1,181 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include "lily/bsp/bsp.hpp"
+#include "lily/core/mesh_types.hpp"
+#include "lily/core/meshtastic_codec.hpp"
+#include "lily/core/result.hpp"
+#include "lily/radio/radio_service.hpp"
+
+namespace lily::mesh {
+
+using PositionProviderFn = bool (*)(core::PositionSample& out, void* ctx);
+using MeshMessageCallback = void (*)(const core::MeshMessage& msg, void* ctx);
+
+struct MeshIdentity {
+  static constexpr uint16_t kVersion = 1;
+
+  uint16_t version = kVersion;
+  uint32_t meshtasticNodeId = 0;
+  uint8_t x25519Priv[32]{};
+  uint8_t x25519Pub[32]{};
+  uint8_t ed25519Seed[32]{};
+  uint8_t ed25519Pub[32]{};
+  uint8_t ed25519Scalar[32]{};
+};
+
+class MeshService {
+ public:
+  static constexpr size_t kMaxChannels = 16;
+  static constexpr size_t kMaxPeers = 32;
+  static constexpr size_t kMaxMessages = 96;
+  static constexpr size_t kMaxHeardHints = 12;
+  static constexpr size_t kDedupCap = 32;
+
+  core::Error init(bsp::Bsp& bsp, radio::RadioService& radio);
+  void tick(uint32_t nowMs);
+
+  // Called by RadioService callbacks wired in main.cpp
+  void handleRxPacket(const radio::RadioPacket& pkt);
+  void handleTxDone(uint32_t airtimeMs, bool ok);
+
+  // Keeps default Meshtastic primary channel synced with active RadioConfig preset
+  void syncDefaultMeshtasticChannel();
+
+  // Active protocol inferred from RadioConfig (RawLoRa defaults UI view to Meshtastic)
+  core::MeshProtocol activeProtocol() const;
+
+  // Channel management
+  core::Error addMeshtasticChannel(const char* name, const char* keyStr, uint8_t* outId = nullptr);
+  core::Error addMeshCoreHashtagChannel(const char* name, uint8_t* outId = nullptr);
+  core::Error addMeshCorePskChannel(const char* name, const char* keyStr, uint8_t* outId = nullptr);
+  core::Error removeChannel(uint8_t channelId);
+
+  // Messaging & Announce
+  core::Error sendChannelMessage(uint8_t channelId, const char* text);
+  core::Error sendDirectMessage(uint32_t peerNodeId, const char* text);
+  core::Error sendAnnounce();
+
+  // Optional GPS provider (wired in Module 5 gps-service)
+  void setPositionProvider(PositionProviderFn fn, void* ctx) {
+    posProvider_ = fn;
+    posCtx_ = ctx;
+  }
+
+  void setIncomingCallback(MeshMessageCallback cb, void* ctx) {
+    msgCb_ = cb;
+    msgCtx_ = ctx;
+  }
+
+  // Identity & node naming
+  const MeshIdentity& identity() const { return id_; }
+  void formatShortName(char out[5]) const;
+
+  // Accessors
+  size_t channelCount() const { return channelCount_; }
+  const core::MeshChannel* channelAt(size_t idx) const {
+    return (idx < channelCount_) ? &channels_[idx] : nullptr;
+  }
+  const core::MeshChannel* findChannelById(uint8_t id) const;
+
+  size_t peerCount() const { return peerCount_; }
+  const core::MeshPeer* peerAt(size_t idx) const {
+    return (idx < peerCount_) ? &peers_[idx] : nullptr;
+  }
+  const core::MeshPeer* findPeer(core::MeshProtocol proto, uint32_t nodeId) const;
+
+  size_t messageCount() const { return msgCount_; }
+  const core::MeshMessage* messageAt(size_t chronoIdx) const;
+
+  size_t heardHintCount() const { return hintCount_; }
+  const core::HeardChannelHint* heardHintAt(size_t idx) const {
+    return (idx < hintCount_) ? &hints_[idx] : nullptr;
+  }
+  void clearHeardHints();
+
+  uint16_t totalUnreadCount() const;
+  void markThreadRead(const core::ThreadKey& key);
+
+  void setSelectedThread(const core::ThreadKey& key) { selectedThread_ = key; }
+  const core::ThreadKey& selectedThread() const { return selectedThread_; }
+
+  uint32_t revision() const { return revision_; }
+
+ private:
+  struct DedupEntry {
+    uint32_t from = 0;
+    uint32_t id = 0;
+  };
+
+  struct PendingAck {
+    bool active = false;
+    uint32_t sendAtMs = 0;
+    uint32_t toNode = 0;
+    uint32_t requestId = 0;
+    uint8_t channelId = 0;
+  };
+
+  void loadOrCreateIdentity();
+  void ensureDefaultChannels();
+  void loadChannelsFromFs();
+  void saveChannelsToFs();
+  void loadPeersFromFs();
+  void savePeersToFs();
+  void loadMessagesFromFs();
+  void saveMessagesToFs();
+
+  void handleMeshtasticRx(const radio::RadioPacket& pkt);
+  bool isDuplicate(uint32_t from, uint32_t id);
+  void recordHeardHash(core::MeshProtocol proto, uint8_t hashByte, float rssiDbm);
+  void suggestNameForHash(core::MeshProtocol proto, uint8_t hashByte, char out[24]) const;
+
+  core::MeshPeer* upsertPeer(core::MeshProtocol proto, uint32_t nodeId);
+  core::MeshChannel* findChannelMut(uint8_t id);
+  uint8_t allocateChannelId() const;
+  void appendMessage(const core::MeshMessage& msg);
+  uint32_t nextPacketId();
+  uint32_t currentEpochSec() const;
+
+  bsp::Bsp* bsp_ = nullptr;
+  radio::RadioService* radio_ = nullptr;
+  MeshIdentity id_{};
+
+  core::MeshChannel channels_[kMaxChannels]{};
+  size_t channelCount_ = 0;
+
+  core::MeshPeer peers_[kMaxPeers]{};
+  size_t peerCount_ = 0;
+
+  core::MeshMessage messages_[kMaxMessages]{};
+  size_t msgHead_ = 0;
+  size_t msgCount_ = 0;
+  uint32_t nextSeqId_ = 1;
+
+  core::HeardChannelHint hints_[kMaxHeardHints]{};
+  size_t hintCount_ = 0;
+
+  DedupEntry dedup_[kDedupCap]{};
+  size_t dedupHead_ = 0;
+
+  PendingAck pendingAck_{};
+  uint32_t pendingTxMsgSeq_ = 0;
+  uint32_t packetIdCounter_ = 0;
+  uint32_t revision_ = 1;
+  bool dirtyMessages_ = false;
+  bool dirtyPeers_ = false;
+  uint32_t lastMsgSaveMs_ = 0;
+
+  core::ThreadKey selectedThread_{};
+  PositionProviderFn posProvider_ = nullptr;
+  void* posCtx_ = nullptr;
+  MeshMessageCallback msgCb_ = nullptr;
+  void* msgCtx_ = nullptr;
+
+  // Scratch buffers kept off loopTask stack
+  uint8_t txWire_[255]{};
+  core::meshtastic::DecodedPacket meshDecScratch_{};
+  bool initialized_ = false;
+};
+
+}  // namespace lily::mesh

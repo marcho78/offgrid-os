@@ -30,13 +30,13 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Create `lib/mesh_protocols` (`library.json`, `mesh_service.hpp`, `mesh_service.cpp`) managing persistent NVS node identity & X25519/Ed25519 keys (`"mesh_id_v1"`), LittleFS channel & message storage (`/mesh/`), duplicate packet filtering, observed unknown channel-hash hint tracking, optional GPS position hook, and full Meshtastic RX/TX dispatch wired to `RadioService`.
 
 **Acceptance criteria:**
-- [ ] Pre-joins active Meshtastic primary channel (`AQ==`, synced to active preset) and MeshCore `#public` (`0x11`); custom channels & messages persist across reboot on LittleFS
-- [ ] Decodes live Meshtastic `TEXT_MESSAGE`, `NODEINFO`, `POSITION`, `ROUTING` ACK, and PKI DMs; tracks unmatched `channel_hash` observations for Join Channel suggestions
-- [ ] Enforces `RadioService::transmit()` (strictly respecting `listenOnly`) and builds cleanly with zero warnings
+- [x] Pre-joins active Meshtastic primary channel (`AQ==`, synced to active preset) and MeshCore `#public` (`0x11`); custom channels & messages persist across reboot on LittleFS
+- [x] Decodes live Meshtastic `TEXT_MESSAGE`, `NODEINFO`, `POSITION`, `ROUTING` ACK, and PKI DMs; tracks unmatched `channel_hash` observations for Join Channel suggestions
+- [x] Enforces `RadioService::transmit()` (strictly respecting `listenOnly`) and builds cleanly with zero warnings
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Build succeeds: `pio run -e tdeck_plus`
+- [x] Tests pass: `pio test -e native` (51/51 passed)
+- [x] Build succeeds: `pio run -e tdeck_plus` (zero warnings in `mesh_protocols`)
 
 **Files likely touched:**
 - `platformio.ini`

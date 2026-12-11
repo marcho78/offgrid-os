@@ -1,0 +1,11 @@
+{
+  "name": "mesh_protocols",
+  "version": "0.1.0",
+  "description": "LilyOS Meshtastic and MeshCore over-the-air protocol engines, channel manager, and Messages UI",
+  "dependencies": {
+    "core": "*",
+    "bsp": "*",
+    "radio_core": "*",
+    "ui_kit": "*"
+  }
+}
