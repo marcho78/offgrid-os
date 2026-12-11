@@ -41,6 +41,16 @@ struct RadioMetrics {
   int16_t lastDriverCode = 0;
 };
 
+struct RadioHardwareDiag {
+  uint8_t statusByte = 0;
+  uint8_t chipMode = 0;  // 2=STDBY_RC, 3=STDBY_XOSC, 4=FS, 5=RX, 6=TX
+  uint16_t deviceErrors = 0;
+  uint32_t irqFlags = 0;
+  uint8_t dio1Level = 0;
+  uint8_t busyLevel = 0;
+  float rssiInstDbm = -120.0f;
+};
+
 using RxPacketCallback = void (*)(const RadioPacket& pkt, void* ctx);
 using TxCompleteCallback = void (*)(uint32_t airtimeMs, bool ok, void* ctx);
 
@@ -53,6 +63,7 @@ class RadioService {
   ~RadioService();
 
   core::Error init(bsp::Bsp& bsp);
+  RadioHardwareDiag readHardwareDiag();
   core::Error applyConfig(const core::RadioConfig& cfg, bool saveToNvs = true);
   core::Error setEnabled(bool on);
   void setListenOnly(bool listenOnly);

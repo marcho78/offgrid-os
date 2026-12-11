@@ -165,6 +165,10 @@ class MeshService {
   bool dirtyMessages_ = false;
   bool dirtyPeers_ = false;
   uint32_t lastMsgSaveMs_ = 0;
+  core::RadioProfile lastRadioProfile_ = core::RadioProfile::Meshtastic;
+  core::ModemPresetId lastRadioPreset_ = core::ModemPresetId::MeshLongFast;
+  uint8_t lastRadioSf_ = 0;
+  uint32_t lastRadioBw_ = 0;
 
   core::ThreadKey selectedThread_{};
   PositionProviderFn posProvider_ = nullptr;

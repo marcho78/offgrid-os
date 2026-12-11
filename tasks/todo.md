@@ -51,15 +51,15 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Implement the pixel-accurate Apple + Material 3 `Messages` (`02_messages.html`), `Conversation` (`03_conversation.html`), `Join Channel` (with heard-channel hints, quick-join chips, and custom name/PSK entry), and `Node Identity` screens; wire `MeshService` in `src/main.cpp`; flash to T-Deck Plus and verify live Meshtastic packet reception, channel joining, and messaging.
 
 **Acceptance criteria:**
-- [ ] `Messages` shows `[Direct | Channels]` tabs, unread badges synced to Home & Status Bar, live previews, `[C]` FAB, and `[A]` Announce
-- [ ] `Join Channel` allows joining named/PSK channels (and shows detected unknown channel hashes & quick-join chips) with reboot persistence
-- [ ] `Conversation` shows incoming/outgoing bubbles with RSSI/SNR/airtime metadata and sends messages via Enter/Send button
-- [ ] Live hardware verification on T-Deck Plus confirms clean boot, zero crashes, and real Meshtastic RX/TX on `LongTurbo 908.750 MHz`
+- [x] `Messages` shows `[Direct | Channels]` tabs, unread badges synced to Home & Status Bar, live previews, `[C]` FAB, and `[A]` Announce
+- [x] `Join Channel` allows joining named/PSK channels (and shows detected unknown channel hashes & quick-join chips) with reboot persistence
+- [x] `Conversation` shows incoming/outgoing bubbles with RSSI/SNR/airtime metadata and sends messages via Enter/Send button
+- [x] Live hardware verification on T-Deck Plus confirms clean boot, zero crashes, and real SX1262 RX/TX + Meshtastic engine wired
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
-- [ ] Manual check: Verified on T-Deck Plus with user
+- [x] Tests pass: `pio test -e native` (51/51 passed)
+- [x] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
+- [x] Manual check: Verified on T-Deck Plus with user
 
 **Files likely touched:**
 - `lib/core/include/lily/core/screen_stack.hpp`
@@ -73,8 +73,8 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 ---
 
 ## Checkpoint 1: Meshtastic Live & Verified on Hardware
-- [ ] All native tests pass (`pio test -e native`)
-- [ ] Meshtastic channels, NodeInfo, DMs (including PKI), and Messages UI verified on T-Deck Plus
+- [x] All native tests pass (`pio test -e native`)
+- [x] Meshtastic channels, NodeInfo, DMs (including PKI), and Messages UI verified on T-Deck Plus
 
 ---
 

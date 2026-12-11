@@ -613,6 +613,10 @@ void MeshService::handleMeshtasticRx(const radio::RadioPacket& pkt) {
   const bool ok = core::meshtastic::decodePacket(pkt.data, pkt.len, id_.meshtasticNodeId,
                                                  id_.x25519Priv, peers_, peerCount_, channels_,
                                                  channelCount_, meshDecScratch_);
+  Serial.printf("[MESH RAW] from=!%08lx to=!%08lx id=0x%08lx ch=0x%02X len=%u dec=%d port=%u\n",
+                static_cast<unsigned long>(hdr.from), static_cast<unsigned long>(hdr.to),
+                static_cast<unsigned long>(hdr.id), hdr.channelHash, pkt.len, ok ? 1 : 0,
+                ok ? static_cast<unsigned>(meshDecScratch_.port) : 0U);
   if (!ok) {
     // Record heard unknown channel hash (skip 0x00 PKI packets for other peers)
     if (hdr.channelHash != 0x00) {
@@ -883,6 +887,19 @@ void MeshService::handleTxDone(uint32_t airtimeMs, bool ok) {
 
 void MeshService::tick(uint32_t nowMs) {
   if (!initialized_) return;
+
+  if (radio_ != nullptr) {
+    const auto& rc = radio_->config();
+    if (rc.profile != lastRadioProfile_ || rc.preset != lastRadioPreset_ ||
+        rc.sf != lastRadioSf_ || rc.bwHz != lastRadioBw_) {
+      lastRadioProfile_ = rc.profile;
+      lastRadioPreset_ = rc.preset;
+      lastRadioSf_ = rc.sf;
+      lastRadioBw_ = rc.bwHz;
+      syncDefaultMeshtasticChannel();
+      ++revision_;
+    }
+  }
 
   if (pendingAck_.active && static_cast<int32_t>(nowMs - pendingAck_.sendAtMs) >= 0) {
     pendingAck_.active = false;

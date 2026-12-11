@@ -8,6 +8,8 @@
 #include <freertos/task.h>
 #include "lily/bsp/bsp.hpp"
 #include "lily/core/radio_regions.hpp"
+#include "lily/mesh/mesh_screens.hpp"
+#include "lily/mesh/mesh_service.hpp"
 #include "lily/radio/radio_screens.hpp"
 #include "lily/radio/radio_service.hpp"
 #include "lily/ui/home_screen.hpp"
@@ -23,6 +25,7 @@ namespace {
 lily::bsp::Bsp gBsp;
 lily::bsp::BspDiagReport gDiag{};
 lily::radio::RadioService gRadio;
+lily::mesh::MeshService* gMesh = nullptr;
 lily::ui::LvglBridge gBridge;
 lily::ui::ScreenManager gShell;
 
@@ -61,6 +64,16 @@ const char* resetReasonName(esp_reset_reason_t r) {
   }
 }
 
+void onMeshIncoming(const lily::core::MeshMessage& msg, void*) {
+  if (gMesh != nullptr) {
+    const uint16_t unread = gMesh->totalUnreadCount();
+    gShell.state().unreadMessages = static_cast<uint8_t>(unread > 255U ? 255U : unread);
+  }
+  char pill[24];
+  snprintf(pill, sizeof(pill), "MSG · %.14s", msg.senderName);
+  gShell.setTransientLivePill(lily::ui::LivePillMode::Message, pill, 4500);
+}
+
 void onRadioRx(const lily::radio::RadioPacket& pkt, void*) {
   char pill[24];
   const int rssiInt = static_cast<int>(std::lround(pkt.rssiDbm));
@@ -77,6 +90,9 @@ void onRadioRx(const lily::radio::RadioPacket& pkt, void*) {
   Serial.printf("[RADIO RX] len=%u rssi=%.1f dBm snr=%.1f dB crcErr=%d\n", pkt.len,
                 static_cast<double>(pkt.rssiDbm), static_cast<double>(pkt.snrDb),
                 pkt.crcError ? 1 : 0);
+  if (gMesh != nullptr) {
+    gMesh->handleRxPacket(pkt);
+  }
 }
 
 void onRadioTxDone(uint32_t airtimeMs, bool ok, void*) {
@@ -92,6 +108,9 @@ void onRadioTxDone(uint32_t airtimeMs, bool ok, void*) {
   Serial.printf("[RADIO TX] ok=%d airtime=%lu ms totalTx=%lu\n", ok ? 1 : 0,
                 static_cast<unsigned long>(airtimeMs),
                 static_cast<unsigned long>(gRadio.metrics().txCount));
+  if (gMesh != nullptr) {
+    gMesh->handleTxDone(airtimeMs, ok);
+  }
 }
 
 void onQuickLoraToggle(bool on, void*) {
@@ -114,7 +133,7 @@ void logBootTelemetry() {
   const uint32_t stackFreeBytes =
       static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr)) * sizeof(StackType_t);
   Serial.println("========================================");
-  Serial.println("LilyOS 0.3.0 (radio-core) Boot Telemetry");
+  Serial.println("LilyOS 0.4.0 (mesh-protocols) Boot Telemetry");
   Serial.println("========================================");
   Serial.printf("Reset:    %s | LoopStackMinFree: %lu B (of 16384 B)\n",
                 resetReasonName(esp_reset_reason()),
@@ -136,6 +155,7 @@ void logBootTelemetry() {
                 gDiag.storage.sdMounted ? "OK" : "NO_CARD",
                 static_cast<unsigned long long>(gDiag.storage.sdFreeBytes() / (1024ULL * 1024ULL)),
                 gDiag.storage.sdHasAppsDir ? "yes" : "no");
+  const auto hwDiag = gRadio.readHardwareDiag();
   Serial.printf("SX1262:   init=%s (drv=%d) %s/%s %lu.%03lu MHz SF%u BW%lu CR4/%u sync=0x%02X pwr=%ddBm\n",
                 rm.initialized ? "OK" : "FAIL", static_cast<int>(rm.lastDriverCode),
                 lily::core::profileName(rc.profile), lily::core::regionInfo(rc.region).code,
@@ -143,9 +163,23 @@ void logBootTelemetry() {
                 static_cast<unsigned long>(rc.freqKhz % 1000U), rc.sf,
                 static_cast<unsigned long>(rc.bwHz / 1000U), rc.crDenom, rc.syncWord,
                 static_cast<int>(rc.txPowerDbm));
+  Serial.printf("SX1262HW: mode=%u(stat=0x%02X) devErr=0x%04X irq=0x%04lX dio1=%u busy=%u rssi=%.1f dBm rx=%lu crcErr=%lu tx=%lu\n",
+                hwDiag.chipMode, hwDiag.statusByte, hwDiag.deviceErrors,
+                static_cast<unsigned long>(hwDiag.irqFlags), hwDiag.dio1Level, hwDiag.busyLevel,
+                static_cast<double>(hwDiag.rssiInstDbm), static_cast<unsigned long>(rm.rxCount),
+                static_cast<unsigned long>(rm.crcErrCount), static_cast<unsigned long>(rm.txCount));
+  if (gMesh != nullptr) {
+    const auto* defCh = gMesh->findChannelById(0);
+    Serial.printf("Mesh:     id=!%08lx ch0=%s(0x%02X) channels=%u peers=%u msgs=%u\n",
+                  static_cast<unsigned long>(gMesh->identity().meshtasticNodeId),
+                  defCh ? defCh->name : "none", defCh ? defCh->hashByte : 0U,
+                  static_cast<unsigned>(gMesh->channelCount()),
+                  static_cast<unsigned>(gMesh->peerCount()),
+                  static_cast<unsigned>(gMesh->messageCount()));
+  }
   Serial.printf("GPS:      %s (%lu baud)\n", gDiag.gps.detected ? "OK" : "NO_NMEA",
                 static_cast<unsigned long>(gDiag.gps.baudRate));
-  Serial.println("[LilyOS] Shell + SX1262 continuous RX ready");
+  Serial.println("[LilyOS] Shell + SX1262 + Meshtastic engine ready");
   Serial.println("========================================");
 }
 
@@ -201,6 +235,12 @@ void setup() {
   gRadio.setRxCallback(onRadioRx, nullptr);
   gRadio.setTxCallback(onRadioTxDone, nullptr);
 
+  gMesh = new lily::mesh::MeshService();
+  if (gMesh != nullptr) {
+    gMesh->init(gBsp, gRadio);
+    gMesh->setIncomingCallback(onMeshIncoming, nullptr);
+  }
+
   const auto bridgeErr = gBridge.init(gBsp);
   if (bridgeErr != lily::core::Error::Ok) {
     Serial.printf("[E] LvglBridge init failed: %s\n", lily::core::errorToString(bridgeErr));
@@ -209,6 +249,9 @@ void setup() {
 
   lily::ui::registerBuiltinScreens(gShell);
   lily::radio::registerRadioScreens(gShell, gRadio);
+  if (gMesh != nullptr) {
+    lily::mesh::registerMeshScreens(gShell, *gMesh, gRadio);
+  }
 
   lily::ui::ShellHooks hooks{};
   hooks.onLoraEnabledChanged = onQuickLoraToggle;
@@ -230,7 +273,23 @@ void loop() {
     logBootTelemetry();
   }
 
+  while (Serial.available() > 0) {
+    const int c = Serial.read();
+    if (c == 'd' || c == 'D') {
+      logBootTelemetry();
+    }
+  }
+
   gRadio.tick(now);
+  if (gMesh != nullptr) {
+    gMesh->tick(now);
+    const uint16_t unread = gMesh->totalUnreadCount();
+    const uint8_t clamped = static_cast<uint8_t>(unread > 255U ? 255U : unread);
+    if (gShell.state().unreadMessages != clamped) {
+      gShell.state().unreadMessages = clamped;
+      gShell.refreshStatusBar();
+    }
+  }
   gBridge.tick(now);
   gShell.tick(now);
 

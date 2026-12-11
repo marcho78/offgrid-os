@@ -1,0 +1,632 @@
+#include "lily/mesh/mesh_screens.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include "lily/core/radio_regions.hpp"
+#include "lily/ui/components.hpp"
+#include "lily/ui/icons.hpp"
+#include "lily/ui/theme.hpp"
+
+namespace lily::mesh {
+
+namespace {
+
+using namespace lily::ui;
+
+bool gShowChannelsTab = true;
+
+void clearChrome(lv_obj_t* obj) {
+  lv_obj_set_style_bg_opa(obj, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(obj, 0, 0);
+  lv_obj_set_style_pad_all(obj, 0, 0);
+  lv_obj_set_style_radius(obj, 0, 0);
+  lv_obj_set_scrollable(obj, false);
+}
+
+void goBack(void* ctx) {
+  static_cast<ScreenManager*>(ctx)->pop();
+}
+
+colors::IconHue peerHueForId(uint32_t nodeId) {
+  static constexpr colors::IconHue kHues[4] = {
+      colors::kHueMessages,
+      colors::kHueSound,
+      colors::kHueGps,
+      colors::kHueKeyboard,
+  };
+  return kHues[nodeId & 3U];
+}
+
+class MessagesScreen final : public IScreen {
+ public:
+  MessagesScreen(MeshService& mesh, radio::RadioService& radio) : mesh_(mesh), radio_(radio) {}
+
+  core::ScreenId id() const override { return core::ScreenId::Messages; }
+  const char* title() const override { return "Messages"; }
+
+  void onCreate(lv_obj_t* root, lv_group_t* group, ScreenManager& mgr) override {
+    mgr_ = &mgr;
+    group_ = group;
+
+    lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_all(root, 0, 0);
+    lv_obj_set_style_pad_row(root, 0, 0);
+
+    // Header: Back + "Messages" + [Direct | Channels] segmented control
+    AppHeaderParts hdr = createAppHeader(root, "Messages", false, goBack, &mgr, group);
+    lv_obj_set_style_text_font(hdr.titleLabel, Theme::fontHeader20(), 0);
+
+    static constexpr SegmentedOption kTabs[2] = {{"Direct"}, {"Channels"}};
+    tabs_.create(hdr.rightSlot, kTabs, 2, gShowChannelsTab ? 1U : 0U, true, onTabChange, this,
+                 group);
+
+    // Sub-bar: active protocol/preset + Announce [A] action pill
+    lv_obj_t* subBar = lv_obj_create(root);
+    clearChrome(subBar);
+    lv_obj_set_size(subBar, layout::kScreenW, 24);
+    lv_obj_set_style_pad_left(subBar, 10, 0);
+    lv_obj_set_style_pad_right(subBar, 10, 0);
+    lv_obj_set_flex_flow(subBar, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(subBar, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+
+    protoLbl_ = lv_label_create(subBar);
+    lv_obj_set_style_text_font(protoLbl_, Theme::fontLabel10(), 0);
+    lv_obj_set_style_text_color(protoLbl_, lv_color_hex(colors::kTextSecondary), 0);
+    lv_label_set_long_mode(protoLbl_, LV_LABEL_LONG_DOT);
+    lv_obj_set_flex_grow(protoLbl_, 1);
+
+    lv_obj_t* annBtn = lv_button_create(subBar);
+    clearChrome(annBtn);
+    lv_obj_set_size(annBtn, LV_SIZE_CONTENT, 20);
+    lv_obj_set_style_radius(annBtn, 10, 0);
+    lv_obj_set_style_bg_color(annBtn, lv_color_hex(colors::kContainer), 0);
+    lv_obj_set_style_bg_opa(annBtn, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_left(annBtn, 8, 0);
+    lv_obj_set_style_pad_right(annBtn, 8, 0);
+    lv_obj_set_style_outline_color(annBtn, lv_color_hex(colors::kPrimary), LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_outline_width(annBtn, 2, LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_outline_pad(annBtn, 1, LV_STATE_FOCUS_KEY);
+    lv_obj_add_event_cb(
+        annBtn,
+        [](lv_event_t* e) {
+          static_cast<MessagesScreen*>(lv_event_get_user_data(e))->triggerAnnounce();
+        },
+        LV_EVENT_CLICKED, this);
+
+    lv_obj_t* annLbl = lv_label_create(annBtn);
+    lv_label_set_text(annLbl, "Announce [A]");
+    lv_obj_set_style_text_font(annLbl, Theme::fontLabel10(), 0);
+    lv_obj_set_style_text_color(annLbl, lv_color_hex(colors::kOnContainer), 0);
+    lv_obj_center(annLbl);
+    lv_obj_set_event_bubble(annLbl, true);
+    lv_group_add_obj(group, annBtn);
+
+    // Scrollable thread list
+    listBox_ = lv_obj_create(root);
+    clearChrome(listBox_);
+    lv_obj_set_size(listBox_, layout::kScreenW, layout::kScreenH - layout::kStatusBarH - 58);
+    lv_obj_set_scrollable(listBox_, true);
+    lv_obj_set_scroll_dir(listBox_, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(listBox_, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_style_pad_top(listBox_, 2, 0);
+    lv_obj_set_style_pad_bottom(listBox_, 54, 0);
+    lv_obj_set_flex_flow(listBox_, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(listBox_, 2, 0);
+
+    // Floating [C] FAB -> Join Channel / Discover
+    lv_obj_t* fab = createFabButton(root, &lily_icon_edit, "C", onFabClick, this, group);
+    lv_obj_set_floating(fab, true);
+    lv_obj_align(fab, LV_ALIGN_BOTTOM_RIGHT, -10, -8);
+
+    rebuild();
+  }
+
+  void onShow(ScreenManager& mgr) override {
+    (void)mgr;
+    mesh_.syncDefaultMeshtasticChannel();
+    lastRev_ = 0xFFFFFFFFU;
+    rebuild();
+  }
+
+  void onTick(uint32_t nowMs, ScreenManager& mgr) override {
+    (void)nowMs;
+    (void)mgr;
+    if (mesh_.revision() != lastRev_) {
+      rebuild();
+    }
+  }
+
+  bool onShortcutKey(char ch, ScreenManager& mgr) override {
+    if (ch == 'c' || ch == 'C') {
+      mgr.push(core::ScreenId::JoinChannel);
+      return true;
+    }
+    if (ch == 'a' || ch == 'A') {
+      triggerAnnounce();
+      return true;
+    }
+    if (ch == 'i' || ch == 'I') {
+      mgr.push(core::ScreenId::NodeIdentity);
+      return true;
+    }
+    if (ch == '1') {
+      tabs_.setSelected(0, true);
+      return true;
+    }
+    if (ch == '2') {
+      tabs_.setSelected(1, true);
+      return true;
+    }
+    return false;
+  }
+
+ private:
+  void triggerAnnounce() {
+    const core::Error err = mesh_.sendAnnounce();
+    if (err == core::Error::Blocked) {
+      mgr_->showToast("Listen only: TX blocked", ToastTone::Warn);
+    } else if (err == core::Error::NotInitialized) {
+      mgr_->showToast("LoRa radio is off", ToastTone::Warn);
+    } else if (err == core::Error::BusBusy) {
+      mgr_->showToast("Radio busy, retry", ToastTone::Info);
+    } else if (err != core::Error::Ok) {
+      mgr_->showToast(mesh_.activeProtocol() == core::MeshProtocol::MeshCore
+                          ? "MeshCore advert in Task 5"
+                          : "Announce failed",
+                      ToastTone::Warn);
+    } else {
+      mgr_->showToast(mesh_.activeProtocol() == core::MeshProtocol::MeshCore
+                          ? "MeshCore ADVERT sent"
+                          : "NodeInfo broadcast sent",
+                      ToastTone::Success, 1800);
+    }
+  }
+
+  void rebuild() {
+    lastRev_ = mesh_.revision();
+    const core::MeshProtocol proto = mesh_.activeProtocol();
+    const auto& rc = radio_.config();
+
+    char subBuf[48];
+    snprintf(subBuf, sizeof(subBuf), "%s · %lu.%03lu MHz",
+             proto == core::MeshProtocol::MeshCore ? "MeshCore" : "Meshtastic",
+             static_cast<unsigned long>(rc.freqKhz / 1000U),
+             static_cast<unsigned long>(rc.freqKhz % 1000U));
+    lv_label_set_text(protoLbl_, subBuf);
+
+    lv_obj_clean(listBox_);
+    if (gShowChannelsTab) {
+      buildChannelsTab(proto);
+    } else {
+      buildDirectTab(proto);
+    }
+  }
+
+  void buildChannelsTab(core::MeshProtocol proto) {
+    size_t shown = 0;
+    for (size_t i = 0; i < mesh_.channelCount(); ++i) {
+      const core::MeshChannel* ch = mesh_.channelAt(i);
+      if (ch == nullptr || ch->protocol != proto) continue;
+
+      lv_obj_t* row = lv_button_create(listBox_);
+      clearChrome(row);
+      lv_obj_set_size(row, layout::kScreenW - 12, 44);
+      lv_obj_set_style_margin_left(row, 6, 0);
+      lv_obj_set_style_margin_right(row, 6, 0);
+      lv_obj_set_style_radius(row, 12, 0);
+      lv_obj_set_style_pad_left(row, 6, 0);
+      lv_obj_set_style_pad_right(row, 8, 0);
+      lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+      lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+      lv_obj_set_style_pad_column(row, 9, 0);
+      lv_obj_add_style(row, Theme::rowFocusStyle(), LV_STATE_FOCUS_KEY);
+      lv_obj_add_style(row, Theme::pressedStyle(), LV_STATE_PRESSED);
+      if (shown > 0) {
+        lv_obj_set_style_border_color(row, lv_color_hex(colors::kRowDivider), 0);
+        lv_obj_set_style_border_width(row, 1, 0);
+        lv_obj_set_style_border_side(row, LV_BORDER_SIDE_TOP, 0);
+      }
+      lv_obj_set_user_data(row, reinterpret_cast<void*>(static_cast<uintptr_t>(ch->id)));
+      lv_obj_add_event_cb(row, onChannelClick, LV_EVENT_CLICKED, this);
+
+      // Circular # badge
+      lv_obj_t* badge = lv_obj_create(row);
+      clearChrome(badge);
+      lv_obj_set_size(badge, 30, 30);
+      lv_obj_set_style_radius(badge, LV_RADIUS_CIRCLE, 0);
+      lv_obj_set_style_bg_color(badge,
+                                lv_color_hex(ch->isDefault ? colors::kContainer : colors::kTile),
+                                0);
+      lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, 0);
+      lv_obj_set_event_bubble(badge, true);
+
+      lv_obj_t* hashLbl = lv_label_create(badge);
+      lv_label_set_text(hashLbl, "#");
+      lv_obj_set_style_text_font(hashLbl, Theme::fontBody13(), 0);
+      lv_obj_set_style_text_color(
+          hashLbl, lv_color_hex(ch->isDefault ? colors::kOnContainer : colors::kTextPrimary), 0);
+      lv_obj_center(hashLbl);
+      lv_obj_set_event_bubble(hashLbl, true);
+
+      // Text column
+      lv_obj_t* col = lv_obj_create(row);
+      clearChrome(col);
+      lv_obj_set_flex_grow(col, 1);
+      lv_obj_set_height(col, LV_SIZE_CONTENT);
+      lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+      lv_obj_set_style_pad_row(col, 1, 0);
+      lv_obj_set_event_bubble(col, true);
+
+      lv_obj_t* topLine = lv_obj_create(col);
+      clearChrome(topLine);
+      lv_obj_set_size(topLine, LV_PCT(100), LV_SIZE_CONTENT);
+      lv_obj_set_flex_flow(topLine, LV_FLEX_FLOW_ROW);
+      lv_obj_set_flex_align(topLine, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+                            LV_FLEX_ALIGN_CENTER);
+      lv_obj_set_style_pad_column(topLine, 6, 0);
+      lv_obj_set_event_bubble(topLine, true);
+
+      lv_obj_t* nameLbl = lv_label_create(topLine);
+      lv_label_set_text(nameLbl, ch->name);
+      lv_label_set_long_mode(nameLbl, LV_LABEL_LONG_DOT);
+      lv_obj_set_flex_grow(nameLbl, 1);
+      lv_obj_set_style_text_font(nameLbl, Theme::fontBody13(), 0);
+      lv_obj_set_style_text_color(nameLbl, lv_color_hex(colors::kTextPrimary), 0);
+      lv_obj_set_event_bubble(nameLbl, true);
+
+      char tagBuf[18];
+      snprintf(tagBuf, sizeof(tagBuf), ch->isDefault ? "0x%02X · Pri" : "0x%02X", ch->hashByte);
+      lv_obj_t* tagLbl = lv_label_create(topLine);
+      lv_label_set_text(tagLbl, tagBuf);
+      lv_obj_set_style_text_font(tagLbl, Theme::fontLabel10(), 0);
+      lv_obj_set_style_text_color(
+          tagLbl, lv_color_hex(ch->unread > 0 ? colors::kOnContainer : colors::kTextSecondary), 0);
+      lv_obj_set_event_bubble(tagLbl, true);
+
+      lv_obj_t* botLine = lv_obj_create(col);
+      clearChrome(botLine);
+      lv_obj_set_size(botLine, LV_PCT(100), LV_SIZE_CONTENT);
+      lv_obj_set_flex_flow(botLine, LV_FLEX_FLOW_ROW);
+      lv_obj_set_flex_align(botLine, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+                            LV_FLEX_ALIGN_CENTER);
+      lv_obj_set_style_pad_column(botLine, 6, 0);
+      lv_obj_set_event_bubble(botLine, true);
+
+      lv_obj_t* prevLbl = lv_label_create(botLine);
+      lv_label_set_text(prevLbl, ch->lastPreview[0] != '\0' ? ch->lastPreview
+                                                            : "Listening · Tap to chat");
+      lv_label_set_long_mode(prevLbl, LV_LABEL_LONG_DOT);
+      lv_obj_set_flex_grow(prevLbl, 1);
+      lv_obj_set_style_text_font(prevLbl, Theme::fontSecondary11(), 0);
+      lv_obj_set_style_text_color(
+          prevLbl, lv_color_hex(ch->unread > 0 ? colors::kTextPrimary : colors::kTextSecondary), 0);
+      lv_obj_set_event_bubble(prevLbl, true);
+
+      if (ch->unread > 0) {
+        addUnreadBadge(botLine, ch->unread);
+      }
+
+      lv_group_add_obj(group_, row);
+      ++shown;
+    }
+
+    // "+ Join or Discover Channel" CTA row
+    size_t protoHints = 0;
+    for (size_t i = 0; i < mesh_.heardHintCount(); ++i) {
+      const auto* h = mesh_.heardHintAt(i);
+      if (h != nullptr && h->protocol == proto) ++protoHints;
+    }
+
+    lv_obj_t* joinRow = lv_button_create(listBox_);
+    clearChrome(joinRow);
+    lv_obj_set_size(joinRow, layout::kScreenW - 20, 40);
+    lv_obj_set_style_margin_left(joinRow, 10, 0);
+    lv_obj_set_style_margin_top(joinRow, 6, 0);
+    lv_obj_set_style_radius(joinRow, 12, 0);
+    lv_obj_set_style_bg_color(joinRow, lv_color_hex(colors::kGroup), 0);
+    lv_obj_set_style_bg_opa(joinRow, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_left(joinRow, 8, 0);
+    lv_obj_set_style_pad_right(joinRow, 10, 0);
+    lv_obj_set_flex_flow(joinRow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(joinRow, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(joinRow, 8, 0);
+    lv_obj_add_style(joinRow, Theme::rowFocusStyle(), LV_STATE_FOCUS_KEY);
+    lv_obj_add_style(joinRow, Theme::pressedStyle(), LV_STATE_PRESSED);
+    lv_obj_add_event_cb(
+        joinRow,
+        [](lv_event_t* e) {
+          static_cast<MessagesScreen*>(lv_event_get_user_data(e))
+              ->mgr_->push(core::ScreenId::JoinChannel);
+        },
+        LV_EVENT_CLICKED, this);
+
+    lv_obj_t* plusCircle = lv_obj_create(joinRow);
+    clearChrome(plusCircle);
+    lv_obj_set_size(plusCircle, 24, 24);
+    lv_obj_set_style_radius(plusCircle, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(plusCircle, lv_color_hex(colors::kContainer), 0);
+    lv_obj_set_style_bg_opa(plusCircle, LV_OPA_COVER, 0);
+    lv_obj_set_event_bubble(plusCircle, true);
+
+    lv_obj_t* plusLbl = lv_label_create(plusCircle);
+    lv_label_set_text(plusLbl, "+");
+    lv_obj_set_style_text_font(plusLbl, Theme::fontBody13(), 0);
+    lv_obj_set_style_text_color(plusLbl, lv_color_hex(colors::kPrimary), 0);
+    lv_obj_center(plusLbl);
+    lv_obj_set_event_bubble(plusLbl, true);
+
+    lv_obj_t* jCol = lv_obj_create(joinRow);
+    clearChrome(jCol);
+    lv_obj_set_flex_grow(jCol, 1);
+    lv_obj_set_height(jCol, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(jCol, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_event_bubble(jCol, true);
+
+    lv_obj_t* jTitle = lv_label_create(jCol);
+    lv_label_set_text(jTitle, "Join or Discover Channel");
+    lv_obj_set_style_text_font(jTitle, Theme::fontBody12(), 0);
+    lv_obj_set_style_text_color(jTitle, lv_color_hex(colors::kOnContainer), 0);
+    lv_obj_set_event_bubble(jTitle, true);
+
+    char jSubBuf[44];
+    if (protoHints > 0) {
+      snprintf(jSubBuf, sizeof(jSubBuf), "%u channel hash%s heard on air",
+               static_cast<unsigned>(protoHints), protoHints == 1 ? "" : "es");
+    } else {
+      snprintf(jSubBuf, sizeof(jSubBuf),
+               proto == core::MeshProtocol::MeshCore ? "Join #hashtag or PSK channel"
+                                                     : "Add channel name & PSK");
+    }
+    lv_obj_t* jSub = lv_label_create(jCol);
+    lv_label_set_text(jSub, jSubBuf);
+    lv_obj_set_style_text_font(jSub, Theme::fontLabel10(), 0);
+    lv_obj_set_style_text_color(
+        jSub, lv_color_hex(protoHints > 0 ? colors::kPrimary : colors::kTextSecondary), 0);
+    lv_obj_set_event_bubble(jSub, true);
+
+    lv_obj_t* chev = createTintedIcon(joinRow, &lily_icon_chevron, colors::kTextMuted);
+    lv_obj_set_event_bubble(chev, true);
+    lv_group_add_obj(group_, joinRow);
+  }
+
+  void buildDirectTab(core::MeshProtocol proto) {
+    // Collect matching peers sorted by most recent lastHeardSec
+    size_t idxs[MeshService::kMaxPeers]{};
+    size_t count = 0;
+    for (size_t i = 0; i < mesh_.peerCount(); ++i) {
+      const auto* p = mesh_.peerAt(i);
+      if (p != nullptr && p->protocol == proto) {
+        idxs[count++] = i;
+      }
+    }
+    for (size_t i = 0; i < count; ++i) {
+      for (size_t j = i + 1; j < count; ++j) {
+        const auto* a = mesh_.peerAt(idxs[i]);
+        const auto* b = mesh_.peerAt(idxs[j]);
+        if (b->lastHeardSec > a->lastHeardSec) {
+          const size_t tmp = idxs[i];
+          idxs[i] = idxs[j];
+          idxs[j] = tmp;
+        }
+      }
+    }
+
+    if (count == 0) {
+      lv_obj_t* card = lv_obj_create(listBox_);
+      lv_obj_set_scrollable(card, false);
+      lv_obj_add_style(card, Theme::groupCardStyle(), 0);
+      lv_obj_set_size(card, layout::kScreenW - 20, LV_SIZE_CONTENT);
+      lv_obj_set_style_margin_left(card, 10, 0);
+      lv_obj_set_style_margin_top(card, 6, 0);
+      lv_obj_set_style_pad_all(card, 12, 0);
+      lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+      lv_obj_set_style_pad_row(card, 4, 0);
+
+      lv_obj_t* t = lv_label_create(card);
+      lv_label_set_text(t, "No nodes heard yet");
+      lv_obj_set_style_text_font(t, Theme::fontBody13(), 0);
+      lv_obj_set_style_text_color(t, lv_color_hex(colors::kTextPrimary), 0);
+
+      lv_obj_t* d = lv_label_create(card);
+      lv_label_set_text(
+          d, "Nodes appear here automatically as NodeInfo or messages arrive on air. Press A to announce yourself.");
+      lv_label_set_long_mode(d, LV_LABEL_LONG_WRAP);
+      lv_obj_set_width(d, LV_PCT(100));
+      lv_obj_set_style_text_font(d, Theme::fontSecondary11(), 0);
+      lv_obj_set_style_text_color(d, lv_color_hex(colors::kTextSecondary), 0);
+      return;
+    }
+
+    for (size_t k = 0; k < count; ++k) {
+      const core::MeshPeer* p = mesh_.peerAt(idxs[k]);
+      if (p == nullptr) continue;
+
+      lv_obj_t* row = lv_button_create(listBox_);
+      clearChrome(row);
+      lv_obj_set_size(row, layout::kScreenW - 12, 44);
+      lv_obj_set_style_margin_left(row, 6, 0);
+      lv_obj_set_style_margin_right(row, 6, 0);
+      lv_obj_set_style_radius(row, 12, 0);
+      lv_obj_set_style_pad_left(row, 6, 0);
+      lv_obj_set_style_pad_right(row, 8, 0);
+      lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+      lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+      lv_obj_set_style_pad_column(row, 9, 0);
+      lv_obj_add_style(row, Theme::rowFocusStyle(), LV_STATE_FOCUS_KEY);
+      lv_obj_add_style(row, Theme::pressedStyle(), LV_STATE_PRESSED);
+      if (k > 0) {
+        lv_obj_set_style_border_color(row, lv_color_hex(colors::kRowDivider), 0);
+        lv_obj_set_style_border_width(row, 1, 0);
+        lv_obj_set_style_border_side(row, LV_BORDER_SIDE_TOP, 0);
+      }
+      lv_obj_set_user_data(row, reinterpret_cast<void*>(static_cast<uintptr_t>(p->nodeId)));
+      lv_obj_add_event_cb(row, onPeerClick, LV_EVENT_CLICKED, this);
+
+      // Rounded-10 initials avatar
+      const auto hue = peerHueForId(p->nodeId);
+      lv_obj_t* av = lv_obj_create(row);
+      clearChrome(av);
+      lv_obj_set_size(av, 30, 30);
+      lv_obj_set_style_radius(av, 10, 0);
+      lv_obj_set_style_bg_color(av, lv_color_hex(hue.bg), 0);
+      lv_obj_set_style_bg_opa(av, LV_OPA_COVER, 0);
+      lv_obj_set_event_bubble(av, true);
+
+      char initBuf[5]{};
+      snprintf(initBuf, sizeof(initBuf), "%.4s", p->shortName);
+      lv_obj_t* avLbl = lv_label_create(av);
+      lv_label_set_text(avLbl, initBuf);
+      lv_obj_set_style_text_font(avLbl, Theme::fontKeycap9(), 0);
+      lv_obj_set_style_text_color(avLbl, lv_color_hex(hue.fg), 0);
+      lv_obj_center(avLbl);
+      lv_obj_set_event_bubble(avLbl, true);
+
+      // Text column
+      lv_obj_t* col = lv_obj_create(row);
+      clearChrome(col);
+      lv_obj_set_flex_grow(col, 1);
+      lv_obj_set_height(col, LV_SIZE_CONTENT);
+      lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+      lv_obj_set_style_pad_row(col, 1, 0);
+      lv_obj_set_event_bubble(col, true);
+
+      lv_obj_t* topLine = lv_obj_create(col);
+      clearChrome(topLine);
+      lv_obj_set_size(topLine, LV_PCT(100), LV_SIZE_CONTENT);
+      lv_obj_set_flex_flow(topLine, LV_FLEX_FLOW_ROW);
+      lv_obj_set_flex_align(topLine, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+                            LV_FLEX_ALIGN_CENTER);
+      lv_obj_set_style_pad_column(topLine, 6, 0);
+      lv_obj_set_event_bubble(topLine, true);
+
+      lv_obj_t* nameLbl = lv_label_create(topLine);
+      lv_label_set_text(nameLbl, p->longName);
+      lv_label_set_long_mode(nameLbl, LV_LABEL_LONG_DOT);
+      lv_obj_set_flex_grow(nameLbl, 1);
+      lv_obj_set_style_text_font(nameLbl, Theme::fontBody13(), 0);
+      lv_obj_set_style_text_color(nameLbl, lv_color_hex(colors::kTextPrimary), 0);
+      lv_obj_set_event_bubble(nameLbl, true);
+
+      char metaBuf[24];
+      const int rssiInt = static_cast<int>(std::lround(p->lastRssiDbm));
+      if (p->hasPubKey) {
+        snprintf(metaBuf, sizeof(metaBuf), "PKI · %dh · %d", p->lastHops, rssiInt);
+      } else {
+        snprintf(metaBuf, sizeof(metaBuf), "%dh · %d dBm", p->lastHops, rssiInt);
+      }
+      lv_obj_t* metaLbl = lv_label_create(topLine);
+      lv_label_set_text(metaLbl, metaBuf);
+      lv_obj_set_style_text_font(metaLbl, Theme::fontLabel10(), 0);
+      lv_obj_set_style_text_color(
+          metaLbl, lv_color_hex(p->hasPubKey ? colors::kGpsFg : colors::kTextSecondary), 0);
+      lv_obj_set_event_bubble(metaLbl, true);
+
+      lv_obj_t* botLine = lv_obj_create(col);
+      clearChrome(botLine);
+      lv_obj_set_size(botLine, LV_PCT(100), LV_SIZE_CONTENT);
+      lv_obj_set_flex_flow(botLine, LV_FLEX_FLOW_ROW);
+      lv_obj_set_flex_align(botLine, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+                            LV_FLEX_ALIGN_CENTER);
+      lv_obj_set_style_pad_column(botLine, 6, 0);
+      lv_obj_set_event_bubble(botLine, true);
+
+      char fallbackPrev[28];
+      if (p->lastPreview[0] == '\0') {
+        snprintf(fallbackPrev, sizeof(fallbackPrev), "!%08lx · Tap to DM",
+                 static_cast<unsigned long>(p->nodeId));
+      }
+      lv_obj_t* prevLbl = lv_label_create(botLine);
+      lv_label_set_text(prevLbl, p->lastPreview[0] != '\0' ? p->lastPreview : fallbackPrev);
+      lv_label_set_long_mode(prevLbl, LV_LABEL_LONG_DOT);
+      lv_obj_set_flex_grow(prevLbl, 1);
+      lv_obj_set_style_text_font(prevLbl, Theme::fontSecondary11(), 0);
+      lv_obj_set_style_text_color(
+          prevLbl, lv_color_hex(p->unread > 0 ? colors::kTextPrimary : colors::kTextSecondary), 0);
+      lv_obj_set_event_bubble(prevLbl, true);
+
+      if (p->unread > 0) {
+        addUnreadBadge(botLine, p->unread);
+      }
+
+      lv_group_add_obj(group_, row);
+    }
+  }
+
+  static void addUnreadBadge(lv_obj_t* parent, uint16_t unread) {
+    lv_obj_t* b = lv_obj_create(parent);
+    clearChrome(b);
+    lv_obj_set_size(b, LV_SIZE_CONTENT, 16);
+    lv_obj_set_style_min_width(b, 16, 0);
+    lv_obj_set_style_radius(b, 8, 0);
+    lv_obj_set_style_bg_color(b, lv_color_hex(colors::kPrimary), 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_left(b, 5, 0);
+    lv_obj_set_style_pad_right(b, 5, 0);
+    lv_obj_set_event_bubble(b, true);
+
+    char cnt[8];
+    snprintf(cnt, sizeof(cnt), "%u", static_cast<unsigned>(unread > 99 ? 99 : unread));
+    lv_obj_t* lbl = lv_label_create(b);
+    lv_label_set_text(lbl, cnt);
+    lv_obj_set_style_text_font(lbl, Theme::fontKeycap9(), 0);
+    lv_obj_set_style_text_color(lbl, lv_color_hex(colors::kOnPrimary), 0);
+    lv_obj_center(lbl);
+    lv_obj_set_event_bubble(lbl, true);
+  }
+
+  static void onTabChange(int32_t idx, void* ctx) {
+    auto* self = static_cast<MessagesScreen*>(ctx);
+    if (self == nullptr) return;
+    gShowChannelsTab = (idx == 1);
+    self->rebuild();
+  }
+
+  static void onFabClick(void* ctx) {
+    auto* self = static_cast<MessagesScreen*>(ctx);
+    if (self != nullptr && self->mgr_ != nullptr) {
+      self->mgr_->push(core::ScreenId::JoinChannel);
+    }
+  }
+
+  static void onChannelClick(lv_event_t* e) {
+    auto* self = static_cast<MessagesScreen*>(lv_event_get_user_data(e));
+    lv_obj_t* row = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
+    if (self == nullptr || row == nullptr) return;
+    const uint8_t chId = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(row)));
+    self->mesh_.setSelectedThread(core::ThreadKey{self->mesh_.activeProtocol(), true, chId, 0});
+    self->mgr_->push(core::ScreenId::Conversation);
+  }
+
+  static void onPeerClick(lv_event_t* e) {
+    auto* self = static_cast<MessagesScreen*>(lv_event_get_user_data(e));
+    lv_obj_t* row = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
+    if (self == nullptr || row == nullptr) return;
+    const uint32_t nodeId =
+        static_cast<uint32_t>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(row)));
+    self->mesh_.setSelectedThread(core::ThreadKey{self->mesh_.activeProtocol(), false, 0, nodeId});
+    self->mgr_->push(core::ScreenId::Conversation);
+  }
+
+  MeshService& mesh_;
+  radio::RadioService& radio_;
+  ScreenManager* mgr_ = nullptr;
+  lv_group_t* group_ = nullptr;
+  SegmentedControl tabs_{};
+  lv_obj_t* protoLbl_ = nullptr;
+  lv_obj_t* listBox_ = nullptr;
+  uint32_t lastRev_ = 0;
+};
+
+}  // namespace
+
+namespace detail {
+
+ui::IScreen* createMessagesScreen(MeshService& mesh, radio::RadioService& radio) {
+  return new MessagesScreen(mesh, radio);
+}
+
+}  // namespace detail
+
+}  // namespace lily::mesh

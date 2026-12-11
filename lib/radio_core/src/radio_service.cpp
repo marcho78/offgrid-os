@@ -15,6 +15,14 @@ constexpr const char* kNvsRadioKey = "radio_v1";
 
 volatile bool gDio1Flag = false;
 
+class DiagSx1262 final : public SX1262 {
+ public:
+  using SX1262::SX1262;
+  uint8_t diagStatus() { return getStatus(); }
+  uint16_t diagDeviceErrors() { return getDeviceErrors(); }
+  int16_t diagClearIrq() { return clearIrqStatus(); }
+};
+
 }  // namespace
 
 void IRAM_ATTR RadioService::onDio1Isr() {
@@ -76,7 +84,7 @@ core::Error RadioService::init(bsp::Bsp& bsp) {
     hal_ = new LilyRadioHal(bsp.spi());
     module_ = new Module(hal_, bsp::pins::kRadioCs, bsp::pins::kRadioDio1, bsp::pins::kRadioRst,
                          bsp::pins::kRadioBusy);
-    radio_ = new SX1262(module_);
+    radio_ = new DiagSx1262(module_);
   }
 
   gDio1Flag = false;
@@ -318,7 +326,26 @@ void RadioService::handleDio1Event(uint32_t nowMs) {
     }
   }
 
+  if (st != RADIOLIB_ERR_NONE && st != RADIOLIB_ERR_CRC_MISMATCH) {
+    static_cast<DiagSx1262*>(radio_)->diagClearIrq();
+  }
   startRxMode();
+}
+
+RadioHardwareDiag RadioService::readHardwareDiag() {
+  RadioHardwareDiag d{};
+  d.dio1Level = static_cast<uint8_t>(digitalRead(bsp::pins::kRadioDio1));
+  d.busyLevel = static_cast<uint8_t>(digitalRead(bsp::pins::kRadioBusy));
+  if (radio_ == nullptr || !metrics_.initialized) {
+    return d;
+  }
+  auto* drv = static_cast<DiagSx1262*>(radio_);
+  d.statusByte = drv->diagStatus();
+  d.chipMode = static_cast<uint8_t>((d.statusByte >> 4) & 0x07U);
+  d.deviceErrors = drv->diagDeviceErrors();
+  d.irqFlags = radio_->getIrqFlags();
+  d.rssiInstDbm = radio_->getRSSI(false);
+  return d;
 }
 
 void RadioService::tick(uint32_t nowMs) {
@@ -326,7 +353,7 @@ void RadioService::tick(uint32_t nowMs) {
     return;
   }
 
-  if (gDio1Flag) {
+  if (gDio1Flag || digitalRead(bsp::pins::kRadioDio1) == HIGH) {
     gDio1Flag = false;
     handleDio1Event(nowMs);
   } else if (metrics_.transmitting && (nowMs - txStartMs_) >= txTimeoutMs_) {

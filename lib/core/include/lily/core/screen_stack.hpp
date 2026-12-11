@@ -10,6 +10,7 @@ enum class ScreenId : uint8_t {
   Home = 0,
   Messages,
   Conversation,
+  JoinChannel,
   Radio,
   RadioConfig,
   RadioConsole,

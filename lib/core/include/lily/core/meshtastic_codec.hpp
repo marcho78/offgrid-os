@@ -465,12 +465,16 @@ inline size_t encodeChannelDataPacket(const PacketHeader& header,
                                       const uint8_t* expandedKey,
                                       size_t expandedKeyLen,
                                       uint8_t* outBuf,
-                                      size_t outCap) {
+                                      size_t outCap,
+                                      bool wantResponse = false) {
   uint8_t pb[224];
   size_t pbLen = 0;
   if (!detail::pbWriteVarintField(pb, sizeof(pb), pbLen, 1, static_cast<uint32_t>(port))) return 0;
   if (appPayload != nullptr && appPayloadLen > 0) {
     if (!detail::pbWriteBytesField(pb, sizeof(pb), pbLen, 2, appPayload, appPayloadLen)) return 0;
+  }
+  if (wantResponse) {
+    if (!detail::pbWriteVarintField(pb, sizeof(pb), pbLen, 3, 1U)) return 0;
   }
   if (requestId != 0) {
     if (!detail::pbWriteFixed32Field(pb, sizeof(pb), pbLen, 6, requestId)) return 0;
@@ -542,7 +546,7 @@ inline size_t encodeNodeInfoPacket(uint32_t fromNode,
   h.wantAck = false;
   h.channelHash = ch.hashByte;
   return encodeChannelDataPacket(h, PortNum::NodeInfo, userPb, userLen, 0, ch.psk, ch.pskLen,
-                                 outBuf, outCap);
+                                 outBuf, outCap, true);
 }
 
 inline size_t encodeAckPacket(uint32_t fromNode,

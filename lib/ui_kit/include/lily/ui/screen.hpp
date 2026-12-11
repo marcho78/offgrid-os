@@ -128,7 +128,7 @@ class ScreenManager : public IInputInterceptor {
   void onStatusBarPullDown() override;
 
  private:
-  static constexpr size_t kMaxFactories = 24;
+  static constexpr size_t kMaxFactories = 32;
 
   struct FactoryEntry {
     core::ScreenId id = core::ScreenId::Home;
