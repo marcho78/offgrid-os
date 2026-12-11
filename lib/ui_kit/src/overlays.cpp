@@ -553,7 +553,7 @@ void QuickControlsOverlay::onCloseClick(void* ctx) {
 
 void QuickControlsOverlay::onPillClick(lv_event_t* e) {
   auto* self = static_cast<QuickControlsOverlay*>(lv_event_get_user_data(e));
-  lv_obj_t* btn = static_cast<lv_obj_t*>(lv_event_get_target(e));
+  lv_obj_t* btn = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
   if (self != nullptr && btn != nullptr) {
     const size_t idx = static_cast<size_t>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(btn)));
     self->toggleByIndex(idx);
@@ -824,7 +824,7 @@ void UniversalSearchOverlay::onTextChanged(lv_event_t* e) {
 
 void UniversalSearchOverlay::onResultClick(lv_event_t* e) {
   auto* self = static_cast<UniversalSearchOverlay*>(lv_event_get_user_data(e));
-  lv_obj_t* row = static_cast<lv_obj_t*>(lv_event_get_target(e));
+  lv_obj_t* row = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
   if (self != nullptr && row != nullptr) {
     self->selectedIdx_ = static_cast<size_t>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(row)));
     self->launchSelected();

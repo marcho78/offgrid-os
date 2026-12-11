@@ -125,15 +125,13 @@ core::Error ScreenManager::push(core::ScreenId next) {
   if (!initialized_) {
     return core::Error::NotInitialized;
   }
-  if (stack_.current() == next) {
+  if (pendingNav_ == PendingNavKind::None && stack_.current() == next) {
     return core::Error::Ok;
   }
-  stack_.setCurrentFocusIndex(captureCurrentFocusIndex());
-  const core::Error err = stack_.push(next);
-  if (err != core::Error::Ok) {
-    return err;
-  }
-  mountScreen(next, 0, false);
+  // Defer unmount/mount until ScreenManager::tick() so LVGL never deletes
+  // objects, focus groups, or activeScreen_ mid-event callback.
+  pendingNav_ = PendingNavKind::Push;
+  pendingTarget_ = next;
   return core::Error::Ok;
 }
 
@@ -141,11 +139,10 @@ core::Error ScreenManager::pop() {
   if (!initialized_) {
     return core::Error::NotInitialized;
   }
-  const auto res = stack_.pop();
-  if (!res.ok()) {
-    return res.error;
+  if (pendingNav_ == PendingNavKind::None && stack_.isHome()) {
+    return core::Error::NotFound;
   }
-  mountScreen(res.value, stack_.currentFocusIndex(), true);
+  pendingNav_ = PendingNavKind::Pop;
   return core::Error::Ok;
 }
 
@@ -153,12 +150,37 @@ void ScreenManager::goHome() {
   if (!initialized_) {
     return;
   }
-  closeAllOverlays();
-  if (stack_.isHome()) {
+  pendingNav_ = PendingNavKind::GoHome;
+}
+
+void ScreenManager::applyPendingNav() {
+  if (pendingNav_ == PendingNavKind::None) {
     return;
   }
-  stack_.goHome();
-  mountScreen(core::ScreenId::Home, stack_.currentFocusIndex(), true);
+  const PendingNavKind kind = pendingNav_;
+  const core::ScreenId target = pendingTarget_;
+  pendingNav_ = PendingNavKind::None;
+
+  if (kind == PendingNavKind::Push) {
+    if (stack_.current() == target) {
+      return;
+    }
+    stack_.setCurrentFocusIndex(captureCurrentFocusIndex());
+    if (stack_.push(target) == core::Error::Ok) {
+      mountScreen(target, 0, false);
+    }
+  } else if (kind == PendingNavKind::Pop) {
+    const auto res = stack_.pop();
+    if (res.ok()) {
+      mountScreen(res.value, stack_.currentFocusIndex(), true);
+    }
+  } else if (kind == PendingNavKind::GoHome) {
+    closeAllOverlays();
+    if (!stack_.isHome()) {
+      stack_.goHome();
+      mountScreen(core::ScreenId::Home, stack_.currentFocusIndex(), true);
+    }
+  }
 }
 
 void ScreenManager::unmountActiveScreen() {
@@ -183,6 +205,9 @@ void ScreenManager::unmountActiveScreen() {
 
 void ScreenManager::mountScreen(core::ScreenId id, uint16_t restoreFocusIndex, bool restoring) {
   unmountActiveScreen();
+  if (bridge_ != nullptr) {
+    bridge_->resetInputState();
+  }
 
   activeView_ = lv_obj_create(contentRoot_);
   clearChrome(activeView_);
@@ -385,6 +410,7 @@ void ScreenManager::tick(uint32_t nowMs) {
   if (!initialized_) {
     return;
   }
+  applyPendingNav();
   toast_.tick();
   if (transientPillMode_ != LivePillMode::Hidden &&
       static_cast<int32_t>(lv_tick_get() - transientPillExpireMs_) >= 0) {
@@ -393,6 +419,7 @@ void ScreenManager::tick(uint32_t nowMs) {
   if (activeScreen_ != nullptr) {
     activeScreen_->onTick(nowMs, *this);
   }
+  applyPendingNav();
 }
 
 void ScreenManager::onStatusBarTap(void* ctx) {
@@ -414,6 +441,9 @@ void ScreenManager::onStatusBarPullDown() {
 }
 
 bool ScreenManager::onRawKey(uint8_t ascii, bool focusedIsTextArea) {
+  if (pendingNav_ != PendingNavKind::None) {
+    return true;
+  }
   if (isShortcutsOpen()) {
     return shortcutOverlay_->handleKey(ascii);
   }
@@ -454,6 +484,9 @@ bool ScreenManager::onRawKey(uint8_t ascii, bool focusedIsTextArea) {
 }
 
 bool ScreenManager::onTrackballAction(core::TrackballAction action, uint8_t steps) {
+  if (pendingNav_ != PendingNavKind::None) {
+    return true;
+  }
   if (isShortcutsOpen()) {
     return shortcutOverlay_->handleTrackball(action, steps);
   }

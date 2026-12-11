@@ -25,6 +25,7 @@ class LvglBridge {
   void setInterceptor(IInputInterceptor* interceptor) { interceptor_ = interceptor; }
   void setActiveGroup(lv_group_t* group);
   lv_group_t* activeGroup() const { return activeGroup_; }
+  void resetInputState();
 
   void tick(uint32_t nowMs);
 

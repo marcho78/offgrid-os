@@ -62,6 +62,14 @@ void LvglBridge::setActiveGroup(lv_group_t* group) {
   }
 }
 
+void LvglBridge::resetInputState() {
+  kqHead_ = 0;
+  kqTail_ = 0;
+  kqCount_ = 0;
+  sendReleaseNext_ = false;
+  lv_indev_reset(nullptr, nullptr);
+}
+
 void LvglBridge::flushCb(lv_display_t* disp, const lv_area_t* area, uint8_t* pxMap) {
   auto* self = static_cast<LvglBridge*>(lv_display_get_user_data(disp));
   if (self != nullptr && self->bsp_ != nullptr) {

@@ -349,7 +349,7 @@ lv_obj_t* createIconWell(lv_obj_t* parent,
 
 lv_obj_t* createKeycap(lv_obj_t* parent, const char* label) {
   lv_obj_t* cap = lv_obj_create(parent);
-  clearContainerChrome(cap);
+  lv_obj_set_scrollable(cap, false);
   lv_obj_add_style(cap, Theme::keycapStyle(), 0);
   lv_obj_set_size(cap, LV_SIZE_CONTENT, 15);
   lv_obj_set_style_min_width(cap, 15, 0);
@@ -361,6 +361,7 @@ lv_obj_t* createKeycap(lv_obj_t* parent, const char* label) {
   lv_label_set_text(lbl, label != nullptr ? label : "");
   lv_obj_set_style_text_font(lbl, Theme::fontKeycap9(), 0);
   lv_obj_set_style_text_color(lbl, lv_color_hex(colors::kTextPrimary), 0);
+  lv_obj_set_event_bubble(lbl, true);
   return cap;
 }
 
@@ -816,7 +817,7 @@ void SegmentedControl::syncVisuals() {
 
 void SegmentedControl::onSegmentClick(lv_event_t* e) {
   auto* self = static_cast<SegmentedControl*>(lv_event_get_user_data(e));
-  lv_obj_t* target = static_cast<lv_obj_t*>(lv_event_get_target(e));
+  lv_obj_t* target = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
   if (self != nullptr && target != nullptr) {
     const size_t idx = static_cast<size_t>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(target)));
     self->setSelected(idx, true);
@@ -982,30 +983,44 @@ StagedBarParts createStagedChangesBar(lv_obj_t* parent,
   parts.revertBtn = lv_button_create(parts.root);
   clearContainerChrome(parts.revertBtn);
   lv_obj_set_size(parts.revertBtn, LV_SIZE_CONTENT, 30);
-  lv_obj_set_style_pad_left(parts.revertBtn, 10, 0);
-  lv_obj_set_style_pad_right(parts.revertBtn, 10, 0);
+  lv_obj_set_style_pad_left(parts.revertBtn, 9, 0);
+  lv_obj_set_style_pad_right(parts.revertBtn, 9, 0);
   lv_obj_set_style_radius(parts.revertBtn, 15, 0);
+  lv_obj_set_style_bg_color(parts.revertBtn, lv_color_hex(colors::kTile), 0);
+  lv_obj_set_style_bg_opa(parts.revertBtn, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_color(parts.revertBtn, lv_color_hex(colors::kControlBorder), 0);
+  lv_obj_set_style_border_width(parts.revertBtn, 1, 0);
   lv_obj_add_style(parts.revertBtn, Theme::rowFocusStyle(), LV_STATE_FOCUS_KEY);
+  lv_obj_add_style(parts.revertBtn, Theme::pressedStyle(), LV_STATE_PRESSED);
   lv_obj_t* revLbl = lv_label_create(parts.revertBtn);
   lv_label_set_text(revLbl, "Revert");
   lv_obj_set_style_text_font(revLbl, Theme::fontBody12(), 0);
   lv_obj_set_style_text_color(revLbl, lv_color_hex(colors::kPrimary), 0);
+  lv_obj_set_event_bubble(revLbl, true);
   lv_obj_center(revLbl);
   attachClickClosure(parts.revertBtn, onRevert, ctx);
 
   parts.applyBtn = lv_button_create(parts.root);
-  clearContainerChrome(parts.applyBtn);
+  lv_obj_set_scrollable(parts.applyBtn, false);
   lv_obj_add_style(parts.applyBtn, Theme::primaryBtnStyle(), 0);
+  lv_obj_add_style(parts.applyBtn, Theme::pressedStyle(), LV_STATE_PRESSED);
   lv_obj_set_size(parts.applyBtn, LV_SIZE_CONTENT, 30);
-  lv_obj_set_style_pad_left(parts.applyBtn, 14, 0);
-  lv_obj_set_style_pad_right(parts.applyBtn, 14, 0);
+  lv_obj_set_style_pad_top(parts.applyBtn, 0, 0);
+  lv_obj_set_style_pad_bottom(parts.applyBtn, 0, 0);
+  lv_obj_set_style_pad_left(parts.applyBtn, 12, 0);
+  lv_obj_set_style_pad_right(parts.applyBtn, 8, 0);
+  lv_obj_set_flex_flow(parts.applyBtn, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(parts.applyBtn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                        LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(parts.applyBtn, 5, 0);
   lv_obj_set_style_border_color(parts.applyBtn, lv_color_hex(colors::kWhite), LV_STATE_FOCUS_KEY);
   lv_obj_set_style_border_width(parts.applyBtn, 2, LV_STATE_FOCUS_KEY);
   lv_obj_t* appLbl = lv_label_create(parts.applyBtn);
-  lv_label_set_text(appLbl, "Apply");
+  lv_label_set_text(appLbl, "Save");
   lv_obj_set_style_text_font(appLbl, Theme::fontBody12(), 0);
   lv_obj_set_style_text_color(appLbl, lv_color_hex(colors::kOnPrimary), 0);
-  lv_obj_center(appLbl);
+  lv_obj_set_event_bubble(appLbl, true);
+  createKeycap(parts.applyBtn, "S");
   attachClickClosure(parts.applyBtn, onApply, ctx);
 
   if (group != nullptr) {

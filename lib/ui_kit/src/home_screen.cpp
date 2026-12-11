@@ -108,7 +108,7 @@ class HomeScreen final : public IScreen {
       const int32_t y = 30 + row * (74 + 6);
 
       lv_obj_t* tile = lv_button_create(root);
-      clearChrome(tile);
+      lv_obj_set_scrollable(tile, false);
       lv_obj_add_style(tile, Theme::tileStyle(), 0);
       lv_obj_add_style(tile, Theme::tileFocusStyle(), LV_STATE_FOCUS_KEY);
       lv_obj_add_style(tile, Theme::pressedStyle(), LV_STATE_PRESSED);
@@ -426,7 +426,7 @@ class HomeScreen final : public IScreen {
 
   static void onTileClick(lv_event_t* e) {
     auto* self = static_cast<HomeScreen*>(lv_event_get_user_data(e));
-    lv_obj_t* tile = static_cast<lv_obj_t*>(lv_event_get_target(e));
+    lv_obj_t* tile = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
     if (self != nullptr && tile != nullptr) {
       const auto target =
           static_cast<core::ScreenId>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(tile)));
@@ -598,10 +598,12 @@ class SettingsOverviewScreen final : public IScreen {
 
     // Node identity card (52 px)
     lv_obj_t* nodeCard = lv_button_create(body);
-    clearChrome(nodeCard);
+    lv_obj_set_scrollable(nodeCard, false);
     lv_obj_add_style(nodeCard, Theme::groupCardStyle(), 0);
     lv_obj_add_style(nodeCard, Theme::rowFocusStyle(), LV_STATE_FOCUS_KEY);
     lv_obj_set_size(nodeCard, 300, 52);
+    lv_obj_set_style_pad_top(nodeCard, 0, 0);
+    lv_obj_set_style_pad_bottom(nodeCard, 0, 0);
     lv_obj_set_style_pad_left(nodeCard, 10, 0);
     lv_obj_set_style_pad_right(nodeCard, 10, 0);
     lv_obj_set_flex_flow(nodeCard, LV_FLEX_FLOW_ROW);

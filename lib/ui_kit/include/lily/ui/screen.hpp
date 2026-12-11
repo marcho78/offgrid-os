@@ -135,6 +135,14 @@ class ScreenManager : public IInputInterceptor {
     ScreenFactoryFn fn = nullptr;
   };
 
+  enum class PendingNavKind : uint8_t {
+    None = 0,
+    Push,
+    Pop,
+    GoHome,
+  };
+
+  void applyPendingNav();
   void mountScreen(core::ScreenId id, uint16_t restoreFocusIndex, bool restoring);
   void unmountActiveScreen();
   uint16_t captureCurrentFocusIndex() const;
@@ -169,6 +177,9 @@ class ScreenManager : public IInputInterceptor {
   LivePillMode transientPillMode_ = LivePillMode::Hidden;
   char transientPillText_[24] = "";
   uint32_t transientPillExpireMs_ = 0;
+
+  PendingNavKind pendingNav_ = PendingNavKind::None;
+  core::ScreenId pendingTarget_ = core::ScreenId::Home;
 
   bool initialized_ = false;
 };
