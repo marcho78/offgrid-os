@@ -286,6 +286,34 @@ class GpsMapScreen final : public ui::IScreen {
     lv_obj_set_event_bubble(styleLbl_, true);
     if (group != nullptr) lv_group_add_obj(group, stylePill_);
 
+    lv_obj_t* getBtn = lv_button_create(topLeft);
+    clearChrome(getBtn);
+    lv_obj_set_size(getBtn, LV_SIZE_CONTENT, 26);
+    lv_obj_set_style_radius(getBtn, 13, 0);
+    lv_obj_set_style_bg_color(getBtn, lv_color_hex(ui::colors::kContainer), 0);
+    lv_obj_set_style_bg_opa(getBtn, LV_OPA_90, 0);
+    lv_obj_set_style_border_color(getBtn, lv_color_hex(ui::colors::kPrimary), 0);
+    lv_obj_set_style_border_width(getBtn, 1, 0);
+    lv_obj_set_style_pad_left(getBtn, 8, 0);
+    lv_obj_set_style_pad_right(getBtn, 8, 0);
+    lv_obj_set_flex_flow(getBtn, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(getBtn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_add_style(getBtn, ui::Theme::rowFocusStyle(), LV_STATE_FOCUS_KEY);
+    lv_obj_add_style(getBtn, ui::Theme::pressedStyle(), LV_STATE_PRESSED);
+    lv_obj_add_event_cb(
+        getBtn,
+        [](lv_event_t* e) {
+          static_cast<ui::ScreenManager*>(lv_event_get_user_data(e))
+              ->push(core::ScreenId::MapDownloader);
+        },
+        LV_EVENT_CLICKED, &mgr);
+    lv_obj_t* getLbl = lv_label_create(getBtn);
+    lv_label_set_text(getLbl, "Get");
+    lv_obj_set_style_text_font(getLbl, ui::Theme::fontLabel10(), 0);
+    lv_obj_set_style_text_color(getLbl, lv_color_hex(ui::colors::kOnContainer), 0);
+    lv_obj_set_event_bubble(getLbl, true);
+    if (group != nullptr) lv_group_add_obj(group, getBtn);
+
     // ---- Top-right floating pill: GPS fix + Nodes cycle ----
     nodePill_ = lv_button_create(root);
     clearChrome(nodePill_);
@@ -388,6 +416,24 @@ class GpsMapScreen final : public ui::IScreen {
 
   void onShow(ui::ScreenManager& mgr) override {
     mgr_ = &mgr;
+    if (tileCache_ != nullptr) {
+      tileCache_->rescanStyles();
+      if (styleIdx_ >= tileCache_->styleCount()) styleIdx_ = 0;
+    }
+    MapJumpTarget jt{};
+    if (gps_.consumeMapJumpTarget(jt)) {
+      viewLat_ = jt.latDeg;
+      viewLon_ = jt.lonDeg;
+      zoom_ = jt.zoom;
+      followGps_ = false;
+      focusedNodeIdx_ = -1;
+      if (tileCache_ != nullptr && jt.styleName[0] != '\0') {
+        const int idx = tileCache_->findStyleByName(jt.styleName);
+        if (idx >= 0) {
+          styleIdx_ = static_cast<uint8_t>(idx);
+        }
+      }
+    }
     dirty_ = true;
     renderAll();
   }
@@ -451,6 +497,10 @@ class GpsMapScreen final : public ui::IScreen {
     }
     if (ch == 's' || ch == 'S') {
       cycleStyle();
+      return true;
+    }
+    if (ch == 'd' || ch == 'D') {
+      mgr.push(core::ScreenId::MapDownloader);
       return true;
     }
     if (ch == 'n' || ch == 'N') {
@@ -547,10 +597,7 @@ class GpsMapScreen final : public ui::IScreen {
   void cycleStyle() {
     if (tileCache_ == nullptr || tileCache_->styleCount() <= 1) {
       if (mgr_ != nullptr) {
-        mgr_->showToast(tileCache_ && tileCache_->styleCount() == 1
-                            ? "1 map style on SD"
-                            : "Drop tiles in /maps/<style>/",
-                        ui::ToastTone::Info, 1800);
+        mgr_->showToast("Tap Get [D] to download styles", ui::ToastTone::Info, 1800);
       }
       return;
     }
@@ -806,7 +853,7 @@ class GpsMapScreen final : public ui::IScreen {
       lv_label_set_text(infoLbl_, buf);
     } else if (!hasTilesVisible_) {
       lv_obj_set_style_text_color(infoLbl_, lv_color_hex(ui::colors::kTxFg), 0);
-      lv_label_set_text(infoLbl_, "No SD tiles · /maps/<style>/z/x/y");
+      lv_label_set_text(infoLbl_, "No tiles here · Tap Get [D] to download");
     } else {
       char latS[20];
       char lonS[20];

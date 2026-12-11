@@ -214,6 +214,13 @@ class WifiScreen final : public ui::IScreen {
     lv_obj_set_style_pad_column(connActRow_, 6, 0);
 
     makeMiniPill(
+        connActRow_, "Get Maps", ui::colors::kPrimary, ui::colors::kOnPrimary,
+        [](lv_event_t* e) {
+          static_cast<WifiScreen*>(lv_event_get_user_data(e))
+              ->mgr_->push(core::ScreenId::MapDownloader);
+        },
+        this, group);
+    makeMiniPill(
         connActRow_, "Sync NTP", ui::colors::kContainer, ui::colors::kOnContainer,
         [](lv_event_t* e) {
           auto* self = static_cast<WifiScreen*>(lv_event_get_user_data(e));

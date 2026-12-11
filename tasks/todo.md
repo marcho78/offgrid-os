@@ -45,13 +45,13 @@ Priority order: **Wi-Fi & Bluetooth first (Tasks 1–2), then Offline Map Downlo
 **Description:** Implement Core 0 `MapDownloadService` (Esri JPEG tiles + Nominatim city search + scoped `SpiGuard` SD writes), `MapDownloaderScreen`, and live style switcher (`Dark | Street | Topo | Sat`) + RGB565 dark-street filter in `GpsMapScreen` / `MapTileCache`.
 
 **Acceptance criteria:**
-- [ ] Downloads any chosen region (GPS / preset / city search / `lat,lon`) directly over Wi-Fi to MicroSD `/maps/<style>/z/x/y.jpg` without freezing LVGL or LoRa
-- [ ] Existing `/maps/dark/` tiles remain 100% compatible; live style switching works on `GpsMapScreen`
-- [ ] Progress bar, tile count, KB/s, Cancel, and Clear Style work cleanly
+- [x] Downloads any chosen region (GPS / preset / city search / `lat,lon`) directly over Wi-Fi to MicroSD `/maps/<style>/z/x/y.jpg` without freezing LVGL or LoRa
+- [x] Existing `/maps/dark/` tiles remain 100% compatible; live style switching works on `GpsMapScreen` (with automatic dark-filtered fallback to `/maps/street/` for newly downloaded regions)
+- [x] Progress bar, tile count, KB/s, Cancel, Open Map jump, and two-tap Clear Style work cleanly
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Flash & verify: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
+- [x] Tests pass: `pio test -e native` (75/75 passed)
+- [x] Flash & verify: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0` (live Nominatim `Seattle, WA` + 53/53 Esri Topo tiles `833 KB` + 53/53 cache-skip verified, `LoopStackMinFree=9128 B`, `internal=89 KB`)
 
 ---
 

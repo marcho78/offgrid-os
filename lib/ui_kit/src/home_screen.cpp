@@ -545,6 +545,18 @@ class AppsLibraryScreen final : public IScreen {
     bleRow.ctx = &mgr;
     addListRow(utilCard, bleRow, group);
 
+    ListRowSpec mapDlRow{};
+    mapDlRow.title = "Offline Maps";
+    mapDlRow.subtitle = "Download map regions over Wi-Fi";
+    mapDlRow.icon = &lily_icon_gps;
+    mapDlRow.hue = colors::kHueGps;
+    mapDlRow.rightKind = RowRightKind::Chevron;
+    mapDlRow.onClick = [](void* c) {
+      static_cast<ScreenManager*>(c)->push(core::ScreenId::MapDownloader);
+    };
+    mapDlRow.ctx = &mgr;
+    addListRow(utilCard, mapDlRow, group);
+
     createSectionHeader(body, "SD CARD APPS (/apps)");
     lv_obj_t* sdCard = createGroupedList(body);
 

@@ -8,8 +8,11 @@
 namespace lily::gps {
 
 struct MapStyleInfo {
-  char name[20] = "";       // Display name e.g. "Dark", "OSM", "Topo"
-  char basePath[40] = "";   // SD folder path e.g. "/maps/dark" or "/maps"
+  char name[20] = "";          // Display name e.g. "Dark", "Street", "Topo", "Sat"
+  char basePath[40] = "";      // Primary SD folder path e.g. "/maps/dark"
+  char fallbackPath[40] = "";  // Optional fallback SD folder e.g. "/maps/street"
+  bool applyDarkFilter = false;
+  bool applyDarkFilterOnFallback = false;
 };
 
 class MapTileCache {
@@ -33,6 +36,7 @@ class MapTileCache {
   const MapStyleInfo* style(size_t idx) const {
     return (idx < styleCount_) ? &styles_[idx] : nullptr;
   }
+  int findStyleByName(const char* name) const;
   bool sdAvailable() const { return bsp_ != nullptr && bsp_->storage().sdMounted(); }
 
   // Blits exact tile (z,x,y) or nearest downloaded parent (z-1 / z-2 upscaled) into dstBuf.

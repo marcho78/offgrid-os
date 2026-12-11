@@ -14,6 +14,7 @@
 #include "lily/conn/ble_service.hpp"
 #include "lily/conn/companion_bridge.hpp"
 #include "lily/conn/conn_screens.hpp"
+#include "lily/conn/map_download_service.hpp"
 #include "lily/conn/wifi_service.hpp"
 #include "lily/core/radio_regions.hpp"
 #include "lily/gps/gps_screens.hpp"
@@ -42,6 +43,7 @@ lily::audio::AudioService* gAudio = nullptr;
 lily::conn::WifiService* gWifi = nullptr;
 lily::conn::BleService* gBle = nullptr;
 lily::conn::CompanionBridge* gCompanion = nullptr;
+lily::conn::MapDownloadService* gMapDl = nullptr;
 lily::ui::LvglBridge gBridge;
 lily::ui::ScreenManager gShell;
 
@@ -528,6 +530,11 @@ void setup() {
     gCompanion->init(gBsp, gRadio, *gMesh, *gGps, *gWifi, *gBle);
   }
 
+  gMapDl = allocInPsram<lily::conn::MapDownloadService>();
+  if (gMapDl != nullptr && gWifi != nullptr) {
+    gMapDl->init(gBsp, *gWifi);
+  }
+
   const auto bridgeErr = gBridge.init(gBsp);
   if (bridgeErr != lily::core::Error::Ok) {
     Serial.printf("[E] LvglBridge init failed: %s\n", lily::core::errorToString(bridgeErr));
@@ -547,6 +554,9 @@ void setup() {
   }
   if (gWifi != nullptr && gBle != nullptr && gCompanion != nullptr) {
     lily::conn::registerConnectivityScreens(gShell, *gWifi, *gBle, *gCompanion);
+  }
+  if (gWifi != nullptr && gMapDl != nullptr && gGps != nullptr) {
+    lily::conn::registerMapDownloaderScreen(gShell, *gWifi, *gMapDl, *gGps);
   }
 
   lily::ui::ShellHooks hooks{};
@@ -618,6 +628,24 @@ void loop() {
                       lily::conn::bleProfileName(gBle->profile()), gBle->advertisedName(),
                       lily::core::errorToString(err),
                       static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024UL));
+      }
+    } else if (c == 'g' || c == 'G') {
+      if (gMapDl != nullptr) {
+        lily::core::conn::MapDownloadPlan p{};
+        p.centerLatDeg = 37.7749;
+        p.centerLonDeg = -122.4194;
+        p.radiusKm = 10;
+        p.minZoom = 4;
+        p.maxZoom = 10;
+        p.style = lily::core::conn::MapStyleId::Topo;
+        const auto err = gMapDl->startDownload(p);
+        Serial.printf("[MAPDL] Test SF Topo Z4..Z10 -> %s\n", lily::core::errorToString(err));
+      }
+    } else if (c == 'q' || c == 'Q') {
+      if (gMapDl != nullptr) {
+        const auto err = gMapDl->startGeocode("Seattle, WA");
+        Serial.printf("[MAPGEO] Test geocode 'Seattle, WA' -> %s\n",
+                      lily::core::errorToString(err));
       }
     } else if (c == 'x' || c == 'X') {
       if (gWifi != nullptr) gWifi->setEnabled(false);

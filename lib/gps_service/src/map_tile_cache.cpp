@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <esp_heap_caps.h>
+#include "lily/core/connectivity_types.hpp"
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
 
@@ -102,7 +103,14 @@ void MapTileCache::rescanStyles() {
     return;
   }
 
+  bool hasDark = false;
+  bool hasStreet = false;
+  bool hasTopo = false;
+  bool hasSat = false;
   bool hasFlatZoomDirs = false;
+  char extraDirs[kMaxStyles][24]{};
+  size_t extraCount = 0;
+
   File entry = root.openNextFile();
   while (entry) {
     if (entry.isDirectory()) {
@@ -112,11 +120,16 @@ void MapTileCache::rescanStyles() {
       if (base[0] != '\0' && base[0] != '.') {
         if (isAllDigits(base)) {
           hasFlatZoomDirs = true;
-        } else if (styleCount_ < kMaxStyles) {
-          formatPrettyStyleName(base, styles_[styleCount_].name, sizeof(styles_[styleCount_].name));
-          snprintf(styles_[styleCount_].basePath, sizeof(styles_[styleCount_].basePath),
-                   "/maps/%s", base);
-          ++styleCount_;
+        } else if (strcasecmp(base, "dark") == 0) {
+          hasDark = true;
+        } else if (strcasecmp(base, "street") == 0) {
+          hasStreet = true;
+        } else if (strcasecmp(base, "topo") == 0) {
+          hasTopo = true;
+        } else if (strcasecmp(base, "sat") == 0) {
+          hasSat = true;
+        } else if (extraCount < kMaxStyles) {
+          snprintf(extraDirs[extraCount++], sizeof(extraDirs[0]), "%s", base);
         }
       }
     }
@@ -125,11 +138,61 @@ void MapTileCache::rescanStyles() {
   }
   root.close();
 
-  if (hasFlatZoomDirs && styleCount_ < kMaxStyles) {
-    snprintf(styles_[styleCount_].name, sizeof(styles_[styleCount_].name), "Tiles");
-    snprintf(styles_[styleCount_].basePath, sizeof(styles_[styleCount_].basePath), "/maps");
-    ++styleCount_;
+  auto pushStyle = [&](const char* name, const char* base, const char* fallback, bool darkBase,
+                       bool darkFallback) {
+    if (styleCount_ >= kMaxStyles) return;
+    auto& s = styles_[styleCount_++];
+    s = MapStyleInfo{};
+    snprintf(s.name, sizeof(s.name), "%s", name);
+    snprintf(s.basePath, sizeof(s.basePath), "%s", base);
+    if (fallback != nullptr) {
+      snprintf(s.fallbackPath, sizeof(s.fallbackPath), "%s", fallback);
+    }
+    s.applyDarkFilter = darkBase;
+    s.applyDarkFilterOnFallback = darkFallback;
+  };
+
+  // Predictable canonical order: Dark | Street | Topo | Sat, preserving /maps/dark untouched
+  // while automatically falling back to dark-filtered /maps/street tiles for new regions!
+  if (hasDark && hasStreet) {
+    pushStyle("Dark", "/maps/dark", "/maps/street", false, true);
+  } else if (hasDark) {
+    pushStyle("Dark", "/maps/dark", nullptr, false, false);
+  } else if (hasStreet) {
+    pushStyle("Dark", "/maps/street", nullptr, true, false);
   }
+
+  if (hasStreet) {
+    pushStyle("Street", "/maps/street", nullptr, false, false);
+  }
+  if (hasTopo) {
+    pushStyle("Topo", "/maps/topo", nullptr, false, false);
+  }
+  if (hasSat) {
+    pushStyle("Sat", "/maps/sat", nullptr, false, false);
+  }
+
+  for (size_t i = 0; i < extraCount && styleCount_ < kMaxStyles; ++i) {
+    char pretty[20]{};
+    char path[40]{};
+    formatPrettyStyleName(extraDirs[i], pretty, sizeof(pretty));
+    snprintf(path, sizeof(path), "/maps/%s", extraDirs[i]);
+    pushStyle(pretty, path, nullptr, false, false);
+  }
+
+  if (hasFlatZoomDirs && styleCount_ < kMaxStyles) {
+    pushStyle("Tiles", "/maps", nullptr, false, false);
+  }
+}
+
+int MapTileCache::findStyleByName(const char* name) const {
+  if (name == nullptr || name[0] == '\0') return -1;
+  for (size_t i = 0; i < styleCount_; ++i) {
+    if (strcasecmp(styles_[i].name, name) == 0) {
+      return static_cast<int>(i);
+    }
+  }
+  return -1;
 }
 
 bool MapTileCache::readTileFileLocked(const char* path, size_t& outLen) {
@@ -187,16 +250,28 @@ const uint16_t* MapTileCache::fetchTile(uint8_t styleIdx, uint8_t z, int32_t tx,
 
   if (!sdAvailable()) return nullptr;
 
+  const auto& st = styles_[styleIdx];
   char pathJpg[72];
   char pathPng[72];
-  snprintf(pathJpg, sizeof(pathJpg), "%s/%u/%ld/%ld.jpg", styles_[styleIdx].basePath,
+  snprintf(pathJpg, sizeof(pathJpg), "%s/%u/%ld/%ld.jpg", st.basePath,
            static_cast<unsigned>(z), static_cast<long>(tx), static_cast<long>(ty));
-  snprintf(pathPng, sizeof(pathPng), "%s/%u/%ld/%ld.png", styles_[styleIdx].basePath,
+  snprintf(pathPng, sizeof(pathPng), "%s/%u/%ld/%ld.png", st.basePath,
            static_cast<unsigned>(z), static_cast<long>(tx), static_cast<long>(ty));
+
+  char fbJpg[72]{};
+  char fbPng[72]{};
+  const bool hasFb = (st.fallbackPath[0] != '\0');
+  if (hasFb) {
+    snprintf(fbJpg, sizeof(fbJpg), "%s/%u/%ld/%ld.jpg", st.fallbackPath,
+             static_cast<unsigned>(z), static_cast<long>(tx), static_cast<long>(ty));
+    snprintf(fbPng, sizeof(fbPng), "%s/%u/%ld/%ld.png", st.fallbackPath,
+             static_cast<unsigned>(z), static_cast<long>(tx), static_cast<long>(ty));
+  }
 
   size_t rawLen = 0;
   bool isJpg = false;
   bool found = false;
+  bool usedFallback = false;
 
   // Hold SPI mutex ONLY for the fast SD read (~1-2 ms); release BEFORE CPU JPEG/PNG decode!
   {
@@ -208,6 +283,14 @@ const uint16_t* MapTileCache::fetchTile(uint8_t styleIdx, uint8_t z, int32_t tx,
       } else if (readTileFileLocked(pathPng, rawLen)) {
         isJpg = false;
         found = true;
+      } else if (hasFb && readTileFileLocked(fbJpg, rawLen)) {
+        isJpg = true;
+        found = true;
+        usedFallback = true;
+      } else if (hasFb && readTileFileLocked(fbPng, rawLen)) {
+        isJpg = false;
+        found = true;
+        usedFallback = true;
       }
     }
   }
@@ -222,7 +305,11 @@ const uint16_t* MapTileCache::fetchTile(uint8_t styleIdx, uint8_t z, int32_t tx,
     lru_.allocate(key, false);
     return nullptr;
   }
-  return slotPool_ + slot * kTilePixels;
+  uint16_t* pixels = slotPool_ + slot * kTilePixels;
+  if (usedFallback ? st.applyDarkFilterOnFallback : st.applyDarkFilter) {
+    core::conn::applyDarkStreetFilterRgb565(pixels, kTilePixels);
+  }
+  return pixels;
 }
 
 void MapTileCache::blitDirect(uint16_t* dst,

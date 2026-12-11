@@ -20,6 +20,14 @@ struct TrackPoint {
   int32_t lonE7 = 0;
 };
 
+struct MapJumpTarget {
+  bool pending = false;
+  double latDeg = 0.0;
+  double lonDeg = 0.0;
+  uint8_t zoom = 12;
+  char styleName[16] = "";
+};
+
 class GpsService {
  public:
   static constexpr size_t kMaxTrackPoints = 128;
@@ -59,6 +67,29 @@ class GpsService {
     trackCount_ = 0;
   }
 
+  void setMapJumpTarget(double latDeg, double lonDeg, uint8_t zoom, const char* styleName) {
+    jumpTarget_.pending = true;
+    jumpTarget_.latDeg = latDeg;
+    jumpTarget_.lonDeg = lonDeg;
+    jumpTarget_.zoom = zoom;
+    if (styleName != nullptr) {
+      size_t i = 0;
+      for (; styleName[i] != '\0' && i + 1 < sizeof(jumpTarget_.styleName); ++i) {
+        jumpTarget_.styleName[i] = styleName[i];
+      }
+      jumpTarget_.styleName[i] = '\0';
+    } else {
+      jumpTarget_.styleName[0] = '\0';
+    }
+  }
+
+  bool consumeMapJumpTarget(MapJumpTarget& out) {
+    if (!jumpTarget_.pending) return false;
+    out = jumpTarget_;
+    jumpTarget_.pending = false;
+    return true;
+  }
+
  private:
   void loadConfigFromNvs();
   void saveConfigToNvs() const;
@@ -85,6 +116,7 @@ class GpsService {
 
   BroadcastPositionFn broadcastFn_ = nullptr;
   void* broadcastCtx_ = nullptr;
+  MapJumpTarget jumpTarget_{};
 };
 
 }  // namespace lily::gps
