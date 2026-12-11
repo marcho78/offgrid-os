@@ -15,8 +15,15 @@ using BroadcastPositionFn = core::Error (*)(int32_t latE7,
                                             uint32_t epochSec,
                                             void* ctx);
 
+struct TrackPoint {
+  int32_t latE7 = 0;
+  int32_t lonE7 = 0;
+};
+
 class GpsService {
  public:
+  static constexpr size_t kMaxTrackPoints = 128;
+
   core::Error init(bsp::Bsp& bsp, uint32_t detectedBaud, bool detected);
   void tick(uint32_t nowMs);
 
@@ -38,11 +45,19 @@ class GpsService {
 
   const core::GpsConfig& config() const { return config_; }
   const core::GpsSnapshot& snapshot() const { return parser_.snapshot(); }
+  bsp::Bsp* bsp() const { return bsp_; }
   bool isDetected() const { return detected_; }
   bool isUbloxM10() const { return baudRate_ == 38400U; }
   uint32_t baudRate() const { return baudRate_; }
   const char* chipName() const { return isUbloxM10() ? "MIA-M10Q" : (detected_ ? "L76K" : "GNSS"); }
   uint32_t revision() const { return revision_; }
+
+  size_t trackCount() const { return trackCount_; }
+  TrackPoint trackPointAt(size_t idx) const;
+  void clearTrack() {
+    trackHead_ = 0;
+    trackCount_ = 0;
+  }
 
  private:
   void loadConfigFromNvs();
@@ -50,6 +65,7 @@ class GpsService {
   void pushHardwareConfig();
   void sendHardwareSleep();
   void sendHardwareWake();
+  void maybeRecordTrackPoint();
 
   bsp::Bsp* bsp_ = nullptr;
   core::GpsConfig config_{};
@@ -62,6 +78,10 @@ class GpsService {
   size_t linePos_ = 0;
   uint32_t revision_ = 1;
   uint32_t lastBroadcastMs_ = 0;
+
+  TrackPoint track_[kMaxTrackPoints]{};
+  size_t trackHead_ = 0;
+  size_t trackCount_ = 0;
 
   BroadcastPositionFn broadcastFn_ = nullptr;
   void* broadcastCtx_ = nullptr;

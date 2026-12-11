@@ -4,6 +4,7 @@
 #include <Preferences.h>
 #include <cmath>
 #include "lily/bsp/pins.hpp"
+#include "lily/core/map_math.hpp"
 
 namespace lily::gps {
 
@@ -203,6 +204,7 @@ void GpsService::tick(uint32_t nowMs) {
   }
 
   if (parsedAny) {
+    maybeRecordTrackPoint();
     ++revision_;
   }
 
@@ -213,6 +215,31 @@ void GpsService::tick(uint32_t nowMs) {
       lastBroadcastMs_ = nowMs;
       broadcastPositionNow();
     }
+  }
+}
+
+TrackPoint GpsService::trackPointAt(size_t idx) const {
+  if (idx >= trackCount_) return TrackPoint{};
+  const size_t oldest =
+      (trackCount_ < kMaxTrackPoints) ? 0U : (trackHead_ % kMaxTrackPoints);
+  return track_[(oldest + idx) % kMaxTrackPoints];
+}
+
+void GpsService::maybeRecordTrackPoint() {
+  const auto& snap = parser_.snapshot();
+  if (!snap.hasFix || (snap.latE7 == 0 && snap.lonE7 == 0)) return;
+  if (trackCount_ > 0) {
+    const size_t lastIdx = (trackHead_ + kMaxTrackPoints - 1U) % kMaxTrackPoints;
+    const TrackPoint& prev = track_[lastIdx];
+    const double d = core::map::distanceMeters(
+        static_cast<double>(prev.latE7) / 1e7, static_cast<double>(prev.lonE7) / 1e7,
+        static_cast<double>(snap.latE7) / 1e7, static_cast<double>(snap.lonE7) / 1e7);
+    if (d < 15.0) return;  // Ignore sub-15m GPS jitter
+  }
+  track_[trackHead_] = TrackPoint{snap.latE7, snap.lonE7};
+  trackHead_ = (trackHead_ + 1U) % kMaxTrackPoints;
+  if (trackCount_ < kMaxTrackPoints) {
+    ++trackCount_;
   }
 }
 

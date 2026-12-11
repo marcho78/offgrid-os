@@ -156,6 +156,31 @@ lily::core::Error onGpsBroadcast(int32_t latE7,
   return err;
 }
 
+size_t provideMapNodes(lily::gps::MapNodePin* out, size_t maxCount, void*) {
+  if (gMesh == nullptr || out == nullptr || maxCount == 0) return 0;
+  size_t written = 0;
+  const size_t total = gMesh->peerCount();
+  for (size_t i = 0; i < total && written < maxCount; ++i) {
+    const auto* p = gMesh->peerAt(i);
+    if (p == nullptr || !p->hasPosition || (p->latE7 == 0 && p->lonE7 == 0)) continue;
+    auto& pin = out[written++];
+    pin.latE7 = p->latE7;
+    pin.lonE7 = p->lonE7;
+    pin.role = p->nodeRole;
+    pin.rssiDbm = p->lastRssiDbm;
+    if (p->shortName[0] != '\0') {
+      snprintf(pin.label, sizeof(pin.label), "%s", p->shortName);
+    } else if (p->longName[0] != '\0') {
+      snprintf(pin.label, sizeof(pin.label), "%.6s", p->longName);
+    } else {
+      snprintf(pin.label, sizeof(pin.label), "%04X", static_cast<unsigned>(p->nodeId & 0xFFFFU));
+    }
+    snprintf(pin.fullName, sizeof(pin.fullName), "%s",
+             p->longName[0] != '\0' ? p->longName : pin.label);
+  }
+  return written;
+}
+
 void syncGpsToShell(bool allowBarRefresh) {
   if (gGps == nullptr) return;
   auto& st = gShell.state();
@@ -323,7 +348,7 @@ void setup() {
     lily::mesh::registerMeshScreens(gShell, *gMesh, gRadio);
   }
   if (gGps != nullptr) {
-    lily::gps::registerGpsScreens(gShell, *gGps);
+    lily::gps::registerGpsScreens(gShell, *gGps, provideMapNodes, nullptr);
   }
 
   lily::ui::ShellHooks hooks{};

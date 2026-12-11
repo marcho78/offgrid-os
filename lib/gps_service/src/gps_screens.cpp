@@ -14,6 +14,8 @@ namespace lily::gps {
 namespace {
 
 GpsService* gGpsSvc = nullptr;
+MapNodeProviderFn gMapNodeProvider = nullptr;
+void* gMapNodeProviderCtx = nullptr;
 
 // Sky plot geometry (matches 06_gps.html 1:1)
 constexpr int32_t kPlotSize = 144;
@@ -399,6 +401,35 @@ class GpsScreen final : public ui::IScreen {
     fixLbl_ = lv_label_create(fixPill_);
     lv_obj_set_style_text_font(fixLbl_, ui::Theme::fontLabel10(), 0);
 
+    // Compact "Map" pill button (opens full-screen offline map; shortcut key [M])
+    lv_obj_t* mapBtn = lv_button_create(hdr.rightSlot);
+    clearChrome(mapBtn);
+    lv_obj_set_size(mapBtn, LV_SIZE_CONTENT, 22);
+    lv_obj_set_style_radius(mapBtn, 11, 0);
+    lv_obj_set_style_bg_color(mapBtn, lv_color_hex(ui::colors::kContainer), 0);
+    lv_obj_set_style_bg_opa(mapBtn, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_left(mapBtn, 8, 0);
+    lv_obj_set_style_pad_right(mapBtn, 8, 0);
+    lv_obj_set_flex_flow(mapBtn, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(mapBtn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_add_style(mapBtn, ui::Theme::rowFocusStyle(), LV_STATE_FOCUS_KEY);
+    lv_obj_add_style(mapBtn, ui::Theme::pressedStyle(), LV_STATE_PRESSED);
+    lv_obj_t* mapLbl = lv_label_create(mapBtn);
+    lv_label_set_text(mapLbl, "Map");
+    lv_obj_set_style_text_font(mapLbl, ui::Theme::fontLabel10(), 0);
+    lv_obj_set_style_text_color(mapLbl, lv_color_hex(ui::colors::kOnContainer), 0);
+    lv_obj_set_event_bubble(mapLbl, true);
+    lv_obj_add_event_cb(
+        mapBtn,
+        [](lv_event_t* e) {
+          static_cast<ui::ScreenManager*>(lv_event_get_user_data(e))
+              ->push(core::ScreenId::GpsMap);
+        },
+        LV_EVENT_CLICKED, &mgr);
+    if (group != nullptr) {
+      lv_group_add_obj(group, mapBtn);
+    }
+
     lv_obj_t* gearBtn = lv_button_create(hdr.rightSlot);
     clearChrome(gearBtn);
     lv_obj_set_size(gearBtn, 24, 24);
@@ -607,6 +638,10 @@ class GpsScreen final : public ui::IScreen {
     if (ch == 'p' || ch == 'P') {
       mgr_ = &mgr;
       triggerPositionBroadcast();
+      return true;
+    }
+    if (ch == 'm' || ch == 'M') {
+      mgr.push(core::ScreenId::GpsMap);
       return true;
     }
     return false;
@@ -1269,10 +1304,18 @@ ui::IScreen* createGpsSettingsScreen(GpsService& gps) {
 
 }  // namespace detail
 
-void registerGpsScreens(ui::ScreenManager& mgr, GpsService& gps) {
+void registerGpsScreens(ui::ScreenManager& mgr,
+                        GpsService& gps,
+                        MapNodeProviderFn nodeProvider,
+                        void* nodeProviderCtx) {
   gGpsSvc = &gps;
+  gMapNodeProvider = nodeProvider;
+  gMapNodeProviderCtx = nodeProviderCtx;
   mgr.registerScreen(core::ScreenId::Gps, []() -> ui::IScreen* {
     return detail::createGpsScreen(*gGpsSvc);
+  });
+  mgr.registerScreen(core::ScreenId::GpsMap, []() -> ui::IScreen* {
+    return detail::createGpsMapScreen(*gGpsSvc, gMapNodeProvider, gMapNodeProviderCtx);
   });
   mgr.registerScreen(core::ScreenId::GpsSettings, []() -> ui::IScreen* {
     return detail::createGpsSettingsScreen(*gGpsSvc);

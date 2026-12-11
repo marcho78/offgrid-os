@@ -62,6 +62,19 @@ Provide a real, continuous **GNSS Service** for the LILYGO T-Deck Plus (**u-blox
     3. **Display & time:** `Coordinates` tap-to-cycle (`Decimal | DDM | DMS`), `Units` segmented pill (`Metric | Imperial`), `Set clock from GPS` switch, `Time zone` tap-to-cycle (`UTC-8` .. `UTC+12`).
 - **Quick Controls Hook:** Toggling the **GPS** pill in Quick Controls calls `GpsService::setEnabled(on)` directly!
 
+### 2.4 Offline Slippy-Tile Map (`ScreenId::GpsMap`)
+- **Non-Destructive Access:** `GpsScreen` (Sky Plot + telemetry + `Send position [P]`) stays 100% intact; adds a compact **`Map`** button in the `GPS` header (shortcut key `M`, also indexed in Universal Search).
+- **Web Mercator Math & LRU Cache (`lib/core/include/lily/core/map_math.hpp`):**
+  - EPSG:3857 projection (`latLonToWorldPx`, `worldPxToLatLon`, `latLonToTile`), antimeridian wrap, Haversine distance & bearing + 8-point cardinal, Metric/Imperial scale bar calculator, and fixed-capacity `TileCacheLru<N>`.
+- **MicroSD Tile Engine (`lib/gps_service/src/map_tile_cache.cpp`):**
+  - Auto-discovers map styles in `/maps/<style>/{z}/{x}/{y}.jpg|.png` (plus flat `/maps/{z}/{x}/{y}.jpg|.png`).
+  - Holds `bsp::SpiGuard` ONLY during the SD file read into a reusable PSRAM buffer, releasing SPI before LovyanGFX decodes JPEG/PNG directly into `rgb565_nonswapped` PSRAM slots (`12 × 128 KB = 1.5 MB` allocated on open, freed on destroy).
+  - Automatic `z-1` / `z-2` parent-tile upscaling fallback + dark topographic graticule when tiles aren't downloaded yet.
+- **Interactive Map Screen (`lib/gps_service/src/gps_map_screen.cpp`):**
+  - Full-bleed `320×220` PSRAM canvas with touchscreen drag pan, trackball pan, floating `+`/`−` zoom (`Z2–Z16`), `◎` re-center/follow GPS (`C`), style switcher (`S`), heard MeshCore/Meshtastic node pins with role colors + distance/bearing HUD (`N`), 128-point live GPS breadcrumb trail (`T`), and dynamic Metric/Imperial scale bar.
+- **Companion Downloader (`tools/download_map.py`):**
+  - Downloads CartoDB Dark Matter (`dark`), Voyager (`voyager`), OpenStreetMap (`osm`), OpenTopoMap (`topo`), or Esri Satellite (`sat`) tiles directly to `/maps/<style>/{z}/{x}/{y}` with `--dry-run`, resume support, and polite rate limiting.
+
 ## 3. Non-Goals / Constraints
 - No blocking UART reads or SPI/I²C contention.
 - Never print debug logs to `UART0` (`GPIO 43/44` are exclusively GNSS).
