@@ -1,0 +1,34 @@
+# Build outputs
+.pio/
+build/
+dist/
+out/
+*.o
+*.d
+*.a
+*.elf
+*.map
+
+# Large firmware dumps (kept locally, metadata/checksums committed in backups/README.md)
+backups/*.bin
+backups/*.img
+backups/*.hex
+
+# Editor & tooling caches
+.cache/
+.clangd/
+compile_commands.json
+.vscode/.browse.c_cpp.db*
+.vscode/ipch/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Secrets & local overrides
+.env
+.env.*
+secrets.h
+secrets.json
+*.pem
+*.key
