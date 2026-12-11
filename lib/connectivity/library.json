@@ -8,6 +8,7 @@
     "ui_kit": "*",
     "radio_core": "*",
     "mesh_protocols": "*",
-    "gps_service": "*"
+    "gps_service": "*",
+    "audio_input": "*"
   }
 }

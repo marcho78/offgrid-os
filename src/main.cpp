@@ -558,6 +558,14 @@ void setup() {
   if (gWifi != nullptr && gMapDl != nullptr && gGps != nullptr) {
     lily::conn::registerMapDownloaderScreen(gShell, *gWifi, *gMapDl, *gGps);
   }
+  if (gAudio != nullptr) {
+    lily::conn::registerFilesAndNotesScreens(gShell, *gAudio);
+  }
+  if (gMesh != nullptr && gGps != nullptr && gAudio != nullptr && gWifi != nullptr &&
+      gBle != nullptr && gCompanion != nullptr) {
+    lily::conn::registerSystemSettingsScreens(gShell, gRadio, *gMesh, *gGps, *gAudio, *gWifi,
+                                              *gBle, *gCompanion);
+  }
 
   lily::ui::ShellHooks hooks{};
   hooks.onLoraEnabledChanged = onQuickLoraToggle;
@@ -647,6 +655,20 @@ void loop() {
         Serial.printf("[MAPGEO] Test geocode 'Seattle, WA' -> %s\n",
                       lily::core::errorToString(err));
       }
+    } else if (c == '1') {
+      gShell.push(lily::core::ScreenId::FilesApp);
+    } else if (c == '2') {
+      gShell.push(lily::core::ScreenId::NotesApp);
+    } else if (c == '3') {
+      gShell.push(lily::core::ScreenId::NodeIdentity);
+    } else if (c == '4') {
+      gShell.push(lily::core::ScreenId::BatterySettings);
+    } else if (c == '5') {
+      gShell.push(lily::core::ScreenId::StorageSettings);
+    } else if (c == '6') {
+      gShell.push(lily::core::ScreenId::AboutSettings);
+    } else if (c == '0') {
+      gShell.goHome();
     } else if (c == 'x' || c == 'X') {
       if (gWifi != nullptr) gWifi->setEnabled(false);
       if (gBle != nullptr) gBle->setEnabled(false);

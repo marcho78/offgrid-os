@@ -290,6 +290,16 @@ core::Error BleService::setProfile(BleProfile profile) {
   return setEnabled(true);
 }
 
+void BleService::refreshDeviceName() {
+  buildDeviceName();
+  if (enabled_ && !clientConnected_.load()) {
+    setEnabled(false);
+    setEnabled(true);
+  } else {
+    ++revision_;
+  }
+}
+
 bool BleService::setupProfileGatt() {
   if (!enabled_ || !BLE.isInitialized()) return false;
 

@@ -56,6 +56,7 @@ class BleService {
 
   core::Error setProfile(BleProfile profile);
   BleProfile profile() const { return profile_; }
+  void refreshDeviceName();
 
   core::Error startScan(uint32_t durationMs = 5000);
   void stopScan();

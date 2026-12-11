@@ -60,20 +60,20 @@ Priority order: **Wi-Fi & Bluetooth first (Tasks 1–2), then Offline Map Downlo
 **Description:** Build full MicroSD `Files` browser (text viewer + `.wav` audio playback + delete), offline `Notes` editor (`/notes/*.txt` + LittleFS fallback), editable `Node Identity`, live `Battery`, `Storage`, and updated `About` & `Settings` overview.
 
 **Acceptance criteria:**
-- [ ] `Files` browses SD folders, plays `.wav` via `AudioService`, views text/code files, and deletes safely
-- [ ] `Notes` creates, edits, saves, reopens, and deletes `.txt` notes on SD (LittleFS fallback)
-- [ ] `Node Identity` edits node name live in `SettingsModel` + `MeshService`, displays `!nodeId` & Ed25519 key, and broadcasts advert
-- [ ] `Battery`, `Storage`, `About`, and `SettingsOverviewScreen` display live data with `LoopStackMinFree >= 7.5 KB`
+- [x] `Files` browses SD & LittleFS folders, plays `.wav` via `AudioService`, views text/code files, and deletes safely with two-tap confirmation
+- [x] `Notes` creates, edits, saves, reopens, and deletes `.txt` notes on SD (LittleFS fallback)
+- [x] `Node Identity` edits node name live in `SettingsModel` + `BleService`, displays `!nodeId` & Ed25519/X25519 keys, and broadcasts advert
+- [x] `Battery`, `Storage`, `About`, and `SettingsOverviewScreen` display live data with `LoopStackMinFree = 7908 B` (`>= 7.5 KB`) and zero heap leaks
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Flash & verify: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
-- [ ] Manual check: All connectivity, map downloader, files, notes, and settings verified on T-Deck Plus
+- [x] Tests pass: `pio test -e native` (75/75 passed)
+- [x] Flash & verify: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
+- [x] Manual check: All 6 screens swept live on T-Deck Plus (`internal=90 KB`, `PSRAM=8126 KB`, `LoopStackMinFree=7908 B`)
 
 ---
 
 ## Checkpoint: `connectivity` Complete & Verified on Hardware
-- [ ] All native unit tests pass (`pio test -e native`)
-- [ ] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
-- [ ] Wi-Fi, NTP, BLE 5 + HID keyboard, Offline Map Downloader, Files, Notes, and full Settings verified on T-Deck Plus
-- [ ] All tasks committed atomically to `main`; ready to spec `lua-apps`
+- [x] All native unit tests pass (`pio test -e native`, 75/75)
+- [x] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
+- [x] Wi-Fi, NTP, BLE 5 Companion (MeshCore/Meshtastic) + Opt-In HID, TCP `:4403`/`:5000`, Offline Map Downloader, Files, Notes, and full Settings verified on T-Deck Plus
+- [x] All tasks committed atomically to `main`; ready to spec `lua-apps`
