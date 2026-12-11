@@ -61,6 +61,8 @@ class LvglBridge {
   size_t kqCount_ = 0;
   uint32_t lastKeySent_ = 0;
   bool sendReleaseNext_ = false;
+  core::TextInputProcessor textProc_{};
+  lv_obj_t* lastTextArea_ = nullptr;
   bool initialized_ = false;
 };
 

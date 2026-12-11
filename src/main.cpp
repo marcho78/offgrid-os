@@ -6,6 +6,8 @@
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include "lily/audio/audio_screens.hpp"
+#include "lily/audio/audio_service.hpp"
 #include "lily/bsp/bsp.hpp"
 #include "lily/bsp/usb_sd_transfer.hpp"
 #include "lily/core/radio_regions.hpp"
@@ -31,6 +33,7 @@ lily::bsp::UsbSdTransfer gUsbTransfer;
 lily::radio::RadioService gRadio;
 lily::mesh::MeshService* gMesh = nullptr;
 lily::gps::GpsService* gGps = nullptr;
+lily::audio::AudioService* gAudio = nullptr;
 lily::ui::LvglBridge gBridge;
 lily::ui::ScreenManager gShell;
 
@@ -38,6 +41,7 @@ uint32_t gBootMs = 0;
 uint32_t gLastBatMs = 0;
 uint32_t gLastGpsSyncMs = 0;
 bool gPrintedDelayedBanner = false;
+bool gHadGpsLockChime = false;
 lily::core::ScreenId gLastLoggedScreen = lily::core::ScreenId::Home;
 uint32_t gLastLoggedStackMinBytes = 0xFFFFFFFFU;
 
@@ -75,6 +79,9 @@ void onMeshIncoming(const lily::core::MeshMessage& msg, void*) {
     const uint16_t unread = gMesh->totalUnreadCount();
     gShell.state().unreadMessages = static_cast<uint8_t>(unread > 255U ? 255U : unread);
   }
+  if (gAudio != nullptr && !msg.outgoing) {
+    gAudio->playMessageAlert(msg.isChannel, false);
+  }
   char pill[24];
   snprintf(pill, sizeof(pill), "MSG · %.14s", msg.senderName);
   gShell.setTransientLivePill(lily::ui::LivePillMode::Message, pill, 4500);
@@ -107,6 +114,9 @@ void onRadioTxDone(uint32_t airtimeMs, bool ok, void*) {
     snprintf(pill, sizeof(pill), "TX · %lu ms", static_cast<unsigned long>(airtimeMs));
     gShell.setTransientLivePill(lily::ui::LivePillMode::Tx, pill, 2800);
     gShell.showToast("LoRa packet sent", lily::ui::ToastTone::Success, 1600);
+    if (gAudio != nullptr) {
+      gAudio->playSystemSound(lily::core::audio::SystemSound::TxBlip, false);
+    }
   } else {
     gShell.clearTransientLivePill();
     gShell.showToast("LoRa TX timeout", lily::ui::ToastTone::Alert, 2200);
@@ -143,6 +153,41 @@ void onQuickGpsToggle(bool on, void*) {
   }
   gShell.refreshStatusBar();
   Serial.printf("[GPS] setEnabled(%d) -> %s\n", on ? 1 : 0, lily::core::errorToString(err));
+}
+
+void onQuickSilentToggle(bool silent, void*) {
+  if (gAudio != nullptr) {
+    gAudio->setSilent(silent);
+  }
+  Serial.printf("[AUDIO] silent=%d\n", silent ? 1 : 0);
+}
+
+void onQuickVolumeChange(uint8_t pct, void*) {
+  if (gAudio != nullptr) {
+    gAudio->setVolumePct(pct);
+    if (pct > 0 && gShell.state().silent) {
+      gShell.state().silent = false;
+      gAudio->setSilent(false);
+    }
+  }
+}
+
+void onShellKeyPressed(uint8_t, void*) {
+  if (gAudio != nullptr) {
+    gAudio->playKeyClick();
+  }
+}
+
+bool provideLocalHour(uint8_t& outHour, void*) {
+  if (gGps == nullptr) return false;
+  const auto& snap = gGps->snapshot();
+  if (!snap.hasTime) return false;
+  int32_t mins = static_cast<int32_t>(snap.utcHour) * 60 + static_cast<int32_t>(snap.utcMin) +
+                 static_cast<int32_t>(gGps->config().tzOffsetMinutes);
+  mins %= 1440;
+  if (mins < 0) mins += 1440;
+  outHour = static_cast<uint8_t>(mins / 60);
+  return true;
 }
 
 lily::core::Error onGpsBroadcast(int32_t latE7,
@@ -207,6 +252,13 @@ void syncGpsToShell(bool allowBarRefresh) {
     changed = true;
   }
 
+  if (nextFix && !gHadGpsLockChime) {
+    gHadGpsLockChime = true;
+    if (allowBarRefresh && gAudio != nullptr) {
+      gAudio->playSystemSound(lily::core::audio::SystemSound::GpsLock, false);
+    }
+  }
+
   if (changed && allowBarRefresh) {
     gShell.refreshStatusBar();
   }
@@ -228,7 +280,7 @@ void logBootTelemetry() {
   const uint32_t stackFreeBytes =
       static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr)) * sizeof(StackType_t);
   Serial.println("========================================");
-  Serial.println("LilyOS 0.5.0 (gps-service) Boot Telemetry");
+  Serial.println("LilyOS 0.6.0 (audio-input) Boot Telemetry");
   Serial.println("========================================");
   Serial.printf("Reset:    %s | LoopStackMinFree: %lu B (of 16384 B)\n",
                 resetReasonName(esp_reset_reason()),
@@ -287,7 +339,15 @@ void logBootTelemetry() {
     Serial.printf("GPS:      %s (%lu baud)\n", gDiag.gps.detected ? "OK" : "NO_NMEA",
                   static_cast<unsigned long>(gDiag.gps.baudRate));
   }
-  Serial.println("[LilyOS] Shell + SX1262 + Mesh + GNSS engines ready");
+  if (gAudio != nullptr) {
+    Serial.printf("Audio:    MAX98357A=%s | ES7210=%s | vol=%u%% silent=%d clicks=%d\n",
+                  gAudio->speakerReady() ? "OK" : "FAIL",
+                  gAudio->micDetected() ? "OK" : "NONE",
+                  static_cast<unsigned>(gBsp.settings().volumePct),
+                  gAudio->isSilent() ? 1 : 0,
+                  gBsp.settings().keyClicks ? 1 : 0);
+  }
+  Serial.println("[LilyOS] Shell + SX1262 + Mesh + GNSS + Audio engines ready");
   Serial.println("========================================");
 }
 
@@ -348,6 +408,12 @@ void setup() {
     }
   }
 
+  gAudio = new lily::audio::AudioService();
+  if (gAudio != nullptr) {
+    gAudio->init(gBsp);
+    gAudio->setLocalHourProvider(provideLocalHour, nullptr);
+  }
+
   const auto bridgeErr = gBridge.init(gBsp);
   if (bridgeErr != lily::core::Error::Ok) {
     Serial.printf("[E] LvglBridge init failed: %s\n", lily::core::errorToString(bridgeErr));
@@ -362,11 +428,17 @@ void setup() {
   if (gGps != nullptr) {
     lily::gps::registerGpsScreens(gShell, *gGps, provideMapNodes, nullptr);
   }
+  if (gAudio != nullptr) {
+    lily::audio::registerAudioInputScreens(gShell, *gAudio);
+  }
 
   lily::ui::ShellHooks hooks{};
   hooks.onLoraEnabledChanged = onQuickLoraToggle;
   hooks.onListenOnlyChanged = onQuickListenOnlyToggle;
   hooks.onGpsEnabledChanged = onQuickGpsToggle;
+  hooks.onSilentChanged = onQuickSilentToggle;
+  hooks.onVolumeChanged = onQuickVolumeChange;
+  hooks.onKeyPressed = onShellKeyPressed;
   gShell.setHooks(hooks);
 
   syncStateFromHardware();
@@ -392,6 +464,11 @@ void loop() {
       break;  // Yield back to LVGL / radio between files so UI stays responsive
     } else if (c == 'd' || c == 'D') {
       logBootTelemetry();
+    } else if (c == 't' || c == 'T') {
+      if (gAudio != nullptr) {
+        gAudio->playSystemSound(lily::core::audio::SystemSound::TestTone, true);
+        Serial.println("[AUDIO] Playing test tone");
+      }
     }
   }
 

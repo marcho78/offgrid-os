@@ -67,6 +67,8 @@ void LvglBridge::resetInputState() {
   kqTail_ = 0;
   kqCount_ = 0;
   sendReleaseNext_ = false;
+  textProc_.resetContext();
+  lastTextArea_ = nullptr;
   lv_indev_reset(nullptr, nullptr);
 }
 
@@ -229,11 +231,30 @@ void LvglBridge::tick(uint32_t nowMs) {
     }
     if (!consumed) {
       if (ch == '\r' || ch == '\n') {
+        textProc_.resetContext();
         enqueueKey(LV_KEY_ENTER);
-      } else if (ch == '\b' || ch == 0x7F) {
-        enqueueKey(LV_KEY_BACKSPACE);
       } else if (ch == 0x1B) {
         enqueueKey(LV_KEY_ESC);
+      } else if (inText && (ch == '\b' || ch == 0x7F || (ch >= 0x20 && ch <= 0x7E))) {
+        lv_obj_t* focused =
+            (activeGroup_ != nullptr) ? lv_group_get_focused(activeGroup_) : nullptr;
+        if (focused != lastTextArea_) {
+          textProc_.resetContext();
+          lastTextArea_ = focused;
+        }
+        const bool atStart =
+            (focused != nullptr && lv_textarea_get_cursor_pos(focused) == 0U);
+        const auto& s = bsp_->settings();
+        textProc_.configure(s.kbAutoCap, s.kbDoubleSpacePeriod);
+        const auto act = textProc_.processChar(static_cast<char>(ch), nowMs, atStart);
+        for (uint8_t b = 0; b < act.backspaces; ++b) {
+          enqueueKey(LV_KEY_BACKSPACE);
+        }
+        for (uint8_t i = 0; i < act.count; ++i) {
+          enqueueKey(static_cast<uint8_t>(act.chars[i]));
+        }
+      } else if (ch == '\b' || ch == 0x7F) {
+        enqueueKey(LV_KEY_BACKSPACE);
       } else if (ch >= 0x20 && ch <= 0x7E) {
         enqueueKey(ch);
       }

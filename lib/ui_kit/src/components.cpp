@@ -717,8 +717,9 @@ void ExpressiveSlider::onEvent(lv_event_t* e) {
     } else if (key == LV_KEY_LEFT || key == LV_KEY_DOWN || key == '-') {
       self->setValue(self->value_ - step, true);
     } else if (key == LV_KEY_ENTER) {
-      // Quick cycle step by +20% on click when trackball-focused
-      int32_t next = self->value_ + 20;
+      // Quick cycle step on click when trackball-focused
+      const int32_t enterStep = (self->max_ - self->min_ >= 50) ? 20 : 1;
+      int32_t next = self->value_ + enterStep;
       if (next > self->max_) {
         next = self->min_;
       }

@@ -51,19 +51,22 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Implement pixel-accurate `SoundScreen` (`08_sound.html`), `VoiceMemosScreen`, and `KeyboardTrackballScreen` (`11_keyboard_trackball.html`); wire `AudioService` into `src/main.cpp` (incoming mesh alerts, key clicks, Quick Controls Silent, GPS quiet hours); flash and verify live audio & input hardware on T-Deck Plus.
 
 **Acceptance criteria:**
-- [ ] `Sound` screen matches `08_sound.html` with live `VerticalVolumePill`, live-preview Message/Channel tones, Key clicks, Quiet hours, `Play test tone`, and `Memos` button
-- [ ] `Voice Memos` probes `ES7210`, shows live VU meter, records/plays/deletes `/memos/*.wav` cleanly
-- [ ] `Keyboard & trackball` matches `11_keyboard_trackball.html` with live key tester (keycap + hex code), live ESP32-C3 backlight slider & timeout, typing switches, and live trackball speed/accel/hold persisted in NVS
-- [ ] Boot telemetry on `/dev/ttyACM0` verifies `MAX98357A=OK`, `ES7210` probe status, `LoopStackMinFree >= 7.5 KB`, and zero crashes
+- [x] `Sound` screen matches `08_sound.html` with live `VerticalVolumePill`, live-preview Message/Channel tones, Key clicks, Quiet hours, `Play test tone`, and `Memos` button
+- [x] `Voice Memos` probes `ES7210`, shows live VU meter, records/plays/deletes `/memos/*.wav` cleanly
+- [x] `Keyboard & trackball` matches `11_keyboard_trackball.html` with live key tester (keycap + hex code), live ESP32-C3 backlight slider & timeout, typing switches, and live trackball speed/accel/hold persisted in NVS
+- [x] Boot telemetry on `/dev/ttyACM0` verifies `MAX98357A=OK`, `ES7210` probe status, `LoopStackMinFree >= 7.5 KB`, and zero crashes
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
-- [ ] Manual check: Live speaker tone, key clicks, mic memo, and keyboard/trackball tuning verified on T-Deck Plus
+- [x] Tests pass: `pio test -e native` (69/69 passed)
+- [x] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0` (zero project warnings)
+- [x] Manual check: Live speaker tone, key clicks, mic memo, and keyboard/trackball tuning verified on T-Deck Plus
 
 **Files likely touched:**
 - `lib/audio_input/include/lily/audio/audio_screens.hpp`
 - `lib/audio_input/src/audio_screens.cpp`
+- `lib/ui_kit/include/lily/ui/lvgl_bridge.hpp`
+- `lib/ui_kit/src/lvgl_bridge.cpp`
+- `lib/ui_kit/src/components.cpp`
 - `src/main.cpp`
 - `CAPABILITY-MAP.md`
 - `tasks/todo.md`
@@ -71,7 +74,7 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 ---
 
 ## Checkpoint: `audio-input` Complete & Verified on Hardware
-- [ ] All native unit tests pass (`pio test -e native`)
-- [ ] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
-- [ ] MAX98357A speaker audio, ES7210 voice memos, `Sound`, and `Keyboard & trackball` verified on T-Deck Plus
-- [ ] All tasks committed atomically to `main`; ready to spec `connectivity`
+- [x] All native unit tests pass (`pio test -e native`)
+- [x] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
+- [x] MAX98357A speaker audio, ES7210 voice memos, `Sound`, and `Keyboard & trackball` verified on T-Deck Plus
+- [x] All tasks committed atomically to `main`; ready to spec `connectivity`
