@@ -1,8 +1,8 @@
 #ifndef LV_CONF_H
 #define LV_CONF_H
 
-/* Color depth: 16-bit RGB565 for ST7789 SPI LCD */
-#define LV_COLOR_DEPTH 16
+/* Color format: 16-bit RGB565 for ST7789 SPI LCD */
+#define LV_COLOR_FORMAT_DEFAULT LV_COLOR_FORMAT_RGB565
 
 /* Memory: Use standard C allocator (ESP32-S3 heap + PSRAM available) */
 #define LV_USE_STDLIB_MALLOC    LV_STDLIB_CLIB

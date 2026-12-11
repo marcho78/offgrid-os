@@ -59,13 +59,13 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Implement `theme.hpp/.cpp` (exact Apple+Material color palette, reusable LVGL styles, font accessors), `icons.hpp/.cpp` (crisp monochrome icons matching the concept's SVG glyphs), and `lvgl_bridge.hpp/.cpp` (connecting `bsp::Display`, `Touch`, `Trackball`, and `Keyboard` to LVGL 9 display + pointer + keypad input devices).
 
 **Acceptance criteria:**
-- [ ] All design tokens from `docs/design-tokens.md` are exposed centrally via `lily::ui::colors` and `lily::ui::Theme`
-- [ ] `LvglBridge` drives LVGL 9 flush via `bsp::Display::flushRect()` with double-buffered partial SRAM buffers and routes touch, trackball, and keyboard cleanly
-- [ ] `pio run -e tdeck_plus` compiles cleanly with zero warnings
+- [x] All design tokens from `docs/design-tokens.md` are exposed centrally via `lily::ui::colors` and `lily::ui::Theme`
+- [x] `LvglBridge` drives LVGL 9 flush via `bsp::Display::flushRect()` with double-buffered partial SRAM buffers and routes touch, trackball, and keyboard cleanly
+- [x] `pio run -e tdeck_plus` compiles cleanly with zero warnings
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Build succeeds: `pio run -e tdeck_plus`
+- [x] Tests pass: `pio test -e native`
+- [x] Build succeeds: `pio run -e tdeck_plus`
 
 **Dependencies:** Task 2
 

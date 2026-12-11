@@ -1,0 +1,237 @@
+#include "lily/ui/lvgl_bridge.hpp"
+
+#include <Arduino.h>
+#include <esp_heap_caps.h>
+#include "lily/bsp/pins.hpp"
+#include "lily/ui/theme.hpp"
+
+namespace lily::ui {
+
+namespace {
+constexpr uint16_t kBufLines = 40;
+constexpr size_t kBufPixels = bsp::pins::kDisplayWidth * kBufLines;
+constexpr size_t kBufBytes = kBufPixels * sizeof(uint16_t);
+}  // namespace
+
+core::Error LvglBridge::init(bsp::Bsp& bsp) {
+  if (initialized_) {
+    return core::Error::Ok;
+  }
+  bsp_ = &bsp;
+
+  lv_init();
+  Theme::init();
+
+  drawBuf1_ = static_cast<uint16_t*>(heap_caps_malloc(kBufBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+  drawBuf2_ = static_cast<uint16_t*>(heap_caps_malloc(kBufBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+  if (drawBuf1_ == nullptr) {
+    drawBuf1_ = static_cast<uint16_t*>(heap_caps_malloc(kBufBytes, MALLOC_CAP_SPIRAM));
+  }
+  if (drawBuf2_ == nullptr) {
+    drawBuf2_ = static_cast<uint16_t*>(heap_caps_malloc(kBufBytes, MALLOC_CAP_SPIRAM));
+  }
+  if (drawBuf1_ == nullptr || drawBuf2_ == nullptr) {
+    return core::Error::OutOfMemory;
+  }
+
+  display_ = lv_display_create(bsp::pins::kDisplayWidth, bsp::pins::kDisplayHeight);
+  lv_display_set_user_data(display_, this);
+  lv_display_set_color_format(display_, LV_COLOR_FORMAT_RGB565);
+  lv_display_set_buffers(display_, drawBuf1_, drawBuf2_, kBufBytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+  lv_display_set_flush_cb(display_, flushCb);
+
+  pointerIndev_ = lv_indev_create();
+  lv_indev_set_type(pointerIndev_, LV_INDEV_TYPE_POINTER);
+  lv_indev_set_user_data(pointerIndev_, this);
+  lv_indev_set_read_cb(pointerIndev_, pointerReadCb);
+
+  keypadIndev_ = lv_indev_create();
+  lv_indev_set_type(keypadIndev_, LV_INDEV_TYPE_KEYPAD);
+  lv_indev_set_user_data(keypadIndev_, this);
+  lv_indev_set_read_cb(keypadIndev_, keypadReadCb);
+
+  lastTickMs_ = millis();
+  initialized_ = true;
+  return core::Error::Ok;
+}
+
+void LvglBridge::setActiveGroup(lv_group_t* group) {
+  activeGroup_ = group;
+  if (keypadIndev_ != nullptr) {
+    lv_indev_set_group(keypadIndev_, group);
+  }
+}
+
+void LvglBridge::flushCb(lv_display_t* disp, const lv_area_t* area, uint8_t* pxMap) {
+  auto* self = static_cast<LvglBridge*>(lv_display_get_user_data(disp));
+  if (self != nullptr && self->bsp_ != nullptr) {
+    const int32_t w = area->x2 - area->x1 + 1;
+    const int32_t h = area->y2 - area->y1 + 1;
+    self->bsp_->display().flushRect(area->x1, area->y1, w, h,
+                                    reinterpret_cast<const uint16_t*>(pxMap),
+                                    /*swapBytes=*/true);
+  }
+  lv_display_flush_ready(disp);
+}
+
+void LvglBridge::pointerReadCb(lv_indev_t* indev, lv_indev_data_t* data) {
+  auto* self = static_cast<LvglBridge*>(lv_indev_get_user_data(indev));
+  if (self == nullptr) {
+    data->state = LV_INDEV_STATE_RELEASED;
+    return;
+  }
+  data->point.x = self->lastTouch_.x;
+  data->point.y = self->lastTouch_.y;
+  data->state = self->lastTouch_.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+
+void LvglBridge::keypadReadCb(lv_indev_t* indev, lv_indev_data_t* data) {
+  auto* self = static_cast<LvglBridge*>(lv_indev_get_user_data(indev));
+  if (self == nullptr) {
+    data->state = LV_INDEV_STATE_RELEASED;
+    return;
+  }
+  if (self->sendReleaseNext_) {
+    data->key = self->lastKeySent_;
+    data->state = LV_INDEV_STATE_RELEASED;
+    self->sendReleaseNext_ = false;
+    return;
+  }
+  uint32_t nextKey = 0;
+  if (self->dequeueKey(nextKey)) {
+    self->lastKeySent_ = nextKey;
+    self->sendReleaseNext_ = true;
+    data->key = nextKey;
+    data->state = LV_INDEV_STATE_PRESSED;
+  } else {
+    data->key = self->lastKeySent_;
+    data->state = LV_INDEV_STATE_RELEASED;
+  }
+}
+
+void LvglBridge::enqueueKey(uint32_t lvKey) {
+  if (kqCount_ >= kKeyQueueCap) {
+    return;
+  }
+  keyQueue_[kqTail_] = lvKey;
+  kqTail_ = (kqTail_ + 1) % kKeyQueueCap;
+  ++kqCount_;
+}
+
+bool LvglBridge::dequeueKey(uint32_t& outKey) {
+  if (kqCount_ == 0) {
+    return false;
+  }
+  outKey = keyQueue_[kqHead_];
+  kqHead_ = (kqHead_ + 1) % kKeyQueueCap;
+  --kqCount_;
+  return true;
+}
+
+bool LvglBridge::isTextAreaFocused() const {
+  if (activeGroup_ == nullptr) {
+    return false;
+  }
+  lv_obj_t* focused = lv_group_get_focused(activeGroup_);
+  return focused != nullptr && lv_obj_check_type(focused, &lv_textarea_class);
+}
+
+void LvglBridge::tick(uint32_t nowMs) {
+  if (!initialized_ || bsp_ == nullptr) {
+    return;
+  }
+
+  const uint32_t dt = nowMs - lastTickMs_;
+  if (dt > 0) {
+    lv_tick_inc(dt);
+    lastTickMs_ = nowMs;
+  }
+
+  // 1. Poll GT911 Touch + detect top-edge status bar pull-down swipe
+  const auto touchRes = bsp_->touch().poll();
+  if (touchRes.ok()) {
+    const auto pt = touchRes.value;
+    if (pt.pressed && !lastTouch_.pressed) {
+      touchTrackingPull_ = (pt.y <= layout::kStatusBarH + 6);
+      touchStartY_ = pt.y;
+      pullFired_ = false;
+    } else if (pt.pressed && touchTrackingPull_ && !pullFired_ && (pt.y - touchStartY_) >= 26) {
+      pullFired_ = true;
+      if (interceptor_ != nullptr) {
+        interceptor_->onStatusBarPullDown();
+      }
+    } else if (!pt.pressed) {
+      touchTrackingPull_ = false;
+      pullFired_ = false;
+    }
+    lastTouch_ = pt;
+  }
+
+  // 2. Poll Trackball
+  const auto tb = bsp_->trackball().poll(nowMs);
+  if (tb.hasEvent) {
+    bool consumed = false;
+    if (interceptor_ != nullptr) {
+      consumed = interceptor_->onTrackballAction(tb.action, tb.steps);
+    }
+    if (!consumed) {
+      const bool editing = (activeGroup_ != nullptr && lv_group_get_editing(activeGroup_));
+      switch (tb.action) {
+        case core::TrackballAction::Up:
+          for (uint8_t i = 0; i < tb.steps; ++i) {
+            enqueueKey(editing ? LV_KEY_UP : LV_KEY_PREV);
+          }
+          break;
+        case core::TrackballAction::Down:
+          for (uint8_t i = 0; i < tb.steps; ++i) {
+            enqueueKey(editing ? LV_KEY_DOWN : LV_KEY_NEXT);
+          }
+          break;
+        case core::TrackballAction::Left:
+          for (uint8_t i = 0; i < tb.steps; ++i) {
+            enqueueKey(editing ? LV_KEY_LEFT : LV_KEY_PREV);
+          }
+          break;
+        case core::TrackballAction::Right:
+          for (uint8_t i = 0; i < tb.steps; ++i) {
+            enqueueKey(editing ? LV_KEY_RIGHT : LV_KEY_NEXT);
+          }
+          break;
+        case core::TrackballAction::Click:
+          enqueueKey(LV_KEY_ENTER);
+          break;
+        case core::TrackballAction::Hold:
+          // Handled via interceptor; no default LVGL key
+          break;
+      }
+    }
+  }
+
+  // 3. Poll ESP32-C3 Keyboard
+  const auto kbRes = bsp_->keyboard().pollChar(nowMs);
+  if (kbRes.ok() && kbRes.value != 0) {
+    const uint8_t ch = kbRes.value;
+    const bool inText = isTextAreaFocused();
+    bool consumed = false;
+    if (interceptor_ != nullptr) {
+      consumed = interceptor_->onRawKey(ch, inText);
+    }
+    if (!consumed) {
+      if (ch == '\r' || ch == '\n') {
+        enqueueKey(LV_KEY_ENTER);
+      } else if (ch == '\b' || ch == 0x7F) {
+        enqueueKey(LV_KEY_BACKSPACE);
+      } else if (ch == 0x1B) {
+        enqueueKey(LV_KEY_ESC);
+      } else if (ch >= 0x20 && ch <= 0x7E) {
+        enqueueKey(ch);
+      }
+    }
+  }
+  bsp_->keyboard().updateBacklightTimer(nowMs);
+
+  // 4. Pump LVGL rendering & timers
+  lv_timer_handler();
+}
+
+}  // namespace lily::ui
