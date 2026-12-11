@@ -20,6 +20,8 @@ struct ShellHooks {
   void (*onLoraEnabledChanged)(bool enabled, void* ctx) = nullptr;
   void (*onListenOnlyChanged)(bool listenOnly, void* ctx) = nullptr;
   void* radioCtx = nullptr;
+  void (*onGpsEnabledChanged)(bool enabled, void* ctx) = nullptr;
+  void* gpsCtx = nullptr;
 };
 
 struct ShellState {

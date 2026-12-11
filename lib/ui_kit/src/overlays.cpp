@@ -409,6 +409,9 @@ void QuickControlsOverlay::toggleByIndex(size_t idx) {
       break;
     case 2:
       st.gpsOn = !st.gpsOn;
+      if (mgr_->hooks().onGpsEnabledChanged != nullptr) {
+        mgr_->hooks().onGpsEnabledChanged(st.gpsOn, mgr_->hooks().gpsCtx);
+      }
       break;
     case 3:
       st.bluetoothOn = !st.bluetoothOn;

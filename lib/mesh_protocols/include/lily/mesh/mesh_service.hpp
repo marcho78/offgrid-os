@@ -57,6 +57,7 @@ class MeshService {
   core::Error sendChannelMessage(uint8_t channelId, const char* text);
   core::Error sendDirectMessage(uint32_t peerNodeId, const char* text);
   core::Error sendAnnounce();
+  core::Error sendPosition(int32_t latE7, int32_t lonE7, int32_t altMeters, uint32_t epochSec);
 
   // Optional GPS provider (wired in Module 5 gps-service)
   void setPositionProvider(PositionProviderFn fn, void* ctx) {

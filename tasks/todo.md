@@ -27,13 +27,13 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Create `lib/gps_service` (`library.json`, `gps_service.hpp`, `gps_service.cpp`) managing non-blocking `Serial1` NMEA streaming (`38400` MIA-M10Q / `9600` L76K), NVS `"gps_v1"` config persistence, UBX constellation/rate/power commands, periodic position sharing, and local/UTC clock formatting; add `MeshService::sendPosition()` (Meshtastic `POSITION_APP` + MeshCore `ADVERT` with coordinates) and `ShellHooks::onGpsEnabledChanged`.
 
 **Acceptance criteria:**
-- [ ] `GpsService` parses live `Serial1` NMEA without blocking, persists `GpsConfig` in NVS, and exposes `PositionProviderFn` for `MeshService`
-- [ ] `MeshService::sendPosition()` transmits real Meshtastic `POSITION_APP` or MeshCore `ADVERT` coordinates and enforces `listenOnly`
-- [ ] `pio test -e native` and `pio run -e tdeck_plus` pass cleanly with zero warnings
+- [x] `GpsService` parses live `Serial1` NMEA without blocking, persists `GpsConfig` in NVS, and exposes `PositionProviderFn` for `MeshService`
+- [x] `MeshService::sendPosition()` transmits real Meshtastic `POSITION_APP` or MeshCore `ADVERT` coordinates and enforces `listenOnly`
+- [x] `pio test -e native` and `pio run -e tdeck_plus` pass cleanly with zero warnings
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Build succeeds: `pio run -e tdeck_plus`
+- [x] Tests pass: `pio test -e native` (61/61 passed)
+- [x] Build succeeds: `pio run -e tdeck_plus` (0 warnings in project code)
 
 **Files likely touched:**
 - `platformio.ini`

@@ -138,11 +138,36 @@ void test_meshtastic_wrong_key_and_corrupt_packets_rejected() {
   TEST_ASSERT_FALSE(decodePacket(wire, 10, 0x99999999, nullptr, nullptr, 0, &ch1, 1, dec));
 }
 
+void test_meshtastic_position_roundtrip() {
+  MeshChannel ch{};
+  ch.id = 0;
+  ch.protocol = MeshProtocol::Meshtastic;
+  std::strcpy(ch.name, "LongTurbo");
+  const uint8_t aq = 0x01;
+  expandPsk(&aq, 1, ch.psk, ch.pskLen);
+  ch.hashByte = computeChannelHash(ch.name, ch.psk, ch.pskLen);
+
+  uint8_t wire[255]{};
+  const size_t n = encodePositionPacket(0x11223344, 0x55667788, ch, 340522300, -1182436800, 95,
+                                        1797013447U, wire, sizeof(wire));
+  TEST_ASSERT_GREATER_THAN_UINT(kHeaderSize, n);
+
+  DecodedPacket dec{};
+  TEST_ASSERT_TRUE(decodePacket(wire, n, 0x99999999, nullptr, nullptr, 0, &ch, 1, dec));
+  TEST_ASSERT_EQUAL(PortNum::Position, dec.port);
+  TEST_ASSERT_TRUE(dec.hasPosition);
+  TEST_ASSERT_EQUAL_INT32(340522300, dec.latE7);
+  TEST_ASSERT_EQUAL_INT32(-1182436800, dec.lonE7);
+  TEST_ASSERT_EQUAL_INT32(95, dec.altMeters);
+  TEST_ASSERT_EQUAL_UINT32(1797013447U, dec.posTimeSec);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_meshtastic_channel_hashes_and_psk_expansion);
   RUN_TEST(test_meshtastic_channel_text_nodeinfo_ack_roundtrip);
   RUN_TEST(test_meshtastic_2_5_pki_dm_roundtrip_and_tamper_rejection);
   RUN_TEST(test_meshtastic_wrong_key_and_corrupt_packets_rejected);
+  RUN_TEST(test_meshtastic_position_roundtrip);
   return UNITY_END();
 }

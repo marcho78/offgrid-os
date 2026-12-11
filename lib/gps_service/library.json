@@ -1,0 +1,11 @@
+{
+  "name": "gps_service",
+  "version": "0.1.0",
+  "description": "LilyOS GNSS runtime (MIA-M10Q / L76K), NMEA/UBX controller, 4-constellation Sky Plot, and GPS Settings UI",
+  "dependencies": {
+    "core": "*",
+    "bsp": "*",
+    "ui_kit": "*",
+    "mesh_protocols": "*"
+  }
+}

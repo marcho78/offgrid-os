@@ -549,6 +549,48 @@ inline size_t encodeNodeInfoPacket(uint32_t fromNode,
                                  outBuf, outCap, true);
 }
 
+inline size_t encodePositionPacket(uint32_t fromNode,
+                                   uint32_t packetId,
+                                   const MeshChannel& ch,
+                                   int32_t latE7,
+                                   int32_t lonE7,
+                                   int32_t altMeters,
+                                   uint32_t epochSec,
+                                   uint8_t* outBuf,
+                                   size_t outCap) {
+  uint8_t posPb[32]{};
+  size_t posLen = 0;
+  // Position proto: 1=sfixed32 latitude_i, 2=sfixed32 longitude_i, 3=int32 altitude, 4=fixed32 time
+  if (!detail::pbWriteFixed32Field(posPb, sizeof(posPb), posLen, 1, static_cast<uint32_t>(latE7))) {
+    return 0;
+  }
+  if (!detail::pbWriteFixed32Field(posPb, sizeof(posPb), posLen, 2, static_cast<uint32_t>(lonE7))) {
+    return 0;
+  }
+  if (altMeters != 0) {
+    if (!detail::pbWriteVarintField(posPb, sizeof(posPb), posLen, 3,
+                                    static_cast<uint64_t>(static_cast<uint32_t>(altMeters)))) {
+      return 0;
+    }
+  }
+  if (epochSec != 0) {
+    if (!detail::pbWriteFixed32Field(posPb, sizeof(posPb), posLen, 4, epochSec)) {
+      return 0;
+    }
+  }
+
+  PacketHeader h{};
+  h.to = kBroadcastAddr;
+  h.from = fromNode;
+  h.id = packetId;
+  h.hopLimit = 3;
+  h.hopStart = 3;
+  h.wantAck = false;
+  h.channelHash = ch.hashByte;
+  return encodeChannelDataPacket(h, PortNum::Position, posPb, posLen, 0, ch.psk, ch.pskLen, outBuf,
+                                 outCap, false);
+}
+
 inline size_t encodeAckPacket(uint32_t fromNode,
                               uint32_t toNode,
                               uint32_t packetId,

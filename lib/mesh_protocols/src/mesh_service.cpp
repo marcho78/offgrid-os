@@ -1112,6 +1112,31 @@ core::Error MeshService::sendAnnounce() {
   return radio_->transmit(txWire_, wireLen);
 }
 
+core::Error MeshService::sendPosition(int32_t latE7,
+                                      int32_t lonE7,
+                                      int32_t altMeters,
+                                      uint32_t epochSec) {
+  if (!initialized_ || radio_ == nullptr) return core::Error::NotInitialized;
+  syncDefaultMeshtasticChannel();
+
+  const uint32_t ts = (epochSec > 1700000000U) ? epochSec : currentEpochSec();
+  if (activeProtocol() == core::MeshProtocol::MeshCore) {
+    const size_t wireLen = core::meshcore::encodeAdvertPacket(
+        id_.ed25519Seed, id_.ed25519Pub, ts, core::meshcore::NodeRole::Chat,
+        bsp_->settings().nodeName, true, latE7, lonE7, txWire_, sizeof(txWire_));
+    if (wireLen == 0) return core::Error::InvalidArg;
+    return radio_->transmit(txWire_, wireLen);
+  }
+
+  const core::MeshChannel* defCh = findChannelById(0);
+  if (defCh == nullptr) return core::Error::NotFound;
+  const size_t wireLen = core::meshtastic::encodePositionPacket(
+      id_.meshtasticNodeId, nextPacketId(), *defCh, latE7, lonE7, altMeters, ts, txWire_,
+      sizeof(txWire_));
+  if (wireLen == 0) return core::Error::InvalidArg;
+  return radio_->transmit(txWire_, wireLen);
+}
+
 void MeshService::handleTxDone(uint32_t airtimeMs, bool ok) {
   if (pendingTxMsgSeq_ != 0) {
     for (size_t i = 0; i < msgCount_; ++i) {
