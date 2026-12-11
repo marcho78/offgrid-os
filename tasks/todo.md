@@ -130,14 +130,14 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Wire `src/main.cpp` to boot directly into the live **LilyOS Shell** on top of `Bsp`, flash to `/dev/ttyACM0`, capture serial boot/memory telemetry, and verify visuals and multi-modal input (trackball, touch, keyboard) interactively on the physical T-Deck Plus.
 
 **Acceptance criteria:**
-- [ ] Firmware flashes cleanly to `/dev/ttyACM0` and boots into the crisp 320×240 Apple+Material Home screen with live battery & GPS/radio indicators
-- [ ] Trackball focus ring, click, `⌫` back, `?` shortcuts, Home typing search, touch taps, and Quick Controls live brightness slider all verified smooth on real hardware
-- [ ] Zero SPI/I²C contention or crashes; memory usage logged cleanly
+- [x] Firmware flashes cleanly to `/dev/ttyACM0` and boots into the crisp 320×240 Apple+Material Home screen with live battery & GPS/radio indicators
+- [x] Trackball focus ring, click, `⌫` back, `?` shortcuts, Home typing search, touch taps, and Quick Controls live brightness slider all verified smooth on real hardware
+- [x] Zero SPI/I²C contention or crashes; memory usage logged cleanly
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
-- [ ] Manual check: Visual & physical input verification with user on T-Deck Plus
+- [x] Tests pass: `pio test -e native`
+- [x] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
+- [x] Manual check: Visual & physical input verification with user on T-Deck Plus
 
 **Dependencies:** Task 5
 
@@ -149,7 +149,7 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 ---
 
 ## Checkpoint: `ui-kit` Complete & Verified on Hardware
-- [ ] All native unit tests pass (`pio test -e native`)
-- [ ] Target firmware builds cleanly (`pio run -e tdeck_plus`)
-- [ ] Live Apple+Material 3 UI/UX verified on T-Deck Plus
-- [ ] All tasks committed atomically to `main`; ready to spec `radio-core`
+- [x] All native unit tests pass (`pio test -e native`)
+- [x] Target firmware builds cleanly (`pio run -e tdeck_plus`)
+- [x] Live Apple+Material 3 UI/UX verified on T-Deck Plus
+- [x] All tasks committed atomically to `main`; ready to spec `radio-core`
