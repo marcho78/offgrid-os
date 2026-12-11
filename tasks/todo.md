@@ -1,124 +1,78 @@
-# Task List: `mesh-protocols` (Module 4)
+# Task List: `gps-service` (Module 5)
 
 Commit discipline: **Implement → Test → Verify → Commit on `main` → Next task.**
 
 ---
 
-## Task 1: Portable Crypto Primitives + Meshtastic Wire/Protobuf/PKI Codec (TDD)
+## Task 1: Portable GNSS Types, NMEA-0183 Parser, Formatters & UBX Codec (TDD)
 
-**Description:** Using red-green-refactor TDD, implement pure C++17 `crypto_primitives.hpp` (SHA-256, HMAC-SHA256, AES-128/256 ECB/CTR/CCM, X25519, Ed25519, Base64/Hex), protocol-agnostic `mesh_types.hpp`, and `meshtastic_codec.hpp` (16 B LoRa header, `xorHash`, `AQ==` PSK expansion, AES-128/256-CTR channel encryption, Meshtastic 2.5+ PKI X25519 + AES-256-CCM DMs, and Protobuf `Data`/`User`/`Position`/`Routing` encode/decode) in `lib/core`, verified with Unity native tests.
+**Description:** Using red-green-refactor TDD, implement pure C++17 `gps_types.hpp` and `nmea_parser.hpp` in `lib/core` covering NMEA checksum verification, multi-constellation `RMC`/`GGA`/`GSA`/`GSV` parsing (`GPS`, `Galileo`, `GLONASS`, `BeiDou`), `usedInFix` cross-referencing, UTC epoch conversion, `Decimal`/`DDM`/`DMS` formatting, ~1 km privacy fuzzing, Metric/Imperial conversion, polar sky-plot math, and UBX-CFG-VALSET / UBX-RXM-PMREQ packet builders.
 
 **Acceptance criteria:**
-- [x] `test_crypto` passes NIST AES-128/256 ECB/CTR/CCM, FIPS-180 SHA-256, RFC 4231 HMAC-SHA256, RFC 7748 X25519, and RFC 8032 Ed25519 vectors
-- [x] `test_meshtastic_codec` verifies `LongFast` (`0x08`) & `LongTurbo` (`0x76`) channel hashes, `AQ==` expansion, AES-CTR text/NodeInfo/Position/Routing roundtrips, and Meshtastic 2.5+ PKI (`channel==0`, X25519 + AES-256-CCM + 8 B tag + 4 B extraNonce) DM roundtrips & tamper rejection
-- [x] `pio test -e native` passes all existing 42 + new test suites with zero warnings (`-Wall -Wextra -Werror`)
+- [ ] `test_nmea_parser` verifies real MIA-M10Q `GNRMC`, `GNGGA`, `GNGSA`, `GPGSV`/`GAGSV`/`GLGSV`/`GBGSV` parsing, bad-checksum rejection, `usedInFix` tagging, UTC epoch math, coordinate formats, privacy fuzzing, polar projection, and UBX Fletcher-8 checksums
+- [ ] `pio test -e native` passes all existing 56 + new test cases with zero warnings (`-Wall -Wextra -Werror`)
 
 **Verification:**
-- [x] Tests pass: `pio test -e native` (51/51 passed)
+- [ ] Tests pass: `pio test -e native`
 
 **Files likely touched:**
-- `lib/core/include/lily/core/crypto_primitives.hpp`
-- `lib/core/include/lily/core/mesh_types.hpp`
-- `lib/core/include/lily/core/meshtastic_codec.hpp`
-- `test/test_crypto/test_crypto.cpp`
-- `test/test_meshtastic_codec/test_meshtastic_codec.cpp`
+- `lib/core/include/lily/core/gps_types.hpp`
+- `lib/core/include/lily/core/nmea_parser.hpp`
+- `test/test_nmea_parser/test_nmea_parser.cpp`
 
 ---
 
-## Task 2: `MeshService` Runtime, Persistent Identity/Channels & Meshtastic Engine
+## Task 2: `GpsService` Runtime, UBX Hardware Control & `MeshService::sendPosition()`
 
-**Description:** Create `lib/mesh_protocols` (`library.json`, `mesh_service.hpp`, `mesh_service.cpp`) managing persistent NVS node identity & X25519/Ed25519 keys (`"mesh_id_v1"`), LittleFS channel & message storage (`/mesh/`), duplicate packet filtering, observed unknown channel-hash hint tracking, optional GPS position hook, and full Meshtastic RX/TX dispatch wired to `RadioService`.
+**Description:** Create `lib/gps_service` (`library.json`, `gps_service.hpp`, `gps_service.cpp`) managing non-blocking `Serial1` NMEA streaming (`38400` MIA-M10Q / `9600` L76K), NVS `"gps_v1"` config persistence, UBX constellation/rate/power commands, periodic position sharing, and local/UTC clock formatting; add `MeshService::sendPosition()` (Meshtastic `POSITION_APP` + MeshCore `ADVERT` with coordinates) and `ShellHooks::onGpsEnabledChanged`.
 
 **Acceptance criteria:**
-- [x] Pre-joins active Meshtastic primary channel (`AQ==`, synced to active preset) and MeshCore `#public` (`0x11`); custom channels & messages persist across reboot on LittleFS
-- [x] Decodes live Meshtastic `TEXT_MESSAGE`, `NODEINFO`, `POSITION`, `ROUTING` ACK, and PKI DMs; tracks unmatched `channel_hash` observations for Join Channel suggestions
-- [x] Enforces `RadioService::transmit()` (strictly respecting `listenOnly`) and builds cleanly with zero warnings
+- [ ] `GpsService` parses live `Serial1` NMEA without blocking, persists `GpsConfig` in NVS, and exposes `PositionProviderFn` for `MeshService`
+- [ ] `MeshService::sendPosition()` transmits real Meshtastic `POSITION_APP` or MeshCore `ADVERT` coordinates and enforces `listenOnly`
+- [ ] `pio test -e native` and `pio run -e tdeck_plus` pass cleanly with zero warnings
 
 **Verification:**
-- [x] Tests pass: `pio test -e native` (51/51 passed)
-- [x] Build succeeds: `pio run -e tdeck_plus` (zero warnings in `mesh_protocols`)
+- [ ] Tests pass: `pio test -e native`
+- [ ] Build succeeds: `pio run -e tdeck_plus`
 
 **Files likely touched:**
 - `platformio.ini`
-- `lib/mesh_protocols/library.json`
+- `lib/gps_service/library.json`
+- `lib/gps_service/include/lily/gps/gps_service.hpp`
+- `lib/gps_service/src/gps_service.cpp`
+- `lib/core/include/lily/core/meshtastic_codec.hpp`
 - `lib/mesh_protocols/include/lily/mesh/mesh_service.hpp`
 - `lib/mesh_protocols/src/mesh_service.cpp`
-
----
-
-## Task 3: `Messages`, `Conversation`, `Join Channel` & `Node Identity` UI + Live Meshtastic Hardware Verification
-
-**Description:** Implement the pixel-accurate Apple + Material 3 `Messages` (`02_messages.html`), `Conversation` (`03_conversation.html`), `Join Channel` (with heard-channel hints, quick-join chips, and custom name/PSK entry), and `Node Identity` screens; wire `MeshService` in `src/main.cpp`; flash to T-Deck Plus and verify live Meshtastic packet reception, channel joining, and messaging.
-
-**Acceptance criteria:**
-- [x] `Messages` shows `[Direct | Channels]` tabs, unread badges synced to Home & Status Bar, live previews, `[C]` FAB, and `[A]` Announce
-- [x] `Join Channel` allows joining named/PSK channels (and shows detected unknown channel hashes & quick-join chips) with reboot persistence
-- [x] `Conversation` shows incoming/outgoing bubbles with RSSI/SNR/airtime metadata and sends messages via Enter/Send button
-- [x] Live hardware verification on T-Deck Plus confirms clean boot, zero crashes, and real SX1262 RX/TX + Meshtastic engine wired
-
-**Verification:**
-- [x] Tests pass: `pio test -e native` (51/51 passed)
-- [x] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
-- [x] Manual check: Verified on T-Deck Plus with user
-
-**Files likely touched:**
-- `lib/core/include/lily/core/screen_stack.hpp`
+- `lib/ui_kit/include/lily/ui/screen.hpp`
 - `lib/ui_kit/src/overlays.cpp`
-- `lib/mesh_protocols/include/lily/mesh/mesh_screens.hpp`
-- `lib/mesh_protocols/src/messages_screen.cpp`
-- `lib/mesh_protocols/src/conversation_screen.cpp`
-- `lib/mesh_protocols/src/channel_screens.cpp`
+
+---
+
+## Task 3: `GPS` Polar Sky Plot Screen, `GPS Settings` Screen & Live Hardware Verification
+
+**Description:** Implement pixel-accurate `GpsScreen` (`06_gps.html` with PSRAM-backed 144×144 4-constellation polar Sky Plot, 6-row live telemetry card, and `Send position [P]`) and `GpsSettingsScreen` (`07_gps_settings.html`); wire `GpsService`, live clock sync, Quick Controls GPS hook, and `MeshService` position provider in `src/main.cpp`; flash and verify live MIA-M10Q reception on T-Deck Plus.
+
+**Acceptance criteria:**
+- [ ] `GPS` screen renders 4-constellation polar Sky Plot (circle/square/triangle/diamond, filled = used, hollow = tracked), live readouts, fix pill, and working `Send position [P]`
+- [ ] `GPS Settings` persists Receiver, Constellations, Power mode, Update rate, Location sharing, Precise location, Coordinates, Units, Clock sync, and Timezone across reboot
+- [ ] Status Bar & Quick Controls reflect live GPS state, clock, and toggle smoothly; zero crashes and ≥ 7.5 KB stack headroom verified on `/dev/ttyACM0`
+
+**Verification:**
+- [ ] Tests pass: `pio test -e native`
+- [ ] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
+- [ ] Manual check: Live MIA-M10Q telemetry and GPS UI verified on T-Deck Plus
+
+**Files likely touched:**
+- `lib/gps_service/include/lily/gps/gps_screens.hpp`
+- `lib/gps_service/src/gps_screens.cpp`
 - `src/main.cpp`
-
----
-
-## Checkpoint 1: Meshtastic Live & Verified on Hardware
-- [x] All native tests pass (`pio test -e native`)
-- [x] Meshtastic channels, NodeInfo, DMs (including PKI), and Messages UI verified on T-Deck Plus
-
----
-
-## Task 4: MeshCore Wire Codec (`GRP_TXT`, `#public`, `#hashtag` KDF, Signed `ADVERT`, X25519 `TXT_MSG` & `ACK`) (TDD)
-
-**Description:** Using red-green-refactor TDD, implement pure C++17 `meshcore_codec.hpp` covering MeshCore v1 packet header & route/transport framing, `#public` (`0x11`) & `#hashtag` (`SHA-256("#name")[0..15]`) key derivation, community hashtag auto-matcher for observed channel hashes, `GRP_TXT` (AES-128-ECB + 2 B HMAC-SHA256), signed Ed25519 `ADVERT` encode/verify, X25519 `TXT_MSG` DMs, and `ACK`.
-
-**Acceptance criteria:**
-- [x] `test_meshcore_codec` verifies `#public` hash `0x11`, `#test` KDF `9cd8fcf22a47333b591d96a2b848b73f`, `GRP_TXT` Encrypt-then-MAC roundtrip & tampered-MAC rejection, `ADVERT` Ed25519 sign/verify, `TXT_MSG` X25519 DM roundtrip, and hashtag hint matching
-- [x] `pio test -e native` passes all tests with zero warnings
-
-**Verification:**
-- [x] Tests pass: `pio test -e native` (56/56 passed)
-
-**Files likely touched:**
-- `lib/core/include/lily/core/meshcore_codec.hpp`
-- `test/test_meshcore_codec/test_meshcore_codec.cpp`
-
----
-
-## Task 5: Wire MeshCore Engine into `MeshService`, Polish `#hashtag` Channel Hints & End-to-End Hardware Verification
-
-**Description:** Wire MeshCore RX/TX (`GRP_TXT`, `ADVERT`, `TXT_MSG`, `ACK`, automatic `#hashtag` hint matching on observed unknown hashes) into `MeshService` and `Messages`/`JoinChannel`/`NodeIdentity` screens so switching Radio profile between Meshtastic and MeshCore seamlessly activates the matching protocol. Flash and verify both protocols live on T-Deck Plus.
-
-**Acceptance criteria:**
-- [x] Switching to MeshCore (`MC US West 927.875 MHz` / `MC US/CA 910.525 MHz`) enables `#public`, `#hashtag` channel joining (e.g. `#socal`, `#test`, `#meshbud`, `#socalalert`), detected hashtag hints, signed `Send Advert`, and X25519 DMs
-- [x] `pio test -e native` and `pio run -e tdeck_plus` pass cleanly with zero warnings
-- [x] Verified live on T-Deck Plus (real live `#public` messages + multi-byte path packets + `ADVERT` peers decoded on `927.875 MHz`) and committed atomically on `main`
-
-**Verification:**
-- [x] Tests pass: `pio test -e native` (56/56 passed)
-- [x] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
-- [x] Manual check: Both Meshtastic and MeshCore verified on T-Deck Plus
-
-**Files likely touched:**
-- `lib/mesh_protocols/src/mesh_service.cpp`
-- `lib/mesh_protocols/src/channel_screens.cpp`
 - `CAPABILITY-MAP.md`
 - `tasks/todo.md`
 
 ---
 
-## Checkpoint 2: `mesh-protocols` Complete & Verified on Hardware
-- [x] All native unit tests pass (`pio test -e native`)
-- [x] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
-- [x] Both Meshtastic and MeshCore verified on T-Deck Plus
-- [x] All tasks committed atomically to `main`; ready to spec `gps-service`
+## Checkpoint: `gps-service` Complete & Verified on Hardware
+- [ ] All native unit tests pass (`pio test -e native`)
+- [ ] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
+- [ ] Live MIA-M10Q GNSS stream, Sky Plot, GPS Settings, clock sync, and `Send position [P]` verified on T-Deck Plus
+- [ ] All tasks committed atomically to `main`; ready to spec `audio-input`
