@@ -9,13 +9,13 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Create `platformio.ini` (with `tdeck_plus` ESP32-S3 OPI-PSRAM target using `pioarduino` and `native` host Unity test environment), the custom 16 MB dual-OTA + LittleFS partition table (`partitions/lilyos_16mb.csv`), a minimal boot stub (`src/main.cpp`), and a smoke test (`test/test_smoke/test_smoke.cpp`) to verify both host testing and target compilation end-to-end.
 
 **Acceptance criteria:**
-- [ ] `platformio.ini` configures `tdeck_plus` (`esp32s3`, 16 MB QIO flash, 8 MB OPI PSRAM, USB-CDC on boot, `LovyanGFX`) and `native` (C++17 Unity host runner)
-- [ ] `partitions/lilyos_16mb.csv` defines `nvs` (32 KB), `otadata` (8 KB), `app0` (6 MB), `app1` (6 MB), `littlefs` (~3.8 MB), and `coredump` (64 KB) summing cleanly within 16 MB
-- [ ] Both `pio test -e native` and `pio run -e tdeck_plus` succeed with zero errors
+- [x] `platformio.ini` configures `tdeck_plus` (`esp32s3`, 16 MB QIO flash, 8 MB OPI PSRAM, USB-CDC on boot, `LovyanGFX`) and `native` (C++17 Unity host runner)
+- [x] `partitions/lilyos_16mb.csv` defines `nvs` (32 KB), `otadata` (8 KB), `app0` (6 MB), `app1` (6 MB), `littlefs` (~3.8 MB), and `coredump` (64 KB) summing cleanly within 16 MB
+- [x] Both `pio test -e native` and `pio run -e tdeck_plus` succeed with zero errors
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Build succeeds: `pio run -e tdeck_plus`
+- [x] Tests pass: `pio test -e native`
+- [x] Build succeeds: `pio run -e tdeck_plus`
 
 **Dependencies:** None
 
