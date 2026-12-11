@@ -1,0 +1,9 @@
+{
+  "name": "bsp",
+  "version": "0.1.0",
+  "description": "LILYGO T-Deck Plus Board Support Package for LilyOS",
+  "build": {
+    "includeDir": "include",
+    "srcDir": "src"
+  }
+}

@@ -92,13 +92,13 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Implement T-Deck Plus GPIO definitions (`pins.hpp`), `BoardPower` (`GPIO 10` peripheral power rail + calibrated `GPIO 4` battery ADC), RAII `SpiBus`/`SpiGuard` and `I2cBus`/`I2cGuard` arbitration (pulling CS pins `12, 9, 39` HIGH before init), and the `LovyanGFX` ST7789 320×240 display + perceptual PWM backlight (`GPIO 42`) driver.
 
 **Acceptance criteria:**
-- [ ] `SpiBus::init()` enables `GPIO 10` and drives `CS` pins `12, 9, 39` HIGH before starting `SPI2_HOST` (`SCK=40, MOSI=41, MISO=38`)
-- [ ] `I2cBus::init()` starts `Wire` (`SDA=18, SCL=8`) with mutex protection and provides an `I2cBus::scan()` helper
-- [ ] `Display` initializes ST7789 in landscape `320×240`, sets PWM brightness on `GPIO 42`, and guards pixel flushes with `SpiGuard`
+- [x] `SpiBus::init()` enables `GPIO 10` and drives `CS` pins `12, 9, 39` HIGH before starting `SPI2_HOST` (`SCK=40, MOSI=41, MISO=38`)
+- [x] `I2cBus::init()` starts `Wire` (`SDA=18, SCL=8`) with mutex protection and provides an `I2cBus::scan()` helper
+- [x] `Display` initializes ST7789 in landscape `320×240`, sets PWM brightness on `GPIO 42`, and guards pixel flushes with `SpiGuard`
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Build succeeds: `pio run -e tdeck_plus`
+- [x] Tests pass: `pio test -e native`
+- [x] Build succeeds: `pio run -e tdeck_plus`
 
 **Dependencies:** Task 3
 
