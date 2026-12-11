@@ -33,6 +33,9 @@ const CatalogMeta kSearchMeta[] = {
     {{core::ScreenId::RadioConfig, "Radio Config", "sf bw band region power preset channel", "Settings"},
      &lily_icon_radio,
      colors::kHueRadio},
+    {{core::ScreenId::RadioConsole, "LoRa Console", "raw packet hex monitor terminal tx rx", "App"},
+     &lily_icon_radio,
+     colors::kHueRadio},
     {{core::ScreenId::Gps, "GPS", "gnss satellites sky plot coordinates location fix", "App"},
      &lily_icon_gps,
      colors::kHueGps},
@@ -391,9 +394,15 @@ void QuickControlsOverlay::toggleByIndex(size_t idx) {
   switch (idx) {
     case 0:
       st.loraOn = !st.loraOn;
+      if (mgr_->hooks().onLoraEnabledChanged != nullptr) {
+        mgr_->hooks().onLoraEnabledChanged(st.loraOn, mgr_->hooks().radioCtx);
+      }
       break;
     case 1:
       st.listenOnly = !st.listenOnly;
+      if (mgr_->hooks().onListenOnlyChanged != nullptr) {
+        mgr_->hooks().onListenOnlyChanged(st.listenOnly, mgr_->hooks().radioCtx);
+      }
       break;
     case 2:
       st.gpsOn = !st.gpsOn;

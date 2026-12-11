@@ -15,6 +15,7 @@ enum class Error : uint8_t {
   NoMedia,
   OutOfMemory,
   Unsupported,
+  Blocked,
 };
 
 template <typename T>
@@ -50,6 +51,8 @@ inline const char* errorToString(Error err) {
       return "out_of_memory";
     case Error::Unsupported:
       return "unsupported";
+    case Error::Blocked:
+      return "blocked";
   }
   return "unknown";
 }

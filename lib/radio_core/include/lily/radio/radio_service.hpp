@@ -1,0 +1,126 @@
+#pragma once
+
+#include <RadioLib.h>
+#include <cstddef>
+#include <cstdint>
+#include "lily/bsp/bsp.hpp"
+#include "lily/core/link_budget.hpp"
+#include "lily/core/radio_regions.hpp"
+#include "lily/core/radio_types.hpp"
+#include "lily/core/result.hpp"
+#include "lily/radio/radio_hal.hpp"
+
+namespace lily::radio {
+
+struct RadioPacket {
+  static constexpr size_t kMaxPayload = 255;
+
+  uint8_t data[kMaxPayload]{};
+  uint8_t len = 0;
+  float rssiDbm = -120.0f;
+  float snrDb = 0.0f;
+  uint32_t timestampMs = 0;
+  bool isTx = false;
+  bool crcError = false;
+};
+
+struct RadioMetrics {
+  uint32_t rxCount = 0;
+  uint32_t crcErrCount = 0;
+  uint32_t txCount = 0;
+  float lastRssiDbm = -120.0f;
+  float lastSnrDb = 0.0f;
+  float instantRssiDbm = -120.0f;
+  uint32_t lastTxAirtimeMs = 0;
+  uint32_t lastActivityMs = 0;
+  bool initialized = false;
+  bool enabled = false;
+  bool listenOnly = false;
+  bool transmitting = false;
+  bool listening = false;
+  int16_t lastDriverCode = 0;
+};
+
+using RxPacketCallback = void (*)(const RadioPacket& pkt, void* ctx);
+using TxCompleteCallback = void (*)(uint32_t airtimeMs, bool ok, void* ctx);
+
+class RadioService {
+ public:
+  static constexpr size_t kRssiHistoryLen = 60;
+  static constexpr size_t kPacketLogCap = 24;
+
+  RadioService() = default;
+  ~RadioService();
+
+  core::Error init(bsp::Bsp& bsp);
+  core::Error applyConfig(const core::RadioConfig& cfg, bool saveToNvs = true);
+  core::Error setEnabled(bool on);
+  void setListenOnly(bool listenOnly);
+
+  core::Error transmit(const uint8_t* data, size_t len);
+  core::Error sendTestPing(const char* nodeName);
+
+  void tick(uint32_t nowMs);
+
+  const core::RadioConfig& config() const { return config_; }
+  const RadioMetrics& metrics() const { return metrics_; }
+
+  // Copies up to outLen chronological samples (oldest -> newest) into outDbm.
+  size_t copyRssiHistory(int8_t* outDbm, size_t outLen) const;
+
+  // Access recent RX/TX packet log (0 = oldest retained, packetLogCount()-1 = newest).
+  size_t packetLogCount() const { return logCount_; }
+  const RadioPacket* packetLogAt(size_t chronoIndex) const;
+  void clearPacketLog();
+
+  void setRxCallback(RxPacketCallback cb, void* ctx) {
+    rxCb_ = cb;
+    rxCtx_ = ctx;
+  }
+  void setTxCallback(TxCompleteCallback cb, void* ctx) {
+    txCb_ = cb;
+    txCtx_ = ctx;
+  }
+
+  // Convert dBm (-130..-60) into 0..4 status-bar signal bars.
+  static uint8_t rssiToSignalBars(float rssiDbm, bool enabled);
+
+ private:
+  core::Error loadConfigFromNvs();
+  core::Error saveConfigToNvs() const;
+  core::Error configureHardware(const core::RadioConfig& cfg);
+  core::Error startRxMode();
+  void handleDio1Event(uint32_t nowMs);
+  void pushRssiSample(float rssiDbm);
+  void pushPacketLog(const RadioPacket& pkt);
+
+  static void IRAM_ATTR onDio1Isr();
+
+  bsp::Bsp* bsp_ = nullptr;
+  LilyRadioHal* hal_ = nullptr;
+  Module* module_ = nullptr;
+  SX1262* radio_ = nullptr;
+
+  core::RadioConfig config_ = core::defaultRadioConfig();
+  RadioMetrics metrics_{};
+
+  uint32_t txStartMs_ = 0;
+  uint32_t txTimeoutMs_ = 5000;
+  uint32_t lastRssiSampleMs_ = 0;
+  uint32_t pingSeq_ = 0;
+
+  int8_t rssiHistory_[kRssiHistoryLen]{};
+  size_t rssiHead_ = 0;
+  size_t rssiCount_ = 0;
+
+  RadioPacket packetLog_[kPacketLogCap]{};
+  size_t logHead_ = 0;
+  size_t logCount_ = 0;
+
+  RxPacketCallback rxCb_ = nullptr;
+  void* rxCtx_ = nullptr;
+  TxCompleteCallback txCb_ = nullptr;
+  void* txCtx_ = nullptr;
+};
+
+}  // namespace lily::radio

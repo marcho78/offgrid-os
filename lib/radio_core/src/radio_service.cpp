@@ -1,0 +1,408 @@
+#include "lily/radio/radio_service.hpp"
+
+#include <Arduino.h>
+#include <Preferences.h>
+#include <cstdio>
+#include <cstring>
+#include "lily/bsp/pins.hpp"
+
+namespace lily::radio {
+
+namespace {
+
+constexpr const char* kNvsNamespace = "lilyos";
+constexpr const char* kNvsRadioKey = "radio_v1";
+
+volatile bool gDio1Flag = false;
+
+}  // namespace
+
+void IRAM_ATTR RadioService::onDio1Isr() {
+  gDio1Flag = true;
+}
+
+RadioService::~RadioService() {
+  if (radio_ != nullptr) {
+    radio_->clearDio1Action();
+    delete radio_;
+    radio_ = nullptr;
+  }
+  delete module_;
+  module_ = nullptr;
+  delete hal_;
+  hal_ = nullptr;
+}
+
+core::Error RadioService::loadConfigFromNvs() {
+  Preferences prefs;
+  if (!prefs.begin(kNvsNamespace, false)) {
+    config_ = core::defaultRadioConfig();
+    return core::Error::HardwareFault;
+  }
+  core::RadioConfig raw{};
+  const size_t n = prefs.getBytes(kNvsRadioKey, &raw, sizeof(raw));
+  if (n != sizeof(raw)) {
+    config_ = core::defaultRadioConfig();
+    prefs.putBytes(kNvsRadioKey, &config_, sizeof(config_));
+  } else {
+    config_ = core::sanitizeRadioConfig(raw);
+  }
+  prefs.end();
+  return core::Error::Ok;
+}
+
+core::Error RadioService::saveConfigToNvs() const {
+  Preferences prefs;
+  if (!prefs.begin(kNvsNamespace, false)) {
+    return core::Error::HardwareFault;
+  }
+  const size_t wrote = prefs.putBytes(kNvsRadioKey, &config_, sizeof(config_));
+  prefs.end();
+  return (wrote == sizeof(config_)) ? core::Error::Ok : core::Error::HardwareFault;
+}
+
+core::Error RadioService::init(bsp::Bsp& bsp) {
+  bsp_ = &bsp;
+  loadConfigFromNvs();
+
+  for (size_t i = 0; i < kRssiHistoryLen; ++i) {
+    rssiHistory_[i] = -120;
+  }
+  rssiHead_ = 0;
+  rssiCount_ = 0;
+
+  if (hal_ == nullptr) {
+    hal_ = new LilyRadioHal(bsp.spi());
+    module_ = new Module(hal_, bsp::pins::kRadioCs, bsp::pins::kRadioDio1, bsp::pins::kRadioRst,
+                         bsp::pins::kRadioBusy);
+    radio_ = new SX1262(module_);
+  }
+
+  gDio1Flag = false;
+  const float freqMhz = static_cast<float>(config_.freqKhz) / 1000.0f;
+  const float bwKhz = static_cast<float>(config_.bwHz) / 1000.0f;
+
+  // T-Deck Plus SX1262: 1.8V TCXO on DIO3, DC-DC buck regulator (useRegulatorLDO=false)
+  const int16_t state =
+      radio_->begin(freqMhz, bwKhz, config_.sf, config_.crDenom, config_.syncWord,
+                    config_.txPowerDbm, config_.preambleLen, 1.8f, false);
+  metrics_.lastDriverCode = state;
+  if (state != RADIOLIB_ERR_NONE) {
+    metrics_.initialized = false;
+    metrics_.enabled = false;
+    return core::Error::HardwareFault;
+  }
+
+  radio_->setDio2AsRfSwitch(true);
+  radio_->setCurrentLimit(140.0f);
+  radio_->setDio1Action(onDio1Isr);
+
+  metrics_.initialized = true;
+  metrics_.enabled = true;
+
+  const core::Error cfgErr = configureHardware(config_);
+  if (cfgErr != core::Error::Ok) {
+    return cfgErr;
+  }
+  return startRxMode();
+}
+
+core::Error RadioService::configureHardware(const core::RadioConfig& cfg) {
+  if (!metrics_.initialized || radio_ == nullptr) {
+    return core::Error::NotInitialized;
+  }
+  radio_->standby();
+  metrics_.transmitting = false;
+  metrics_.listening = false;
+
+  int16_t st = radio_->setFrequency(static_cast<float>(cfg.freqKhz) / 1000.0f);
+  if (st == RADIOLIB_ERR_NONE) {
+    st = radio_->setBandwidth(static_cast<float>(cfg.bwHz) / 1000.0f);
+  }
+  if (st == RADIOLIB_ERR_NONE) {
+    st = radio_->setSpreadingFactor(cfg.sf);
+  }
+  if (st == RADIOLIB_ERR_NONE) {
+    st = radio_->setCodingRate(cfg.crDenom);
+  }
+  if (st == RADIOLIB_ERR_NONE) {
+    st = radio_->setSyncWord(cfg.syncWord);
+  }
+  if (st == RADIOLIB_ERR_NONE) {
+    st = radio_->setOutputPower(cfg.txPowerDbm);
+  }
+  if (st == RADIOLIB_ERR_NONE) {
+    st = radio_->setPreambleLength(cfg.preambleLen);
+  }
+  if (st == RADIOLIB_ERR_NONE) {
+    st = radio_->setCRC(cfg.crcEnabled ? 2 : 0);
+  }
+  if (st == RADIOLIB_ERR_NONE) {
+    st = radio_->invertIQ(cfg.invertIq);
+  }
+  if (st == RADIOLIB_ERR_NONE) {
+    st = radio_->setRxBoostedGainMode(cfg.boostedRxGain);
+  }
+
+  metrics_.lastDriverCode = st;
+  return (st == RADIOLIB_ERR_NONE) ? core::Error::Ok : core::Error::HardwareFault;
+}
+
+core::Error RadioService::startRxMode() {
+  if (!metrics_.initialized || !metrics_.enabled || radio_ == nullptr) {
+    return core::Error::NotInitialized;
+  }
+  gDio1Flag = false;
+  int16_t st = RADIOLIB_ERR_NONE;
+  if (config_.powerSaveRx) {
+    st = radio_->startReceiveDutyCycleAuto();
+  } else {
+    st = radio_->startReceive();
+  }
+  metrics_.lastDriverCode = st;
+  metrics_.transmitting = false;
+  metrics_.listening = (st == RADIOLIB_ERR_NONE);
+  return (st == RADIOLIB_ERR_NONE) ? core::Error::Ok : core::Error::HardwareFault;
+}
+
+core::Error RadioService::applyConfig(const core::RadioConfig& cfg, bool saveToNvs) {
+  config_ = core::sanitizeRadioConfig(cfg);
+  if (saveToNvs) {
+    saveConfigToNvs();
+  }
+  if (!metrics_.initialized) {
+    return core::Error::NotInitialized;
+  }
+  const core::Error err = configureHardware(config_);
+  if (err != core::Error::Ok) {
+    return err;
+  }
+  if (metrics_.enabled) {
+    return startRxMode();
+  }
+  radio_->sleep(true);
+  return core::Error::Ok;
+}
+
+core::Error RadioService::setEnabled(bool on) {
+  if (!metrics_.initialized || radio_ == nullptr) {
+    metrics_.enabled = false;
+    return core::Error::NotInitialized;
+  }
+  if (metrics_.enabled == on) {
+    return core::Error::Ok;
+  }
+  metrics_.enabled = on;
+  if (!on) {
+    metrics_.transmitting = false;
+    metrics_.listening = false;
+    radio_->sleep(true);
+    return core::Error::Ok;
+  }
+  radio_->standby();
+  const core::Error err = configureHardware(config_);
+  if (err != core::Error::Ok) {
+    return err;
+  }
+  return startRxMode();
+}
+
+void RadioService::setListenOnly(bool listenOnly) {
+  metrics_.listenOnly = listenOnly;
+}
+
+core::Error RadioService::transmit(const uint8_t* data, size_t len) {
+  if (!metrics_.initialized || !metrics_.enabled || radio_ == nullptr) {
+    return core::Error::NotInitialized;
+  }
+  if (metrics_.listenOnly) {
+    return core::Error::Blocked;
+  }
+  if (metrics_.transmitting) {
+    return core::Error::BusBusy;
+  }
+  if (data == nullptr || len == 0 || len > RadioPacket::kMaxPayload) {
+    return core::Error::InvalidArg;
+  }
+
+  // Record outgoing packet immediately in log
+  RadioPacket pkt{};
+  std::memcpy(pkt.data, data, len);
+  pkt.len = static_cast<uint8_t>(len);
+  pkt.timestampMs = millis();
+  pkt.isTx = true;
+  pushPacketLog(pkt);
+
+  const auto est = core::computeLinkBudget(config_.bwHz, config_.sf, config_.crDenom,
+                                           config_.txPowerDbm, config_.preambleLen, len,
+                                           config_.crcEnabled);
+  txTimeoutMs_ = static_cast<uint32_t>(est.airtimeMs * 3.0f) + 2500U;
+  if (txTimeoutMs_ < 4000U) {
+    txTimeoutMs_ = 4000U;
+  }
+
+  gDio1Flag = false;
+  txStartMs_ = millis();
+  // RadioLib startTransmit takes non-const pointer in some versions; copy to local buffer
+  uint8_t txBuf[RadioPacket::kMaxPayload];
+  std::memcpy(txBuf, data, len);
+  const int16_t st = radio_->startTransmit(txBuf, len);
+  metrics_.lastDriverCode = st;
+  if (st != RADIOLIB_ERR_NONE) {
+    startRxMode();
+    return core::Error::HardwareFault;
+  }
+  metrics_.transmitting = true;
+  metrics_.listening = false;
+  return core::Error::Ok;
+}
+
+core::Error RadioService::sendTestPing(const char* nodeName) {
+  ++pingSeq_;
+  char payload[64];
+  const int n = snprintf(payload, sizeof(payload), "LILY PING %s #%lu",
+                         (nodeName != nullptr && nodeName[0] != '\0') ? nodeName : "TDK",
+                         static_cast<unsigned long>(pingSeq_));
+  if (n <= 0) {
+    return core::Error::InvalidArg;
+  }
+  return transmit(reinterpret_cast<const uint8_t*>(payload), static_cast<size_t>(n));
+}
+
+void RadioService::handleDio1Event(uint32_t nowMs) {
+  if (metrics_.transmitting) {
+    const int16_t st = radio_->finishTransmit();
+    metrics_.lastDriverCode = st;
+    metrics_.transmitting = false;
+    metrics_.lastTxAirtimeMs = nowMs - txStartMs_;
+    metrics_.lastActivityMs = nowMs;
+    const bool ok = (st == RADIOLIB_ERR_NONE);
+    if (ok) {
+      ++metrics_.txCount;
+    }
+    startRxMode();
+    if (txCb_ != nullptr) {
+      txCb_(metrics_.lastTxAirtimeMs, ok, txCtx_);
+    }
+    return;
+  }
+
+  // Receive completion
+  RadioPacket pkt{};
+  const size_t rawLen = radio_->getPacketLength();
+  const size_t readLen =
+      (rawLen == 0 || rawLen > RadioPacket::kMaxPayload) ? RadioPacket::kMaxPayload : rawLen;
+  const int16_t st = radio_->readData(pkt.data, readLen);
+  metrics_.lastDriverCode = st;
+
+  pkt.len = static_cast<uint8_t>(readLen);
+  pkt.rssiDbm = radio_->getRSSI(true);
+  pkt.snrDb = radio_->getSNR();
+  pkt.timestampMs = nowMs;
+  pkt.isTx = false;
+  pkt.crcError = (st == RADIOLIB_ERR_CRC_MISMATCH);
+
+  if (st == RADIOLIB_ERR_NONE || st == RADIOLIB_ERR_CRC_MISMATCH) {
+    metrics_.lastRssiDbm = pkt.rssiDbm;
+    metrics_.lastSnrDb = pkt.snrDb;
+    metrics_.lastActivityMs = nowMs;
+    pushRssiSample(pkt.rssiDbm);
+    if (pkt.crcError) {
+      ++metrics_.crcErrCount;
+    } else {
+      ++metrics_.rxCount;
+    }
+    pushPacketLog(pkt);
+    if (rxCb_ != nullptr) {
+      rxCb_(pkt, rxCtx_);
+    }
+  }
+
+  startRxMode();
+}
+
+void RadioService::tick(uint32_t nowMs) {
+  if (!metrics_.initialized || !metrics_.enabled || radio_ == nullptr) {
+    return;
+  }
+
+  if (gDio1Flag) {
+    gDio1Flag = false;
+    handleDio1Event(nowMs);
+  } else if (metrics_.transmitting && (nowMs - txStartMs_) >= txTimeoutMs_) {
+    // Watchdog recovery if TX IRQ never arrived
+    radio_->finishTransmit();
+    metrics_.transmitting = false;
+    startRxMode();
+    if (txCb_ != nullptr) {
+      txCb_(nowMs - txStartMs_, false, txCtx_);
+    }
+  }
+
+  // Sample live channel RSSI noise floor every 1 second while listening
+  if (metrics_.listening && !metrics_.transmitting && (nowMs - lastRssiSampleMs_) >= 1000U) {
+    lastRssiSampleMs_ = nowMs;
+    const float rssi = radio_->getRSSI(false);
+    if (rssi > -150.0f && rssi < 10.0f) {
+      metrics_.instantRssiDbm = rssi;
+      pushRssiSample(rssi);
+    }
+  }
+}
+
+void RadioService::pushRssiSample(float rssiDbm) {
+  int32_t clamped = static_cast<int32_t>(rssiDbm);
+  if (clamped < -128) clamped = -128;
+  if (clamped > -10) clamped = -10;
+  rssiHistory_[rssiHead_] = static_cast<int8_t>(clamped);
+  rssiHead_ = (rssiHead_ + 1U) % kRssiHistoryLen;
+  if (rssiCount_ < kRssiHistoryLen) {
+    ++rssiCount_;
+  }
+}
+
+size_t RadioService::copyRssiHistory(int8_t* outDbm, size_t outLen) const {
+  if (outDbm == nullptr || outLen == 0 || rssiCount_ == 0) {
+    return 0;
+  }
+  const size_t n = (rssiCount_ < outLen) ? rssiCount_ : outLen;
+  const size_t start = (rssiHead_ + kRssiHistoryLen - n) % kRssiHistoryLen;
+  for (size_t i = 0; i < n; ++i) {
+    outDbm[i] = rssiHistory_[(start + i) % kRssiHistoryLen];
+  }
+  return n;
+}
+
+void RadioService::pushPacketLog(const RadioPacket& pkt) {
+  packetLog_[logHead_] = pkt;
+  logHead_ = (logHead_ + 1U) % kPacketLogCap;
+  if (logCount_ < kPacketLogCap) {
+    ++logCount_;
+  }
+}
+
+const RadioPacket* RadioService::packetLogAt(size_t chronoIndex) const {
+  if (chronoIndex >= logCount_) {
+    return nullptr;
+  }
+  const size_t start = (logHead_ + kPacketLogCap - logCount_) % kPacketLogCap;
+  return &packetLog_[(start + chronoIndex) % kPacketLogCap];
+}
+
+void RadioService::clearPacketLog() {
+  logHead_ = 0;
+  logCount_ = 0;
+}
+
+uint8_t RadioService::rssiToSignalBars(float rssiDbm, bool enabled) {
+  if (!enabled) {
+    return 0;
+  }
+  if (rssiDbm >= -85.0f) return 4;
+  if (rssiDbm >= -100.0f) return 3;
+  if (rssiDbm >= -112.0f) return 2;
+  if (rssiDbm >= -124.0f) return 1;
+  return 1;
+}
+
+}  // namespace lily::radio

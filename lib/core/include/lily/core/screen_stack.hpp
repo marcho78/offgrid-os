@@ -12,6 +12,7 @@ enum class ScreenId : uint8_t {
   Conversation,
   Radio,
   RadioConfig,
+  RadioConsole,
   Gps,
   GpsSettings,
   Sound,

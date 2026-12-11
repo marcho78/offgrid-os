@@ -16,6 +16,12 @@ class QuickControlsOverlay;
 class UniversalSearchOverlay;
 class ShortcutSheetOverlay;
 
+struct ShellHooks {
+  void (*onLoraEnabledChanged)(bool enabled, void* ctx) = nullptr;
+  void (*onListenOnlyChanged)(bool listenOnly, void* ctx) = nullptr;
+  void* radioCtx = nullptr;
+};
+
 struct ShellState {
   bool loraOn = true;
   bool listenOnly = false;
@@ -101,8 +107,12 @@ class ScreenManager : public IInputInterceptor {
   void closeAllOverlays();
 
   void showToast(const char* text, ToastTone tone = ToastTone::Info, uint32_t durationMs = 2400);
+  void setTransientLivePill(LivePillMode mode, const char* text, uint32_t durationMs = 3500);
+  void clearTransientLivePill();
   void refreshStatusBar();
   void persistSettings();
+  void setHooks(const ShellHooks& hooks) { hooks_ = hooks; }
+  const ShellHooks& hooks() const { return hooks_; }
 
   void tick(uint32_t nowMs);
 
@@ -154,6 +164,11 @@ class ScreenManager : public IInputInterceptor {
   QuickControlsOverlay* quickControls_ = nullptr;
   UniversalSearchOverlay* searchOverlay_ = nullptr;
   ShortcutSheetOverlay* shortcutOverlay_ = nullptr;
+
+  ShellHooks hooks_{};
+  LivePillMode transientPillMode_ = LivePillMode::Hidden;
+  char transientPillText_[24] = "";
+  uint32_t transientPillExpireMs_ = 0;
 
   bool initialized_ = false;
 };

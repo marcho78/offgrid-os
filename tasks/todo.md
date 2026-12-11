@@ -30,13 +30,13 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Add `jgromes/RadioLib@^7.1.2` to `[env:tdeck_plus]`, add `ScreenId::RadioConsole` + `ShellState` RF fields & Quick Controls hardware hook callback, and implement `lib/radio_core` (`LilyRadioHal`, `RadioService` with 1.8 V TCXO, DIO2 RF switch, 140 mA OCP, NVS `"radio_v1"`, DIO1 non-blocking RX/TX, 60-sample RSSI sparkline buffer, 24-packet log, `listenOnly` guard, `setEnabled` sleep/wake).
 
 **Acceptance criteria:**
-- [ ] Every SX1262 SPI transfer locks `bsp::SpiBus` mutex cleanly via `LilyRadioHal`
-- [ ] `RadioService` never blocks LVGL on TX, enforces `listenOnly` in hardware HAL, and persists `RadioConfig` to NVS `"radio_v1"`
-- [ ] `pio test -e native` and `pio run -e tdeck_plus` both succeed with zero warnings
+- [x] Every SX1262 SPI transfer locks `bsp::SpiBus` mutex cleanly via `LilyRadioHal`
+- [x] `RadioService` never blocks LVGL on TX, enforces `listenOnly` in hardware HAL, and persists `RadioConfig` to NVS `"radio_v1"`
+- [x] `pio test -e native` and `pio run -e tdeck_plus` both succeed with zero warnings
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Build succeeds: `pio run -e tdeck_plus`
+- [x] Tests pass: `pio test -e native`
+- [x] Build succeeds: `pio run -e tdeck_plus`
 
 **Files likely touched:**
 - `platformio.ini`

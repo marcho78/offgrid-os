@@ -337,13 +337,30 @@ void ScreenManager::showToast(const char* text, ToastTone tone, uint32_t duratio
   toast_.show(text, tone, durationMs);
 }
 
+void ScreenManager::setTransientLivePill(LivePillMode mode, const char* text, uint32_t durationMs) {
+  transientPillMode_ = mode;
+  snprintf(transientPillText_, sizeof(transientPillText_), "%s", text != nullptr ? text : "");
+  transientPillExpireMs_ = lv_tick_get() + durationMs;
+  refreshStatusBar();
+}
+
+void ScreenManager::clearTransientLivePill() {
+  if (transientPillMode_ != LivePillMode::Hidden) {
+    transientPillMode_ = LivePillMode::Hidden;
+    transientPillText_[0] = '\0';
+    refreshStatusBar();
+  }
+}
+
 void ScreenManager::refreshStatusBar() {
   statusBar_.setTime(state_.clockStr);
   statusBar_.setBattery(state_.batteryPct, state_.batteryCharging);
   statusBar_.setSignalBars(state_.loraOn ? state_.signalBars : 0);
   statusBar_.setGpsState(state_.gpsOn, state_.gpsFix);
 
-  if (state_.listenOnly && state_.loraOn) {
+  if (transientPillMode_ != LivePillMode::Hidden && transientPillText_[0] != '\0') {
+    statusBar_.setLivePill(transientPillMode_, transientPillText_);
+  } else if (state_.listenOnly && state_.loraOn) {
     statusBar_.setLivePill(LivePillMode::Tx, "RX ONLY");
   } else if (state_.unreadMessages > 0) {
     char buf[24];
@@ -369,6 +386,10 @@ void ScreenManager::tick(uint32_t nowMs) {
     return;
   }
   toast_.tick();
+  if (transientPillMode_ != LivePillMode::Hidden &&
+      static_cast<int32_t>(lv_tick_get() - transientPillExpireMs_) >= 0) {
+    clearTransientLivePill();
+  }
   if (activeScreen_ != nullptr) {
     activeScreen_->onTick(nowMs, *this);
   }

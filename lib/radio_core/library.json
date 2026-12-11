@@ -1,0 +1,10 @@
+{
+  "name": "radio_core",
+  "version": "0.1.0",
+  "description": "LilyOS SX1262 LoRa HAL, service, and UI screens",
+  "dependencies": {
+    "core": "*",
+    "bsp": "*",
+    "ui_kit": "*"
+  }
+}
