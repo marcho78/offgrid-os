@@ -61,6 +61,11 @@ enum class ModemPresetId : uint8_t {
   RawLongRange,
   RawBalanced,
   RawFast,
+
+  // Additional regional/community presets
+  MeshLongTurbo,   // Official Meshtastic LongTurbo (SF11, BW 500, CR 4/8, US slot 14 = 908.750 MHz)
+  MeshCoreUsWest,  // West Coast / SoCal MeshCore (927.875 MHz, SF7, BW 62.5, CR 4/5)
+
   Custom,
   Count,
 };

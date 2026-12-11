@@ -640,9 +640,11 @@ class RawConsoleScreen final : public IScreen {
     lv_group_add_obj(group, input_);
 
     lv_obj_t* sendBtn = lv_button_create(compRow);
-    clearChrome(sendBtn);
+    lv_obj_set_scrollable(sendBtn, false);
     lv_obj_add_style(sendBtn, Theme::primaryBtnStyle(), 0);
+    lv_obj_add_style(sendBtn, Theme::pressedStyle(), LV_STATE_PRESSED);
     lv_obj_set_size(sendBtn, 56, 30);
+    lv_obj_set_style_pad_all(sendBtn, 0, 0);
     lv_obj_set_style_border_color(sendBtn, lv_color_hex(colors::kWhite), LV_STATE_FOCUS_KEY);
     lv_obj_set_style_border_width(sendBtn, 2, LV_STATE_FOCUS_KEY);
     lv_obj_add_event_cb(

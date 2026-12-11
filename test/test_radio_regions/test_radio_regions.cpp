@@ -46,6 +46,16 @@ void test_meshcore_presets_configure_narrow_bw_and_private_syncword() {
   TEST_ASSERT_EQUAL_UINT8(5, cfg.crDenom);
   TEST_ASSERT_EQUAL_HEX8(0x12, cfg.syncWord);
 
+  applyPresetToConfig(cfg, ModemPresetId::MeshCoreUsWest);
+  TEST_ASSERT_EQUAL(RadioProfile::MeshCore, cfg.profile);
+  TEST_ASSERT_EQUAL(RegionId::US, cfg.region);
+  TEST_ASSERT_EQUAL_UINT32(927875U, cfg.freqKhz);
+  TEST_ASSERT_EQUAL_UINT32(62500U, cfg.bwHz);
+  TEST_ASSERT_EQUAL_UINT8(7, cfg.sf);
+  TEST_ASSERT_EQUAL_UINT8(5, cfg.crDenom);
+  TEST_ASSERT_EQUAL_HEX8(0x12, cfg.syncWord);
+  TEST_ASSERT_EQUAL(ModemPresetId::MeshCoreUsWest, detectMatchingPreset(cfg));
+
   applyPresetToConfig(cfg, ModemPresetId::MeshCoreEuUkNarrow);
   TEST_ASSERT_EQUAL(RegionId::EU_868, cfg.region);
   TEST_ASSERT_EQUAL_UINT32(869618U, cfg.freqKhz);
@@ -71,6 +81,18 @@ void test_meshtastic_presets_use_0x2b_syncword_and_exact_modulation() {
   TEST_ASSERT_EQUAL_UINT32(250000U, cfg.bwHz);
   TEST_ASSERT_EQUAL_UINT8(5, cfg.crDenom);
   TEST_ASSERT_EQUAL_UINT32(906875U, cfg.freqKhz);
+
+  // Meshtastic LongTurbo (SoCal Mesh): US slot 14 -> 908.750 MHz, SF11, BW 500 kHz, CR 4/8
+  TEST_ASSERT_EQUAL_UINT16(14, defaultMeshtasticSlot(RegionId::US, 500000U, "LongTurbo"));
+  applyPresetToConfig(cfg, ModemPresetId::MeshLongTurbo);
+  TEST_ASSERT_EQUAL(RadioProfile::Meshtastic, cfg.profile);
+  TEST_ASSERT_EQUAL_HEX8(0x2B, cfg.syncWord);
+  TEST_ASSERT_EQUAL_UINT8(16, cfg.preambleLen);
+  TEST_ASSERT_EQUAL_UINT8(11, cfg.sf);
+  TEST_ASSERT_EQUAL_UINT32(500000U, cfg.bwHz);
+  TEST_ASSERT_EQUAL_UINT8(8, cfg.crDenom);
+  TEST_ASSERT_EQUAL_UINT32(908750U, cfg.freqKhz);
+  TEST_ASSERT_EQUAL(ModemPresetId::MeshLongTurbo, detectMatchingPreset(cfg));
 
   applyPresetToConfig(cfg, ModemPresetId::MeshShortTurbo);
   TEST_ASSERT_EQUAL_UINT8(7, cfg.sf);
@@ -102,6 +124,53 @@ void test_sanitize_and_staged_diff_counter() {
   TEST_ASSERT_EQUAL_UINT8(2, countRadioConfigDiffs(staged, clean));
 }
 
+void test_parse_frequency_khz_handles_exact_khz_and_rejects_invalid() {
+  uint32_t khz = 0;
+  TEST_ASSERT_TRUE(parseFrequencyKhz("908.750", khz));
+  TEST_ASSERT_EQUAL_UINT32(908750U, khz);
+  TEST_ASSERT_TRUE(isFrequencyInRegion(RegionId::US, khz));
+
+  TEST_ASSERT_TRUE(parseFrequencyKhz("908.75", khz));
+  TEST_ASSERT_EQUAL_UINT32(908750U, khz);
+
+  TEST_ASSERT_TRUE(parseFrequencyKhz("908.7", khz));
+  TEST_ASSERT_EQUAL_UINT32(908700U, khz);
+
+  TEST_ASSERT_TRUE(parseFrequencyKhz("915", khz));
+  TEST_ASSERT_EQUAL_UINT32(915000U, khz);
+
+  TEST_ASSERT_TRUE(parseFrequencyKhz(" 869.618 ", khz));
+  TEST_ASSERT_EQUAL_UINT32(869618U, khz);
+  TEST_ASSERT_TRUE(isFrequencyInRegion(RegionId::EU_868, khz));
+  TEST_ASSERT_FALSE(isFrequencyInRegion(RegionId::US, khz));
+  TEST_ASSERT_TRUE(isFrequencyInRegion(RegionId::Wideband, khz));
+
+  TEST_ASSERT_TRUE(parseFrequencyKhz("433.92", khz));
+  TEST_ASSERT_EQUAL_UINT32(433920U, khz);
+
+  // Sub-kHz rounding & carry
+  TEST_ASSERT_TRUE(parseFrequencyKhz("908.7506", khz));
+  TEST_ASSERT_EQUAL_UINT32(908751U, khz);
+  TEST_ASSERT_TRUE(parseFrequencyKhz("908.9996", khz));
+  TEST_ASSERT_EQUAL_UINT32(909000U, khz);
+
+  // Hardware bounds (150-960 MHz)
+  TEST_ASSERT_TRUE(parseFrequencyKhz("150.000", khz));
+  TEST_ASSERT_EQUAL_UINT32(150000U, khz);
+  TEST_ASSERT_TRUE(parseFrequencyKhz("960.000", khz));
+  TEST_ASSERT_EQUAL_UINT32(960000U, khz);
+  TEST_ASSERT_FALSE(parseFrequencyKhz("149.999", khz));
+  TEST_ASSERT_FALSE(parseFrequencyKhz("960.001", khz));
+
+  // Malformed strings
+  TEST_ASSERT_FALSE(parseFrequencyKhz(nullptr, khz));
+  TEST_ASSERT_FALSE(parseFrequencyKhz("", khz));
+  TEST_ASSERT_FALSE(parseFrequencyKhz(".750", khz));
+  TEST_ASSERT_FALSE(parseFrequencyKhz("908.7.5", khz));
+  TEST_ASSERT_FALSE(parseFrequencyKhz("908abc", khz));
+  TEST_ASSERT_FALSE(parseFrequencyKhz("-908.750", khz));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_all_21_regions_have_valid_bounds_and_codes);
@@ -109,5 +178,6 @@ int main() {
   RUN_TEST(test_meshcore_presets_configure_narrow_bw_and_private_syncword);
   RUN_TEST(test_meshtastic_presets_use_0x2b_syncword_and_exact_modulation);
   RUN_TEST(test_sanitize_and_staged_diff_counter);
+  RUN_TEST(test_parse_frequency_khz_handles_exact_khz_and_rejects_invalid);
   return UNITY_END();
 }

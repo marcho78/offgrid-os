@@ -117,6 +117,10 @@ class RadioService {
   size_t logHead_ = 0;
   size_t logCount_ = 0;
 
+  // Scratch buffers kept off the FreeRTOS loopTask stack
+  RadioPacket scratchPkt_{};
+  uint8_t txScratch_[RadioPacket::kMaxPayload]{};
+
   RxPacketCallback rxCb_ = nullptr;
   void* rxCtx_ = nullptr;
   TxCompleteCallback txCb_ = nullptr;

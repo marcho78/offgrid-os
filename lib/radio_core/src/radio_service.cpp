@@ -40,7 +40,8 @@ core::Error RadioService::loadConfigFromNvs() {
     return core::Error::HardwareFault;
   }
   core::RadioConfig raw{};
-  const size_t n = prefs.getBytes(kNvsRadioKey, &raw, sizeof(raw));
+  const bool hasKey = prefs.isKey(kNvsRadioKey);
+  const size_t n = hasKey ? prefs.getBytes(kNvsRadioKey, &raw, sizeof(raw)) : 0U;
   if (n != sizeof(raw)) {
     config_ = core::defaultRadioConfig();
     prefs.putBytes(kNvsRadioKey, &config_, sizeof(config_));
@@ -226,12 +227,12 @@ core::Error RadioService::transmit(const uint8_t* data, size_t len) {
   }
 
   // Record outgoing packet immediately in log
-  RadioPacket pkt{};
-  std::memcpy(pkt.data, data, len);
-  pkt.len = static_cast<uint8_t>(len);
-  pkt.timestampMs = millis();
-  pkt.isTx = true;
-  pushPacketLog(pkt);
+  scratchPkt_ = RadioPacket{};
+  std::memcpy(scratchPkt_.data, data, len);
+  scratchPkt_.len = static_cast<uint8_t>(len);
+  scratchPkt_.timestampMs = millis();
+  scratchPkt_.isTx = true;
+  pushPacketLog(scratchPkt_);
 
   const auto est = core::computeLinkBudget(config_.bwHz, config_.sf, config_.crDenom,
                                            config_.txPowerDbm, config_.preambleLen, len,
@@ -243,10 +244,9 @@ core::Error RadioService::transmit(const uint8_t* data, size_t len) {
 
   gDio1Flag = false;
   txStartMs_ = millis();
-  // RadioLib startTransmit takes non-const pointer in some versions; copy to local buffer
-  uint8_t txBuf[RadioPacket::kMaxPayload];
-  std::memcpy(txBuf, data, len);
-  const int16_t st = radio_->startTransmit(txBuf, len);
+  // RadioLib startTransmit takes non-const pointer in some versions; copy to member buffer
+  std::memcpy(txScratch_, data, len);
+  const int16_t st = radio_->startTransmit(txScratch_, len);
   metrics_.lastDriverCode = st;
   if (st != RADIOLIB_ERR_NONE) {
     startRxMode();
@@ -288,33 +288,33 @@ void RadioService::handleDio1Event(uint32_t nowMs) {
   }
 
   // Receive completion
-  RadioPacket pkt{};
+  scratchPkt_ = RadioPacket{};
   const size_t rawLen = radio_->getPacketLength();
   const size_t readLen =
       (rawLen == 0 || rawLen > RadioPacket::kMaxPayload) ? RadioPacket::kMaxPayload : rawLen;
-  const int16_t st = radio_->readData(pkt.data, readLen);
+  const int16_t st = radio_->readData(scratchPkt_.data, readLen);
   metrics_.lastDriverCode = st;
 
-  pkt.len = static_cast<uint8_t>(readLen);
-  pkt.rssiDbm = radio_->getRSSI(true);
-  pkt.snrDb = radio_->getSNR();
-  pkt.timestampMs = nowMs;
-  pkt.isTx = false;
-  pkt.crcError = (st == RADIOLIB_ERR_CRC_MISMATCH);
+  scratchPkt_.len = static_cast<uint8_t>(readLen);
+  scratchPkt_.rssiDbm = radio_->getRSSI(true);
+  scratchPkt_.snrDb = radio_->getSNR();
+  scratchPkt_.timestampMs = nowMs;
+  scratchPkt_.isTx = false;
+  scratchPkt_.crcError = (st == RADIOLIB_ERR_CRC_MISMATCH);
 
   if (st == RADIOLIB_ERR_NONE || st == RADIOLIB_ERR_CRC_MISMATCH) {
-    metrics_.lastRssiDbm = pkt.rssiDbm;
-    metrics_.lastSnrDb = pkt.snrDb;
+    metrics_.lastRssiDbm = scratchPkt_.rssiDbm;
+    metrics_.lastSnrDb = scratchPkt_.snrDb;
     metrics_.lastActivityMs = nowMs;
-    pushRssiSample(pkt.rssiDbm);
-    if (pkt.crcError) {
+    pushRssiSample(scratchPkt_.rssiDbm);
+    if (scratchPkt_.crcError) {
       ++metrics_.crcErrCount;
     } else {
       ++metrics_.rxCount;
     }
-    pushPacketLog(pkt);
+    pushPacketLog(scratchPkt_);
     if (rxCb_ != nullptr) {
-      rxCb_(pkt, rxCtx_);
+      rxCb_(scratchPkt_, rxCtx_);
     }
   }
 

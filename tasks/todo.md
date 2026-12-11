@@ -89,23 +89,26 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Initialize `RadioService` in `src/main.cpp`, bind Quick Controls `LoRa radio` / `Listen only` callbacks, register the real Radio screens, flash `/dev/ttyACM0`, capture serial boot + TX verification logs, and verify live RF UI, sparkline, test TX, config staging/persistence, and zero SPI contention on the physical T-Deck Plus.
 
 **Acceptance criteria:**
-- [ ] SX1262 initializes cleanly with `RADIOLIB_ERR_NONE` (1.8 V TCXO + DIO2 RF switch) and enters continuous RX
-- [ ] `Send test [T]` completes real TX via DIO1 IRQ and returns to RX; Listen Only blocks TX cleanly
-- [ ] Radio Config changes apply live and survive reboot via NVS; zero SPI glitches with LVGL display
-- [ ] All tasks verified and committed atomically on `main`
+- [x] SX1262 initializes cleanly with `RADIOLIB_ERR_NONE` (1.8 V TCXO + DIO2 RF switch) and enters continuous RX
+- [x] `Send test [T]` completes real TX via DIO1 IRQ and returns to RX; Listen Only blocks TX cleanly
+- [x] Radio Config changes (including exact-kHz `Freq (MHz)` input, `1k/25k/125k/1M` step, `LongTurbo`, and `MC US West` presets) apply live and survive reboot via NVS; zero SPI glitches with LVGL display
+- [x] All tasks verified and committed atomically on `main`
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
-- [ ] Manual check: Live hardware & UI verification with user on T-Deck Plus
+- [x] Tests pass: `pio test -e native` (42/42 passing)
+- [x] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
+- [x] Manual check: Live hardware & UI verification with user on T-Deck Plus
 
 **Files likely touched:**
 - `src/main.cpp`
+- `lib/core/include/lily/core/radio_types.hpp` & `radio_regions.hpp`
+- `lib/radio_core/src/radio_config_screen.cpp` & `radio_service.cpp`
+- `lib/ui_kit/src/screen.cpp`, `lvgl_bridge.cpp`, `components.cpp`, `home_screen.cpp`, `overlays.cpp`
 
 ---
 
 ## Checkpoint: `radio-core` Complete & Verified on Hardware
-- [ ] All native unit tests pass (`pio test -e native`)
-- [ ] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
-- [ ] Live SX1262 RX/TX, RSSI sparkline, link-budget diffing, NVS persistence, and Quick Controls verified on T-Deck Plus
-- [ ] All tasks committed atomically to `main`; ready to spec `gps-service`
+- [x] All native unit tests pass (`pio test -e native` — 42/42)
+- [x] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
+- [x] Live SX1262 RX/TX, RSSI sparkline, link-budget diffing, exact-kHz tuning, `LongTurbo` / `MC US West` presets, NVS persistence, and Quick Controls verified on T-Deck Plus
+- [x] All tasks committed atomically to `main`; ready to spec next module (`mesh-protocols` or `gps-service`)

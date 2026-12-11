@@ -97,6 +97,13 @@ inline constexpr PresetInfo kPresets[] = {
      false, RegionId::US, 0},
     {ModemPresetId::RawFast, RadioProfile::RawLoRa, "Fast", "Raw", 7, 250000U, 5, 8, 0x12, false,
      RegionId::US, 0},
+
+    // Additional official & community regional presets
+    {ModemPresetId::MeshLongTurbo, RadioProfile::Meshtastic, "LongTurbo", "LongTurbo", 11, 500000U,
+     8, 16, 0x2B, false, RegionId::US, 0},
+    {ModemPresetId::MeshCoreUsWest, RadioProfile::MeshCore, "MC US West", "MeshCore", 7, 62500U, 5,
+     16, 0x12, true, RegionId::US, 927875U},
+
     {ModemPresetId::Custom, RadioProfile::RawLoRa, "Custom", "Custom", 9, 125000U, 5, 8, 0x12,
      false, RegionId::US, 0},
 };
@@ -122,6 +129,9 @@ inline uint32_t snapBandwidthHz(uint32_t bwHz) {
 
 }  // namespace detail
 
+inline constexpr uint32_t kRadioMinFreqKhz = 150000U;
+inline constexpr uint32_t kRadioMaxFreqKhz = 960000U;
+
 inline constexpr size_t regionCount() {
   return sizeof(detail::kRegions) / sizeof(detail::kRegions[0]);
 }
@@ -133,6 +143,71 @@ inline const RegionInfo& regionByIndex(size_t idx) {
 inline const RegionInfo& regionInfo(RegionId id) {
   const size_t idx = static_cast<size_t>(id);
   return regionByIndex(idx < regionCount() ? idx : 0);
+}
+
+inline bool isFrequencyInRegion(RegionId region, uint32_t freqKhz) {
+  const RegionInfo& r = regionInfo(region);
+  return freqKhz >= r.freqStartKhz && freqKhz <= r.freqEndKhz;
+}
+
+inline bool parseFrequencyKhz(const char* text, uint32_t& outKhz) {
+  if (text == nullptr) {
+    return false;
+  }
+  const char* p = text;
+  while (*p == ' ' || *p == '\t') {
+    ++p;
+  }
+  if (*p < '0' || *p > '9') {
+    return false;
+  }
+
+  uint32_t mhz = 0;
+  uint8_t intDigits = 0;
+  while (*p >= '0' && *p <= '9') {
+    if (intDigits >= 4) {
+      return false;
+    }
+    mhz = mhz * 10U + static_cast<uint32_t>(*p - '0');
+    ++intDigits;
+    ++p;
+  }
+
+  uint32_t fracKhz = 0;
+  if (*p == '.') {
+    ++p;
+    uint32_t weight = 100U;
+    uint8_t fracDigits = 0;
+    bool roundUp = false;
+    while (*p >= '0' && *p <= '9') {
+      const uint32_t d = static_cast<uint32_t>(*p - '0');
+      if (weight >= 1U) {
+        fracKhz += d * weight;
+        weight /= 10U;
+      } else if (fracDigits == 3U && d >= 5U) {
+        roundUp = true;
+      }
+      ++fracDigits;
+      ++p;
+    }
+    if (roundUp) {
+      ++fracKhz;
+    }
+  }
+
+  while (*p == ' ' || *p == '\t') {
+    ++p;
+  }
+  if (*p != '\0') {
+    return false;
+  }
+
+  const uint32_t totalKhz = mhz * 1000U + fracKhz;
+  if (totalKhz < kRadioMinFreqKhz || totalKhz > kRadioMaxFreqKhz) {
+    return false;
+  }
+  outKhz = totalKhz;
+  return true;
 }
 
 inline constexpr size_t presetCount() {

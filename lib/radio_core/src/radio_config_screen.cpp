@@ -70,11 +70,11 @@ uint32_t indexToBw(size_t idx) {
 core::ModemPresetId nextPresetForProfile(core::RadioProfile prof, core::ModemPresetId cur) {
   if (prof == core::RadioProfile::Meshtastic) {
     static constexpr core::ModemPresetId kList[] = {
-        core::ModemPresetId::MeshLongFast,     core::ModemPresetId::MeshLongModerate,
-        core::ModemPresetId::MeshLongSlow,     core::ModemPresetId::MeshVeryLongSlow,
-        core::ModemPresetId::MeshMediumFast,   core::ModemPresetId::MeshMediumSlow,
-        core::ModemPresetId::MeshShortFast,    core::ModemPresetId::MeshShortSlow,
-        core::ModemPresetId::MeshShortTurbo,
+        core::ModemPresetId::MeshLongFast,     core::ModemPresetId::MeshLongTurbo,
+        core::ModemPresetId::MeshLongModerate, core::ModemPresetId::MeshLongSlow,
+        core::ModemPresetId::MeshVeryLongSlow, core::ModemPresetId::MeshMediumFast,
+        core::ModemPresetId::MeshMediumSlow,   core::ModemPresetId::MeshShortFast,
+        core::ModemPresetId::MeshShortSlow,    core::ModemPresetId::MeshShortTurbo,
     };
     constexpr size_t n = sizeof(kList) / sizeof(kList[0]);
     for (size_t i = 0; i < n; ++i) {
@@ -85,6 +85,7 @@ core::ModemPresetId nextPresetForProfile(core::RadioProfile prof, core::ModemPre
   if (prof == core::RadioProfile::MeshCore) {
     static constexpr core::ModemPresetId kList[] = {
         core::ModemPresetId::MeshCoreUsCa,
+        core::ModemPresetId::MeshCoreUsWest,
         core::ModemPresetId::MeshCoreEuUkNarrow,
         core::ModemPresetId::MeshCoreEuUkLongRange,
         core::ModemPresetId::MeshCoreAuNz,
@@ -120,10 +121,13 @@ class RadioConfigScreen final : public IScreen {
 
   void onCreate(lv_obj_t* root, lv_group_t* group, ScreenManager& mgr) override {
     mgr_ = &mgr;
+    group_ = group;
+    stagedInGroup_ = false;
     applied_ = radio_.config();
     staged_ = applied_;
 
     lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(root, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(root, 0, 0);
 
     // Header: Back + "Radio" + [Live | Config] segmented control
@@ -138,17 +142,18 @@ class RadioConfigScreen final : public IScreen {
         },
         &mgr, group);
 
-    // Scrollable body with bottom clearance for floating StagedChangesBar
+    // Scrollable body (resizes cleanly above docked StagedChangesBar when changes are staged)
     lv_obj_t* body = lv_obj_create(root);
     clearChrome(body);
     lv_obj_set_width(body, layout::kScreenW);
     lv_obj_set_flex_grow(body, 1);
     lv_obj_set_scrollable(body, true);
+    lv_obj_set_scroll_dir(body, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(body, LV_SCROLLBAR_MODE_AUTO);
     lv_obj_set_style_pad_left(body, 10, 0);
     lv_obj_set_style_pad_right(body, 10, 0);
     lv_obj_set_style_pad_top(body, 2, 0);
-    lv_obj_set_style_pad_bottom(body, 64, 0);
+    lv_obj_set_style_pad_bottom(body, 12, 0);
     lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(body, 4, 0);
 
@@ -182,11 +187,16 @@ class RadioConfigScreen final : public IScreen {
     regSpec.ctx = this;
     regionRow_ = addListRow(freqCard, regSpec, group);
 
-    // Frequency / Slot stepper row
+    // Frequency direct entry + fine stepper row
     addDivider(freqCard);
-    lv_obj_t* freqStepRow = createInlineRow(freqCard, "Frequency");
-    lv_obj_t* fPill = createStepperPill(freqStepRow, &freqValLbl_, onFreqDown, onFreqUp, this, group);
-    lv_obj_set_width(fPill, 152);
+    lv_obj_t* freqStepRow = createInlineRow(freqCard, "Freq (MHz)");
+    createFreqEditor(freqStepRow, group);
+
+    // Selectable tuning step (1 kHz .. 1 MHz)
+    addDivider(freqCard);
+    lv_obj_t* stepRow = createInlineRow(freqCard, "Step");
+    static constexpr SegmentedOption kStepOpts[4] = {{"1k"}, {"25k"}, {"125k"}, {"1M"}};
+    stepSeg_.create(stepRow, kStepOpts, 4, freqStepIdx_, false, onStepSelect, this, group);
 
     // 3. Modulation
     createSectionHeader(body, "Modulation");
@@ -353,12 +363,63 @@ class RadioConfigScreen final : public IScreen {
     iqSpec.ctx = this;
     iqRow_ = addListRow(rxCard, iqSpec, group);
 
-    // Floating Revert / Apply Bar (anchored over bottom of viewport)
-    stagedBar_ = createStagedChangesBar(root, onRevert, onApply, this, group);
-    lv_obj_set_ignore_layout(stagedBar_.root, true);
-    lv_obj_align(stagedBar_.root, LV_ALIGN_BOTTOM_MID, 0, -6);
+    // Always-visible Save & Apply action at the bottom of the scroll list
+    lv_obj_t* saveFooter = lv_obj_create(body);
+    clearChrome(saveFooter);
+    lv_obj_set_size(saveFooter, 300, 42);
+    lv_obj_set_style_pad_top(saveFooter, 8, 0);
+    lv_obj_set_flex_flow(saveFooter, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(saveFooter, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+
+    bottomSaveBtn_ = lv_button_create(saveFooter);
+    lv_obj_set_scrollable(bottomSaveBtn_, false);
+    lv_obj_add_style(bottomSaveBtn_, Theme::primaryBtnStyle(), 0);
+    lv_obj_add_style(bottomSaveBtn_, Theme::pressedStyle(), LV_STATE_PRESSED);
+    lv_obj_set_size(bottomSaveBtn_, 300, 34);
+    lv_obj_set_style_pad_all(bottomSaveBtn_, 0, 0);
+    lv_obj_set_style_radius(bottomSaveBtn_, 17, 0);
+    lv_obj_set_flex_flow(bottomSaveBtn_, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(bottomSaveBtn_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(bottomSaveBtn_, 6, 0);
+    lv_obj_set_style_border_color(bottomSaveBtn_, lv_color_hex(colors::kWhite), LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_border_width(bottomSaveBtn_, 2, LV_STATE_FOCUS_KEY);
+    lv_obj_add_event_cb(
+        bottomSaveBtn_,
+        [](lv_event_t* e) { onApply(lv_event_get_user_data(e)); },
+        LV_EVENT_CLICKED, this);
+
+    bottomSaveLbl_ = lv_label_create(bottomSaveBtn_);
+    lv_label_set_text(bottomSaveLbl_, "Save & Apply to Radio");
+    lv_obj_set_style_text_font(bottomSaveLbl_, Theme::fontBody12(), 0);
+    lv_obj_set_style_text_color(bottomSaveLbl_, lv_color_hex(colors::kOnPrimary), 0);
+    lv_obj_set_event_bubble(bottomSaveLbl_, true);
+    createKeycap(bottomSaveBtn_, "S");
+    if (group != nullptr) {
+      lv_group_add_obj(group, bottomSaveBtn_);
+    }
+
+    // Docked Revert / Save Bar (flex footer in root; shrinks body cleanly so rows are never covered)
+    stagedBar_ = createStagedChangesBar(root, onRevert, onApply, this, nullptr);
+    lv_obj_set_height(stagedBar_.root, 44);
+    lv_obj_set_style_margin_top(stagedBar_.root, 3, 0);
+    lv_obj_set_style_margin_bottom(stagedBar_.root, 4, 0);
 
     refreshUi();
+  }
+
+  bool onShortcutKey(char ch, ScreenManager& mgr) override {
+    (void)mgr;
+    if (ch == 's' || ch == 'S') {
+      onApply(this);
+      return true;
+    }
+    if ((ch == 'r' || ch == 'R') && core::countRadioConfigDiffs(staged_, applied_) > 0) {
+      onRevert(this);
+      return true;
+    }
+    return false;
   }
 
  private:
@@ -432,11 +493,119 @@ class RadioConfigScreen final : public IScreen {
     return pill;
   }
 
-  void refreshUi() {
+  void createFreqEditor(lv_obj_t* parent, lv_group_t* group) {
+    lv_obj_t* wrap = lv_obj_create(parent);
+    clearChrome(wrap);
+    lv_obj_set_size(wrap, 146, 28);
+    lv_obj_set_flex_flow(wrap, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(wrap, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(wrap, 4, 0);
+
+    auto makeStepBtn = [&](const char* txt, lv_event_cb_t cb) {
+      lv_obj_t* b = lv_button_create(wrap);
+      clearChrome(b);
+      lv_obj_set_size(b, 26, 26);
+      lv_obj_set_style_radius(b, 13, 0);
+      lv_obj_set_style_bg_color(b, lv_color_hex(colors::kControlOff), 0);
+      lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+      lv_obj_add_style(b, Theme::rowFocusStyle(), LV_STATE_FOCUS_KEY);
+      lv_obj_add_style(b, Theme::pressedStyle(), LV_STATE_PRESSED);
+      lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, this);
+      lv_obj_t* l = lv_label_create(b);
+      lv_label_set_text(l, txt);
+      lv_obj_set_style_text_font(l, Theme::fontBody13(), 0);
+      lv_obj_set_style_text_color(l, lv_color_hex(colors::kTextPrimary), 0);
+      lv_obj_center(l);
+      if (group != nullptr) {
+        lv_group_add_obj(group, b);
+      }
+    };
+
+    makeStepBtn("−", onFreqDown);
+
+    freqInput_ = lv_textarea_create(wrap);
+    lv_textarea_set_one_line(freqInput_, true);
+    lv_textarea_set_max_length(freqInput_, 8);
+    lv_textarea_set_accepted_chars(freqInput_, "0123456789.");
+    lv_obj_set_size(freqInput_, 86, 26);
+    lv_obj_set_scroll_on_focus(freqInput_, true);
+    lv_obj_set_style_radius(freqInput_, 8, 0);
+    lv_obj_set_style_bg_color(freqInput_, lv_color_hex(colors::kControlOff), 0);
+    lv_obj_set_style_bg_opa(freqInput_, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(freqInput_, lv_color_hex(colors::kFocusBg), LV_STATE_FOCUSED);
+    lv_obj_set_style_bg_color(freqInput_, lv_color_hex(colors::kFocusBg), LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_border_color(freqInput_, lv_color_hex(colors::kControlBorder), 0);
+    lv_obj_set_style_border_width(freqInput_, 1, 0);
+    lv_obj_set_style_border_color(freqInput_, lv_color_hex(colors::kPrimary), LV_STATE_FOCUSED);
+    lv_obj_set_style_border_width(freqInput_, 2, LV_STATE_FOCUSED);
+    lv_obj_set_style_border_color(freqInput_, lv_color_hex(colors::kPrimary), LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_border_width(freqInput_, 2, LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_pad_top(freqInput_, 4, 0);
+    lv_obj_set_style_pad_bottom(freqInput_, 4, 0);
+    lv_obj_set_style_pad_left(freqInput_, 4, 0);
+    lv_obj_set_style_pad_right(freqInput_, 4, 0);
+    lv_obj_set_style_text_font(freqInput_, Theme::fontMono12(), 0);
+    lv_obj_set_style_text_color(freqInput_, lv_color_hex(colors::kOnContainer), 0);
+    lv_obj_set_style_text_align(freqInput_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_border_color(freqInput_, lv_color_hex(colors::kPrimary), LV_PART_CURSOR);
+    lv_obj_add_event_cb(freqInput_, onFreqInputPressed, LV_EVENT_PRESSED, this);
+    lv_obj_add_event_cb(freqInput_, onFreqInputFocused, LV_EVENT_FOCUSED, this);
+    lv_obj_add_event_cb(freqInput_, onFreqInputInsert, LV_EVENT_INSERT, this);
+    lv_obj_add_event_cb(freqInput_, onFreqInputChanged, LV_EVENT_VALUE_CHANGED, this);
+    lv_obj_add_event_cb(freqInput_, onFreqInputReady, LV_EVENT_READY, this);
+    lv_obj_add_event_cb(freqInput_, onFreqInputDefocused, LV_EVENT_DEFOCUSED, this);
+    if (group != nullptr) {
+      lv_group_add_obj(group, freqInput_);
+    }
+
+    makeStepBtn("+", onFreqUp);
+  }
+
+  void syncFreqTextField() {
+    if (freqInput_ == nullptr) {
+      return;
+    }
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%lu.%03lu", static_cast<unsigned long>(staged_.freqKhz / 1000U),
+             static_cast<unsigned long>(staged_.freqKhz % 1000U));
+    updatingFreqText_ = true;
+    lv_textarea_set_text(freqInput_, buf);
+    lv_textarea_set_cursor_pos(freqInput_, LV_TEXTAREA_CURSOR_LAST);
+    updatingFreqText_ = false;
+    freqPristine_ = true;
+  }
+
+  void commitFreqInput(bool showToastOnError) {
+    if (freqInput_ == nullptr) {
+      return;
+    }
+    const char* txt = lv_textarea_get_text(freqInput_);
+    uint32_t khz = 0;
+    if (core::parseFrequencyKhz(txt, khz)) {
+      bool switchedWide = false;
+      if (!core::isFrequencyInRegion(staged_.region, khz)) {
+        staged_.region = core::RegionId::Wideband;
+        switchedWide = true;
+      }
+      staged_.freqKhz = khz;
+      refreshUi(true);
+      if (switchedWide && showToastOnError && mgr_ != nullptr) {
+        mgr_->showToast("Region -> WIDE for custom freq", ToastTone::Info, 1800);
+      }
+    } else {
+      if (showToastOnError && mgr_ != nullptr) {
+        mgr_->showToast("Enter 150.000-960.000 MHz", ToastTone::Warn, 2000);
+      }
+      syncFreqTextField();
+    }
+  }
+
+  void refreshUi(bool syncFreqText = true) {
     staged_ = core::sanitizeRadioConfig(staged_);
     staged_.preset = core::detectMatchingPreset(staged_);
 
     profileSeg_.setSelected(static_cast<size_t>(staged_.profile), false);
+    stepSeg_.setSelected(freqStepIdx_, false);
     bwSeg_.setSelected(bwToIndex(staged_.bwHz), false);
     crSeg_.setSelected(staged_.crDenom - 5, false);
     rxModeSeg_.setSelected(staged_.powerSaveRx ? 1 : 0, false);
@@ -450,9 +619,9 @@ class RadioConfigScreen final : public IScreen {
     lv_label_set_text(presetRow_.valueLabel, core::presetInfo(staged_.preset).shortName);
     lv_label_set_text(regionRow_.valueLabel, core::regionInfo(staged_.region).label);
 
-    snprintf(buf, sizeof(buf), "%lu.%03lu MHz", static_cast<unsigned long>(staged_.freqKhz / 1000U),
-             static_cast<unsigned long>(staged_.freqKhz % 1000U));
-    lv_label_set_text(freqValLbl_, buf);
+    if (syncFreqText) {
+      syncFreqTextField();
+    }
 
     snprintf(buf, sizeof(buf), "SF %u", staged_.sf);
     lv_label_set_text(sfValLbl_, buf);
@@ -521,8 +690,24 @@ class RadioConfigScreen final : public IScreen {
       snprintf(buf, sizeof(buf), "%u change%s staged", diffs, diffs == 1 ? "" : "s");
       lv_label_set_text(stagedBar_.titleLabel, buf);
       lv_obj_set_hidden(stagedBar_.root, false);
+      if (bottomSaveLbl_ != nullptr) {
+        lv_label_set_text(bottomSaveLbl_, "Save & Apply Changes");
+      }
+      if (!stagedInGroup_ && group_ != nullptr) {
+        lv_group_add_obj(group_, stagedBar_.revertBtn);
+        lv_group_add_obj(group_, stagedBar_.applyBtn);
+        stagedInGroup_ = true;
+      }
     } else {
+      if (stagedInGroup_) {
+        lv_group_remove_obj(stagedBar_.revertBtn);
+        lv_group_remove_obj(stagedBar_.applyBtn);
+        stagedInGroup_ = false;
+      }
       lv_obj_set_hidden(stagedBar_.root, true);
+      if (bottomSaveLbl_ != nullptr) {
+        lv_label_set_text(bottomSaveLbl_, "Saved · Re-apply to Radio");
+      }
     }
   }
 
@@ -546,24 +731,105 @@ class RadioConfigScreen final : public IScreen {
     self->refreshUi();
   }
 
+  static uint32_t stepKhzForIndex(size_t idx) {
+    static constexpr uint32_t kSteps[4] = {1U, 25U, 125U, 1000U};
+    return kSteps[idx < 4 ? idx : 1];
+  }
+
+  static void onStepSelect(int32_t idx, void* ctx) {
+    auto* self = static_cast<RadioConfigScreen*>(ctx);
+    if (idx >= 0 && idx < 4) {
+      self->freqStepIdx_ = static_cast<size_t>(idx);
+    }
+  }
+
+  static void onFreqInputPressed(lv_event_t* e) {
+    auto* self = static_cast<RadioConfigScreen*>(lv_event_get_user_data(e));
+    if (self != nullptr && self->freqInput_ != nullptr) {
+      lv_group_focus_obj(self->freqInput_);
+    }
+  }
+
+  static void onFreqInputFocused(lv_event_t* e) {
+    auto* self = static_cast<RadioConfigScreen*>(lv_event_get_user_data(e));
+    if (self != nullptr && self->freqInput_ != nullptr) {
+      self->freqPristine_ = true;
+      lv_textarea_set_cursor_pos(self->freqInput_, LV_TEXTAREA_CURSOR_LAST);
+    }
+  }
+
+  static void onFreqInputInsert(lv_event_t* e) {
+    auto* self = static_cast<RadioConfigScreen*>(lv_event_get_user_data(e));
+    if (self == nullptr || self->updatingFreqText_) {
+      return;
+    }
+    const char* txt = static_cast<const char*>(lv_event_get_param(e));
+    if (txt == nullptr || txt[0] == '\0') {
+      return;
+    }
+    if (txt[0] == static_cast<char>(LV_KEY_DEL)) {
+      self->freqPristine_ = false;
+      return;
+    }
+    if ((txt[0] >= '0' && txt[0] <= '9') || txt[0] == '.') {
+      if (self->freqPristine_) {
+        self->freqPristine_ = false;
+        self->updatingFreqText_ = true;
+        lv_textarea_set_text(self->freqInput_, "");
+        self->updatingFreqText_ = false;
+      }
+    }
+  }
+
+  static void onFreqInputChanged(lv_event_t* e) {
+    auto* self = static_cast<RadioConfigScreen*>(lv_event_get_user_data(e));
+    if (self == nullptr || self->updatingFreqText_) {
+      return;
+    }
+    uint32_t khz = 0;
+    if (core::parseFrequencyKhz(lv_textarea_get_text(self->freqInput_), khz)) {
+      if (!core::isFrequencyInRegion(self->staged_.region, khz)) {
+        self->staged_.region = core::RegionId::Wideband;
+      }
+      if (self->staged_.freqKhz != khz) {
+        self->staged_.freqKhz = khz;
+        self->refreshUi(false);
+      }
+    }
+  }
+
+  static void onFreqInputReady(lv_event_t* e) {
+    auto* self = static_cast<RadioConfigScreen*>(lv_event_get_user_data(e));
+    if (self != nullptr) {
+      self->commitFreqInput(true);
+    }
+  }
+
+  static void onFreqInputDefocused(lv_event_t* e) {
+    auto* self = static_cast<RadioConfigScreen*>(lv_event_get_user_data(e));
+    if (self != nullptr) {
+      self->commitFreqInput(false);
+    }
+  }
+
   static void onCycleRegion(void* ctx) {
     auto* self = static_cast<RadioConfigScreen*>(ctx);
     const size_t nextIdx = (static_cast<size_t>(self->staged_.region) + 1U) % core::regionCount();
     self->staged_.region = static_cast<core::RegionId>(nextIdx);
     self->staged_.channelSlot = 0;
-    const auto& p = core::presetInfo(self->staged_.preset);
-    self->staged_.freqKhz = core::computeMeshtasticSlotFreqKhz(self->staged_.region,
-                                                               self->staged_.bwHz, 0,
-                                                               p.presetChannelName);
+    if (!core::isFrequencyInRegion(self->staged_.region, self->staged_.freqKhz)) {
+      const auto& p = core::presetInfo(self->staged_.preset);
+      self->staged_.freqKhz = core::computeMeshtasticSlotFreqKhz(self->staged_.region,
+                                                                 self->staged_.bwHz, 0,
+                                                                 p.presetChannelName);
+    }
     self->refreshUi();
   }
 
   static void onFreqDown(lv_event_t* e) {
     auto* self = static_cast<RadioConfigScreen*>(lv_event_get_user_data(e));
     const auto& r = core::regionInfo(self->staged_.region);
-    const uint32_t step = (self->staged_.profile == core::RadioProfile::Meshtastic)
-                              ? (self->staged_.bwHz / 1000U)
-                              : 100U;
+    const uint32_t step = stepKhzForIndex(self->freqStepIdx_);
     if (self->staged_.freqKhz >= r.freqStartKhz + step) {
       self->staged_.freqKhz -= step;
     } else {
@@ -575,9 +841,7 @@ class RadioConfigScreen final : public IScreen {
   static void onFreqUp(lv_event_t* e) {
     auto* self = static_cast<RadioConfigScreen*>(lv_event_get_user_data(e));
     const auto& r = core::regionInfo(self->staged_.region);
-    const uint32_t step = (self->staged_.profile == core::RadioProfile::Meshtastic)
-                              ? (self->staged_.bwHz / 1000U)
-                              : 100U;
+    const uint32_t step = stepKhzForIndex(self->freqStepIdx_);
     if (self->staged_.freqKhz + step <= r.freqEndKhz) {
       self->staged_.freqKhz += step;
     } else {
@@ -661,6 +925,7 @@ class RadioConfigScreen final : public IScreen {
 
   static void onApply(void* ctx) {
     auto* self = static_cast<RadioConfigScreen*>(ctx);
+    self->commitFreqInput(false);
     const core::Error err = self->radio_.applyConfig(self->staged_, true);
     if (err == core::Error::Ok) {
       self->applied_ = self->radio_.config();
@@ -677,11 +942,14 @@ class RadioConfigScreen final : public IScreen {
 
   RadioService& radio_;
   ScreenManager* mgr_ = nullptr;
+  lv_group_t* group_ = nullptr;
+  bool stagedInGroup_ = false;
   core::RadioConfig applied_{};
   core::RadioConfig staged_{};
 
   SegmentedControl viewSeg_{};
   SegmentedControl profileSeg_{};
+  SegmentedControl stepSeg_{};
   SegmentedControl bwSeg_{};
   SegmentedControl crSeg_{};
   SegmentedControl rxModeSeg_{};
@@ -696,11 +964,16 @@ class RadioConfigScreen final : public IScreen {
   ListRowParts crcRow_{};
   ListRowParts iqRow_{};
 
-  lv_obj_t* freqValLbl_ = nullptr;
+  lv_obj_t* freqInput_ = nullptr;
+  size_t freqStepIdx_ = 1;  // Default 25 kHz step
+  bool freqPristine_ = true;
+  bool updatingFreqText_ = false;
   lv_obj_t* sfValLbl_ = nullptr;
   lv_obj_t* txPowerLbl_ = nullptr;
   lv_obj_t* statValLbl_[4]{};
   lv_obj_t* statWasLbl_[4]{};
+  lv_obj_t* bottomSaveBtn_ = nullptr;
+  lv_obj_t* bottomSaveLbl_ = nullptr;
   StagedBarParts stagedBar_{};
 };
 

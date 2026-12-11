@@ -1,27 +1,124 @@
 #include <Arduino.h>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <esp_heap_caps.h>
+#include <esp_system.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include "lily/bsp/bsp.hpp"
+#include "lily/core/radio_regions.hpp"
+#include "lily/radio/radio_screens.hpp"
+#include "lily/radio/radio_service.hpp"
 #include "lily/ui/home_screen.hpp"
 #include "lily/ui/lvgl_bridge.hpp"
 #include "lily/ui/screen.hpp"
+
+// Deep LVGL 9.6 flex/scroll trees (e.g. RadioConfigScreen) + LovyanGFX DMA + newlib float snprintf
+// need more than the default 8 KB Arduino loopTask stack.
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
 namespace {
 
 lily::bsp::Bsp gBsp;
 lily::bsp::BspDiagReport gDiag{};
+lily::radio::RadioService gRadio;
 lily::ui::LvglBridge gBridge;
 lily::ui::ScreenManager gShell;
 
 uint32_t gBootMs = 0;
 uint32_t gLastBatMs = 0;
 bool gPrintedDelayedBanner = false;
+lily::core::ScreenId gLastLoggedScreen = lily::core::ScreenId::Home;
+uint32_t gLastLoggedStackMinBytes = 0xFFFFFFFFU;
+
+const char* resetReasonName(esp_reset_reason_t r) {
+  switch (r) {
+    case ESP_RST_POWERON:
+      return "POWERON";
+    case ESP_RST_EXT:
+      return "EXT";
+    case ESP_RST_SW:
+      return "SW";
+    case ESP_RST_PANIC:
+      return "PANIC";
+    case ESP_RST_INT_WDT:
+      return "INT_WDT";
+    case ESP_RST_TASK_WDT:
+      return "TASK_WDT";
+    case ESP_RST_WDT:
+      return "WDT";
+    case ESP_RST_DEEPSLEEP:
+      return "DEEPSLEEP";
+    case ESP_RST_BROWNOUT:
+      return "BROWNOUT";
+    case ESP_RST_USB:
+      return "USB";
+    case ESP_RST_JTAG:
+      return "JTAG";
+    default:
+      return "OTHER";
+  }
+}
+
+void onRadioRx(const lily::radio::RadioPacket& pkt, void*) {
+  char pill[24];
+  const int rssiInt = static_cast<int>(std::lround(pkt.rssiDbm));
+  if (pkt.crcError) {
+    snprintf(pill, sizeof(pill), "RX · CRC err");
+  } else if (rssiInt < 0) {
+    snprintf(pill, sizeof(pill), "RX · −%d dBm", -rssiInt);
+  } else {
+    snprintf(pill, sizeof(pill), "RX · %d dBm", rssiInt);
+  }
+  gShell.state().signalBars =
+      lily::radio::RadioService::rssiToSignalBars(pkt.rssiDbm, gRadio.metrics().enabled);
+  gShell.setTransientLivePill(lily::ui::LivePillMode::Rx, pill, 4000);
+  Serial.printf("[RADIO RX] len=%u rssi=%.1f dBm snr=%.1f dB crcErr=%d\n", pkt.len,
+                static_cast<double>(pkt.rssiDbm), static_cast<double>(pkt.snrDb),
+                pkt.crcError ? 1 : 0);
+}
+
+void onRadioTxDone(uint32_t airtimeMs, bool ok, void*) {
+  char pill[24];
+  if (ok) {
+    snprintf(pill, sizeof(pill), "TX · %lu ms", static_cast<unsigned long>(airtimeMs));
+    gShell.setTransientLivePill(lily::ui::LivePillMode::Tx, pill, 2800);
+    gShell.showToast("LoRa packet sent", lily::ui::ToastTone::Success, 1600);
+  } else {
+    gShell.clearTransientLivePill();
+    gShell.showToast("LoRa TX timeout", lily::ui::ToastTone::Alert, 2200);
+  }
+  Serial.printf("[RADIO TX] ok=%d airtime=%lu ms totalTx=%lu\n", ok ? 1 : 0,
+                static_cast<unsigned long>(airtimeMs),
+                static_cast<unsigned long>(gRadio.metrics().txCount));
+}
+
+void onQuickLoraToggle(bool on, void*) {
+  const auto err = gRadio.setEnabled(on);
+  gShell.state().loraOn = gRadio.metrics().enabled;
+  gShell.refreshStatusBar();
+  Serial.printf("[RADIO] setEnabled(%d) -> %s\n", on ? 1 : 0, lily::core::errorToString(err));
+}
+
+void onQuickListenOnlyToggle(bool listenOnly, void*) {
+  gRadio.setListenOnly(listenOnly);
+  gShell.state().listenOnly = listenOnly;
+  gShell.refreshStatusBar();
+  Serial.printf("[RADIO] listenOnly=%d\n", listenOnly ? 1 : 0);
+}
 
 void logBootTelemetry() {
+  const auto& rc = gRadio.config();
+  const auto& rm = gRadio.metrics();
+  const uint32_t stackFreeBytes =
+      static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr)) * sizeof(StackType_t);
   Serial.println("========================================");
-  Serial.println("LilyOS 0.2.0 (ui-kit) Boot Telemetry");
+  Serial.println("LilyOS 0.3.0 (radio-core) Boot Telemetry");
   Serial.println("========================================");
+  Serial.printf("Reset:    %s | LoopStackMinFree: %lu B (of 16384 B)\n",
+                resetReasonName(esp_reset_reason()),
+                static_cast<unsigned long>(stackFreeBytes));
   Serial.printf("Flash:    %lu MB | PSRAM: %s (%lu MB)\n",
                 static_cast<unsigned long>(gDiag.flashBytes / (1024UL * 1024UL)),
                 gDiag.psramOk ? "OK" : "FAIL",
@@ -33,39 +130,47 @@ void logBootTelemetry() {
                 gDiag.displayOk ? "OK" : "FAIL", gBsp.display().width(), gBsp.display().height(),
                 gBsp.settings().displayBrightnessPct, gDiag.touchOk ? "OK" : "FAIL",
                 gBsp.touch().address());
-  Serial.printf("Keyboard: %s (bl=%u%%) | Battery: %u mV (%u%% chg=%s)\n",
-                gDiag.keyboardOk ? "OK" : "FAIL", gBsp.keyboard().configuredBacklightPct(),
-                gDiag.battery.millivolts, gDiag.battery.percent,
-                gDiag.battery.chargingGuess ? "yes" : "no");
   Serial.printf("Storage:  LittleFS=%s (%llu KB) | SD=%s (%llu MB free, /apps=%s)\n",
                 gDiag.storage.littlefsMounted ? "OK" : "FAIL",
                 static_cast<unsigned long long>(gDiag.storage.littlefsTotalBytes / 1024ULL),
                 gDiag.storage.sdMounted ? "OK" : "NO_CARD",
                 static_cast<unsigned long long>(gDiag.storage.sdFreeBytes() / (1024ULL * 1024ULL)),
                 gDiag.storage.sdHasAppsDir ? "yes" : "no");
-  Serial.printf("Radios:   SX1262=%s (0x%04X) | GPS=%s (%lu baud)\n",
-                gDiag.sx1262.responsive ? "OK" : "FAIL", gDiag.sx1262.syncWordReg,
-                gDiag.gps.detected ? "OK" : "NO_NMEA",
+  Serial.printf("SX1262:   init=%s (drv=%d) %s/%s %lu.%03lu MHz SF%u BW%lu CR4/%u sync=0x%02X pwr=%ddBm\n",
+                rm.initialized ? "OK" : "FAIL", static_cast<int>(rm.lastDriverCode),
+                lily::core::profileName(rc.profile), lily::core::regionInfo(rc.region).code,
+                static_cast<unsigned long>(rc.freqKhz / 1000U),
+                static_cast<unsigned long>(rc.freqKhz % 1000U), rc.sf,
+                static_cast<unsigned long>(rc.bwHz / 1000U), rc.crDenom, rc.syncWord,
+                static_cast<int>(rc.txPowerDbm));
+  Serial.printf("GPS:      %s (%lu baud)\n", gDiag.gps.detected ? "OK" : "NO_NMEA",
                 static_cast<unsigned long>(gDiag.gps.baudRate));
-  Serial.println("[LilyOS] Shell mounted on Home (320x240 LVGL 9)");
+  Serial.println("[LilyOS] Shell + SX1262 continuous RX ready");
   Serial.println("========================================");
 }
 
-void syncStateFromDiag() {
+void syncStateFromHardware() {
   auto& st = gShell.state();
+  const auto& rc = gRadio.config();
+  const auto& rm = gRadio.metrics();
+
   st.batteryPct = gDiag.battery.percent;
   st.batteryCharging = gDiag.battery.chargingGuess;
   st.sdMounted = gDiag.storage.sdMounted;
   st.sdFreeMb = static_cast<uint32_t>(gDiag.storage.sdFreeBytes() / (1024ULL * 1024ULL));
   st.flashMb = static_cast<uint32_t>(gDiag.flashBytes / (1024UL * 1024UL));
   st.psramMb = static_cast<uint32_t>(gDiag.psramBytes / (1024UL * 1024UL));
-  st.sx1262Ok = gDiag.sx1262.responsive;
+  st.sx1262Ok = rm.initialized;
+  st.loraOn = rm.enabled;
+  st.listenOnly = rm.listenOnly;
+  st.loraFreqKhz = rc.freqKhz;
+  st.loraSf = rc.sf;
+  st.signalBars = lily::radio::RadioService::rssiToSignalBars(rm.instantRssiDbm, rm.enabled);
+
   st.gpsDetected = gDiag.gps.detected;
   st.gpsBaud = gDiag.gps.baudRate;
   st.gpsOn = gDiag.gps.detected;
-  st.loraOn = gDiag.sx1262.responsive;
 
-  // Quick check if boot GPS probe captured an active RMC sentence ($GNRMC,hhmmss.ss,A,...)
   if (gDiag.gps.detected && std::strncmp(gDiag.gps.sampleSentence + 3, "RMC,", 4) == 0) {
     const char* p = gDiag.gps.sampleSentence + 7;
     if (p[0] >= '0' && p[0] <= '2' && p[1] >= '0' && p[1] <= '9' && p[2] >= '0' && p[2] <= '5' &&
@@ -92,6 +197,10 @@ void setup() {
     gDiag.storage = gBsp.storage().stats();
   }
 
+  gRadio.init(gBsp);
+  gRadio.setRxCallback(onRadioRx, nullptr);
+  gRadio.setTxCallback(onRadioTxDone, nullptr);
+
   const auto bridgeErr = gBridge.init(gBsp);
   if (bridgeErr != lily::core::Error::Ok) {
     Serial.printf("[E] LvglBridge init failed: %s\n", lily::core::errorToString(bridgeErr));
@@ -99,10 +208,16 @@ void setup() {
   }
 
   lily::ui::registerBuiltinScreens(gShell);
-  syncStateFromDiag();
+  lily::radio::registerRadioScreens(gShell, gRadio);
+
+  lily::ui::ShellHooks hooks{};
+  hooks.onLoraEnabledChanged = onQuickLoraToggle;
+  hooks.onListenOnlyChanged = onQuickListenOnlyToggle;
+  gShell.setHooks(hooks);
+
+  syncStateFromHardware();
   gShell.init(gBsp, gBridge);
 
-  // Render first frame immediately so screen wakes crisp on Home
   gBridge.tick(millis());
   logBootTelemetry();
 }
@@ -115,14 +230,37 @@ void loop() {
     logBootTelemetry();
   }
 
+  gRadio.tick(now);
   gBridge.tick(now);
   gShell.tick(now);
+
+  const auto curScreen = gShell.currentScreenId();
+  const uint32_t stackFreeBytes =
+      static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr)) * sizeof(StackType_t);
+  if (curScreen != gLastLoggedScreen) {
+    gLastLoggedScreen = curScreen;
+    Serial.printf("[NAV] screen=%u stackMinFree=%lu B heap=%lu KB\n",
+                  static_cast<unsigned>(curScreen), static_cast<unsigned long>(stackFreeBytes),
+                  static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024UL));
+  }
+  if (stackFreeBytes + 256U <= gLastLoggedStackMinBytes) {
+    gLastLoggedStackMinBytes = stackFreeBytes;
+    Serial.printf("[STACK] minFree=%lu B (screen=%u)\n",
+                  static_cast<unsigned long>(stackFreeBytes), static_cast<unsigned>(curScreen));
+  }
 
   if ((now - gLastBatMs) >= 3000U) {
     gLastBatMs = now;
     gDiag.battery = gBsp.power().readBattery();
     gShell.state().batteryPct = gDiag.battery.percent;
     gShell.state().batteryCharging = gDiag.battery.chargingGuess;
+    gShell.state().loraFreqKhz = gRadio.config().freqKhz;
+    gShell.state().loraSf = gRadio.config().sf;
+    gShell.state().loraOn = gRadio.metrics().enabled;
+    gShell.state().signalBars = lily::radio::RadioService::rssiToSignalBars(
+        gRadio.metrics().rxCount > 0 ? gRadio.metrics().lastRssiDbm
+                                     : gRadio.metrics().instantRssiDbm,
+        gRadio.metrics().enabled);
     gShell.refreshStatusBar();
   }
 
