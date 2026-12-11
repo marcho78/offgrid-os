@@ -1,0 +1,20 @@
+{
+  "name": "lua_apps",
+  "version": "0.1.0",
+  "description": "Sandboxed Lua 5.4 SD-card application runtime, LilyOS API bindings, and App Manager",
+  "dependencies": {
+    "core": "*",
+    "bsp": "*",
+    "ui_kit": "*",
+    "radio_core": "*",
+    "mesh_protocols": "*",
+    "gps_service": "*",
+    "audio_input": "*",
+    "connectivity": "*",
+    "lua_vm": "*"
+  },
+  "build": {
+    "includeDir": "include",
+    "srcDir": "src"
+  }
+}

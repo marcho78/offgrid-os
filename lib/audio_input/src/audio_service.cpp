@@ -316,6 +316,16 @@ void AudioService::playSystemSound(core::audio::SystemSound snd, bool ignoreMute
   enqueue(cmd);
 }
 
+void AudioService::playBeep(uint16_t freqHz, uint16_t durationMs) {
+  if (!speakerReady_ || recording_.load()) return;
+  if (silent_.load() || isQuietNow()) return;
+  AudioCmd cmd{};
+  cmd.kind = CmdKind::CustomBeep;
+  cmd.freqHz = freqHz < 100U ? 100U : (freqHz > 6000U ? 6000U : freqHz);
+  cmd.durationMs = durationMs < 10U ? 10U : (durationMs > 2000U ? 2000U : durationMs);
+  enqueue(cmd);
+}
+
 void AudioService::playKeyClick() {
   if (!speakerReady_ || bsp_ == nullptr || !bsp_->settings().keyClicks) return;
   if (silent_.load() || isQuietNow() || playing_.load() || recording_.load()) return;
@@ -452,6 +462,8 @@ void AudioService::runTone(const AudioCmd& cmd) {
   } else if (cmd.kind == CmdKind::ChanTone) {
     synth.loadChannelTone(static_cast<core::audio::ChannelTone>(cmd.arg),
                           core::audio::kDefaultSampleRate);
+  } else if (cmd.kind == CmdKind::CustomBeep) {
+    synth.loadCustomBeep(cmd.freqHz, cmd.durationMs, core::audio::kDefaultSampleRate);
   } else {
     synth.loadSystemSound(static_cast<core::audio::SystemSound>(cmd.arg),
                           core::audio::kDefaultSampleRate);
@@ -750,6 +762,7 @@ void AudioService::workerLoop() {
       case CmdKind::MsgTone:
       case CmdKind::ChanTone:
       case CmdKind::SysSound:
+      case CmdKind::CustomBeep:
         runTone(cmd);
         break;
       case CmdKind::WavFile:

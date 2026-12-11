@@ -250,6 +250,16 @@ class ToneSynthesizer {
     active_ = (noteCount_ > 0);
   }
 
+  void loadCustomBeep(uint16_t freqHz, uint16_t durationMs,
+                      uint32_t sampleRate = kDefaultSampleRate) {
+    reset();
+    sampleRate_ = sampleRate > 0 ? sampleRate : kDefaultSampleRate;
+    const float hz = static_cast<float>(freqHz < 100U ? 100U : (freqHz > 6000U ? 6000U : freqHz));
+    const uint16_t ms = durationMs < 10U ? 10U : (durationMs > 2000U ? 2000U : durationMs);
+    addNote(hz, hz, ms, 0.72f, 0.3f, 0.05f);
+    active_ = (noteCount_ > 0);
+  }
+
   bool isActive() const { return active_; }
 
   // Renders up to `maxSamples` mono 16-bit samples scaled by `gainQ15`. Returns samples written.

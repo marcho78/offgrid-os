@@ -45,6 +45,7 @@ class AudioService {
   void previewMessageTone(core::audio::MessageTone tone);
   void previewChannelTone(core::audio::ChannelTone tone);
   void playSystemSound(core::audio::SystemSound snd, bool ignoreMute = false);
+  void playBeep(uint16_t freqHz, uint16_t durationMs);
   void playKeyClick();
   core::Error playWavFile(const char* sdPath);
   void stopPlayback();
@@ -72,6 +73,7 @@ class AudioService {
     MsgTone,
     ChanTone,
     SysSound,
+    CustomBeep,
     WavFile,
     StartRec,
     StopRec,
@@ -80,6 +82,8 @@ class AudioService {
   struct AudioCmd {
     CmdKind kind = CmdKind::Stop;
     uint8_t arg = 0;
+    uint16_t freqHz = 0;
+    uint16_t durationMs = 0;
     bool ignoreMute = false;
     char path[64]{};
   };

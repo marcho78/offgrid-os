@@ -27,15 +27,15 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Implement `LuaAppManager` (SD `/apps/<slug>/manifest.json` + LittleFS fallback discovery, PSRAM catalog, install/uninstall), `LuaRuntime` (PSRAM `256 KB` allocator, instruction + time watchdog, sandboxed stdlib, rolling 16-line console, protected lifecycle dispatch), and full permission-gated `lily.*` C-to-Lua bindings (`ui`, `gfx`, `sys`, `audio`, `gps`, `radio`, `mesh`, jailed `fs`).
 
 **Acceptance criteria:**
-- [ ] `LuaAppManager` discovers up to 24 sorted apps in PSRAM with scoped `bsp::SpiGuard`
-- [ ] `LuaRuntime` allocates VM + canvas strictly in PSRAM and frees 100% on teardown (zero leaks)
-- [ ] All `lily.ui` widget creation/update/callback routing works via generation-guarded handle table
-- [ ] All `lily.gfx` primitives render into `320 × 220` PSRAM RGB565 buffer via `CanvasRgb565`
-- [ ] Permission-gated `lily.audio`, `lily.gps`, `lily.radio`, `lily.mesh`, `lily.fs` obey `listen_only`, rate limits, and `/apps/<slug>/data/` write jail
+- [x] `LuaAppManager` discovers up to 24 sorted apps in PSRAM with scoped `bsp::SpiGuard`
+- [x] `LuaRuntime` allocates VM + canvas strictly in PSRAM and frees 100% on teardown (zero leaks)
+- [x] All `lily.ui` widget creation/update/callback routing works via generation-guarded handle table
+- [x] All `lily.gfx` primitives render into `320 × 220` PSRAM RGB565 buffer via `CanvasRgb565`
+- [x] Permission-gated `lily.audio`, `lily.gps`, `lily.radio`, `lily.mesh`, `lily.fs` obey `listen_only`, rate limits, and `/apps/<slug>/data/` write jail
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Build succeeds: `pio run -e tdeck_plus` (0 warnings in LilyOS code)
+- [x] Tests pass: `pio test -e native` (81/81 passed)
+- [x] Build succeeds: `pio run -e tdeck_plus` (0 warnings in LilyOS code)
 
 **Dependencies:** Task 1
 
