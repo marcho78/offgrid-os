@@ -176,25 +176,28 @@ void LvglBridge::tick(uint32_t nowMs) {
     }
     if (!consumed) {
       const bool editing = (activeGroup_ != nullptr && lv_group_get_editing(activeGroup_));
+      lv_obj_t* focused = (activeGroup_ != nullptr) ? lv_group_get_focused(activeGroup_) : nullptr;
+      const bool horizSlider = (focused != nullptr && lv_obj_get_user_flag(focused, 0U));
+      const bool vertSlider = (focused != nullptr && lv_obj_get_user_flag(focused, 1U));
       switch (tb.action) {
         case core::TrackballAction::Up:
           for (uint8_t i = 0; i < tb.steps; ++i) {
-            enqueueKey(editing ? LV_KEY_UP : LV_KEY_PREV);
+            enqueueKey((editing || vertSlider) ? LV_KEY_UP : LV_KEY_PREV);
           }
           break;
         case core::TrackballAction::Down:
           for (uint8_t i = 0; i < tb.steps; ++i) {
-            enqueueKey(editing ? LV_KEY_DOWN : LV_KEY_NEXT);
+            enqueueKey((editing || vertSlider) ? LV_KEY_DOWN : LV_KEY_NEXT);
           }
           break;
         case core::TrackballAction::Left:
           for (uint8_t i = 0; i < tb.steps; ++i) {
-            enqueueKey(editing ? LV_KEY_LEFT : LV_KEY_PREV);
+            enqueueKey((editing || horizSlider) ? LV_KEY_LEFT : LV_KEY_PREV);
           }
           break;
         case core::TrackballAction::Right:
           for (uint8_t i = 0; i < tb.steps; ++i) {
-            enqueueKey(editing ? LV_KEY_RIGHT : LV_KEY_NEXT);
+            enqueueKey((editing || horizSlider) ? LV_KEY_RIGHT : LV_KEY_NEXT);
           }
           break;
         case core::TrackballAction::Click:

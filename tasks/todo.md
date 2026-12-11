@@ -83,13 +83,13 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Implement the full reusable LilyOS component kit in `lib/ui_kit`: `StatusBar` (with dynamic live RX/TX/Msg pill), `AppHeader`, `GroupedList` & `ListRow`, `M3Switch` (expanding knob + check), `ExpressiveSlider` (horizontal gapped handle + end stop & vertical volume pill), `SegmentedControl`, `FilterChip`, `KeycapBadge`, `FabButton`, `ActionPill`, `StagedChangesBar`, and `ToastBanner`.
 
 **Acceptance criteria:**
-- [ ] Every core component matches the geometry, radii, spacing, and tonal/focus states from `docs/design-tokens.md`
-- [ ] Focusable components participate cleanly in LVGL focus groups for trackball navigation and respond identically to touch taps
-- [ ] `pio run -e tdeck_plus` compiles cleanly with zero warnings
+- [x] Every core component matches the geometry, radii, spacing, and tonal/focus states from `docs/design-tokens.md`
+- [x] Focusable components participate cleanly in LVGL focus groups for trackball navigation and respond identically to touch taps
+- [x] `pio run -e tdeck_plus` compiles cleanly with zero warnings
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Build succeeds: `pio run -e tdeck_plus`
+- [x] Tests pass: `pio test -e native`
+- [x] Build succeeds: `pio run -e tdeck_plus`
 
 **Dependencies:** Task 3
 
