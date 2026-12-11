@@ -29,6 +29,13 @@ struct ShellHooks {
   void (*onWifiEnabledChanged)(bool enabled, void* ctx) = nullptr;
   void (*onBluetoothEnabledChanged)(bool enabled, void* ctx) = nullptr;
   void* connCtx = nullptr;
+  size_t (*onQueryLuaApps)(const char* query,
+                           char outTitles[][36],
+                           char outSlugs[][33],
+                           size_t maxOut,
+                           void* ctx) = nullptr;
+  void (*onLaunchLuaApp)(const char* slug, void* ctx) = nullptr;
+  void* luaCtx = nullptr;
 };
 
 struct ShellState {

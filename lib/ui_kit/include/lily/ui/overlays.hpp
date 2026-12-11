@@ -90,6 +90,7 @@ class UniversalSearchOverlay {
   lv_obj_t* emptyLbl_ = nullptr;
   lv_obj_t* resultRows_[kMaxVisibleResults]{};
   core::ScreenId matchedTargets_[kMaxVisibleResults]{};
+  char matchedLuaSlugs_[kMaxVisibleResults][33]{};
   size_t matchCount_ = 0;
   size_t selectedIdx_ = 0;
   lv_group_t* group_ = nullptr;

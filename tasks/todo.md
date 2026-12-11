@@ -46,14 +46,14 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Replace placeholder SD apps section via `LuaAppsScreen` (`ScreenId::Apps` override with live SD apps, `Rescan [R]`, `Install Starter Apps`, App Inspector, `View Code`, two-tap `Uninstall`), build `LuaAppRunnerScreen` (`ScreenId::LuaAppRunner` hosting Native UI / 2D Canvas + OS-reserved exit + Apple+M3 Crash Dialog), hook installed Lua apps into Universal Search, and wire everything into `src/main.cpp` (`LilyOS 0.8.0`).
 
 **Acceptance criteria:**
-- [ ] `Apps` screen shows live SD apps with icons, versions, inspector, read-only code viewer, and uninstall
-- [ ] `LuaAppRunnerScreen` runs both Native UI and 2D Canvas apps cleanly, intercepts OS exit (`Esc`/Back in UI; Long-press Trackball / Double-Esc in Canvas), and renders Crash Dialog (`Retry [R]` / `Close [Esc]`) on any Lua error/watchdog/OOM
-- [ ] Universal Search dynamically includes discovered SD apps and launches them directly
-- [ ] `src/main.cpp` forwards live radio RX / mesh messages cleanly and adds serial smoke command for live verification
+- [x] `Apps` screen shows live SD apps with icons, versions, inspector, read-only code viewer, and uninstall
+- [x] `LuaAppRunnerScreen` runs both Native UI and 2D Canvas apps cleanly, intercepts OS exit (`Esc`/Back in UI; Long-press Trackball / Double-Esc in Canvas), and renders Crash Dialog (`Retry [R]` / `Close [Esc]`) on any Lua error/watchdog/OOM
+- [x] Universal Search dynamically includes discovered SD apps and launches them directly
+- [x] `src/main.cpp` forwards live radio RX / mesh messages cleanly and adds serial smoke command for live verification
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Build succeeds: `pio run -e tdeck_plus` (0 warnings in LilyOS code)
+- [x] Tests pass: `pio test -e native` (81/81 passed)
+- [x] Build succeeds: `pio run -e tdeck_plus` (0 warnings in Module 8 code; Flash 38.2%, RAM 20.3%)
 
 **Dependencies:** Task 2
 

@@ -19,6 +19,9 @@
 #include "lily/core/radio_regions.hpp"
 #include "lily/gps/gps_screens.hpp"
 #include "lily/gps/gps_service.hpp"
+#include "lily/lua/lua_app_manager.hpp"
+#include "lily/lua/lua_runtime.hpp"
+#include "lily/lua/lua_screens.hpp"
 #include "lily/mesh/mesh_screens.hpp"
 #include "lily/mesh/mesh_service.hpp"
 #include "lily/radio/radio_screens.hpp"
@@ -44,6 +47,8 @@ lily::conn::WifiService* gWifi = nullptr;
 lily::conn::BleService* gBle = nullptr;
 lily::conn::CompanionBridge* gCompanion = nullptr;
 lily::conn::MapDownloadService* gMapDl = nullptr;
+lily::lua::LuaAppManager* gLuaMgr = nullptr;
+lily::lua::LuaRuntime* gLuaRt = nullptr;
 lily::ui::LvglBridge gBridge;
 lily::ui::ScreenManager gShell;
 
@@ -106,6 +111,9 @@ void onMeshIncoming(const lily::core::MeshMessage& msg, void*) {
   if (gCompanion != nullptr && !msg.outgoing) {
     gCompanion->onIncomingMeshMessage(msg);
   }
+  if (gLuaRt != nullptr && gLuaRt->isRunning()) {
+    gLuaRt->dispatchMeshMsg(msg);
+  }
   char pill[24];
   snprintf(pill, sizeof(pill), "MSG · %.14s", msg.senderName);
   gShell.setTransientLivePill(lily::ui::LivePillMode::Message, pill, 4500);
@@ -129,6 +137,9 @@ void onRadioRx(const lily::radio::RadioPacket& pkt, void*) {
                 pkt.crcError ? 1 : 0);
   if (gMesh != nullptr) {
     gMesh->handleRxPacket(pkt);
+  }
+  if (gLuaRt != nullptr && gLuaRt->isRunning()) {
+    gLuaRt->dispatchRadioRx(pkt);
   }
 }
 
@@ -362,7 +373,7 @@ void logBootTelemetry() {
   const uint32_t stackFreeBytes =
       static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr)) * sizeof(StackType_t);
   Serial.println("========================================");
-  Serial.println("LilyOS 0.7.0 (connectivity: Wi-Fi + BLE) Boot Telemetry");
+  Serial.println("LilyOS 0.8.0 (lua-apps: Sandboxed Lua 5.4) Boot Telemetry");
   Serial.println("========================================");
   Serial.printf("Reset:    %s | LoopStackMinFree: %lu B (of 16384 B)\n",
                 resetReasonName(esp_reset_reason()),
@@ -535,6 +546,24 @@ void setup() {
     gMapDl->init(gBsp, *gWifi);
   }
 
+  gLuaMgr = allocInPsram<lily::lua::LuaAppManager>();
+  if (gLuaMgr != nullptr) {
+    gLuaMgr->init(gBsp);
+  }
+
+  gLuaRt = allocInPsram<lily::lua::LuaRuntime>();
+  if (gLuaRt != nullptr) {
+    lily::lua::LuaServices lsvc{};
+    lsvc.bsp = &gBsp;
+    lsvc.shell = &gShell;
+    lsvc.radio = &gRadio;
+    lsvc.mesh = gMesh;
+    lsvc.gps = gGps;
+    lsvc.audio = gAudio;
+    lsvc.manager = gLuaMgr;
+    gLuaRt->init(lsvc);
+  }
+
   const auto bridgeErr = gBridge.init(gBsp);
   if (bridgeErr != lily::core::Error::Ok) {
     Serial.printf("[E] LvglBridge init failed: %s\n", lily::core::errorToString(bridgeErr));
@@ -566,6 +595,9 @@ void setup() {
     lily::conn::registerSystemSettingsScreens(gShell, gRadio, *gMesh, *gGps, *gAudio, *gWifi,
                                               *gBle, *gCompanion);
   }
+  if (gLuaMgr != nullptr && gLuaRt != nullptr) {
+    lily::lua::registerLuaAppScreens(gShell, *gLuaMgr, *gLuaRt);
+  }
 
   lily::ui::ShellHooks hooks{};
   hooks.onLoraEnabledChanged = onQuickLoraToggle;
@@ -576,6 +608,11 @@ void setup() {
   hooks.onKeyPressed = onShellKeyPressed;
   hooks.onWifiEnabledChanged = onQuickWifiToggle;
   hooks.onBluetoothEnabledChanged = onQuickBluetoothToggle;
+  if (gLuaMgr != nullptr) {
+    hooks.onQueryLuaApps = lily::lua::queryLuaAppsForSearch;
+    hooks.onLaunchLuaApp = lily::lua::launchLuaAppFromSearch;
+    hooks.luaCtx = gLuaMgr;
+  }
   gShell.setHooks(hooks);
 
   syncStateFromHardware();
@@ -669,6 +706,48 @@ void loop() {
       gShell.push(lily::core::ScreenId::AboutSettings);
     } else if (c == '0') {
       gShell.goHome();
+    } else if (c == 'a' || c == 'A') {
+      gShell.push(lily::core::ScreenId::Apps);
+    } else if (c == 'l' || c == 'L') {
+      if (gLuaMgr != nullptr) {
+        const size_t n = gLuaMgr->rescan();
+        Serial.printf("[LUA] Discovered %u SD app(s):\n", static_cast<unsigned>(n));
+        for (size_t i = 0; i < n; ++i) {
+          const auto* a = gLuaMgr->appAt(i);
+          if (a != nullptr) {
+            Serial.printf("  [%u] %s (%s v%s) perms=0x%02X\n", static_cast<unsigned>(i), a->slug,
+                          a->name, a->version, static_cast<unsigned>(a->permissions));
+          }
+        }
+      }
+    } else if (c == 'i' || c == 'I') {
+      if (gLuaMgr != nullptr) {
+        const size_t n = gLuaMgr->installStarterApps(true);
+        Serial.printf("[LUA] Installed %u starter app(s), total=%u\n", static_cast<unsigned>(n),
+                      static_cast<unsigned>(gLuaMgr->appCount()));
+      }
+    } else if (c == 'r' || c == 'R') {
+      // Launch app index specified by next digit '0'..'9' over serial (e.g. "r0" -> first app)
+      if (gLuaMgr != nullptr) {
+        uint32_t waitStart = millis();
+        while (Serial.available() == 0 && (millis() - waitStart) < 50U) {
+          delay(2);
+        }
+        size_t idx = 0;
+        if (Serial.available() > 0) {
+          const int d = Serial.read();
+          if (d >= '0' && d <= '9') idx = static_cast<size_t>(d - '0');
+        }
+        const auto* a = gLuaMgr->appAt(idx);
+        if (a != nullptr) {
+          gLuaMgr->selectAppToLaunch(a->slug);
+          gShell.push(lily::core::ScreenId::LuaAppRunner);
+          Serial.printf("[LUA] Launching [%u] %s (%s)\n", static_cast<unsigned>(idx), a->slug,
+                        a->name);
+        } else {
+          Serial.printf("[LUA] No app at index %u\n", static_cast<unsigned>(idx));
+        }
+      }
     } else if (c == 'x' || c == 'X') {
       if (gWifi != nullptr) gWifi->setEnabled(false);
       if (gBle != nullptr) gBle->setEnabled(false);

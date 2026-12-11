@@ -721,13 +721,26 @@ void UniversalSearchOverlay::runSearch() {
 
   const char* query = lv_textarea_get_text(textarea_);
   core::SearchResult matches[kMaxVisibleResults]{};
-  matchCount_ = core::searchCatalog(catalog, kCatalogCount, query, matches, kMaxVisibleResults);
+  const size_t staticCount =
+      core::searchCatalog(catalog, kCatalogCount, query, matches, kMaxVisibleResults);
   selectedIdx_ = 0;
+
+  char luaTitles[kMaxVisibleResults][36]{};
+  char luaSlugs[kMaxVisibleResults][33]{};
+  size_t luaCount = 0;
+  if (mgr_ != nullptr && mgr_->hooks().onQueryLuaApps != nullptr &&
+      staticCount < kMaxVisibleResults) {
+    luaCount = mgr_->hooks().onQueryLuaApps(query, luaTitles, luaSlugs,
+                                            kMaxVisibleResults - staticCount,
+                                            mgr_->hooks().luaCtx);
+  }
+  matchCount_ = staticCount + luaCount;
 
   lv_obj_clean(listCard_);
   for (size_t i = 0; i < kMaxVisibleResults; ++i) {
     resultRows_[i] = nullptr;
     matchedTargets_[i] = core::ScreenId::Home;
+    matchedLuaSlugs_[i][0] = '\0';
   }
 
   if (matchCount_ == 0) {
@@ -740,8 +753,27 @@ void UniversalSearchOverlay::runSearch() {
   lv_obj_set_hidden(emptyLbl_, true);
 
   for (size_t i = 0; i < matchCount_; ++i) {
-    matchedTargets_[i] = matches[i].entry->target;
-    const CatalogMeta* meta = findMeta(matchedTargets_[i]);
+    const bool isLua = (i >= staticCount);
+    const char* rowTitle = "";
+    const char* rowCat = "";
+    const lv_image_dsc_t* rowIcon = &lily_icon_apps;
+    colors::IconHue rowHue = colors::kHueApps;
+
+    if (!isLua) {
+      matchedTargets_[i] = matches[i].entry->target;
+      const CatalogMeta* meta = findMeta(matchedTargets_[i]);
+      rowTitle = meta->entry.title;
+      rowCat = meta->entry.category;
+      rowIcon = meta->icon;
+      rowHue = meta->hue;
+    } else {
+      const size_t li = i - staticCount;
+      matchedTargets_[i] = core::ScreenId::LuaAppRunner;
+      snprintf(matchedLuaSlugs_[i], sizeof(matchedLuaSlugs_[i]), "%s", luaSlugs[li]);
+      rowTitle = luaTitles[li];
+      rowCat = "SD App";
+    }
+
     if (i > 0) {
       lv_obj_t* div = lv_obj_create(listCard_);
       clearChrome(div);
@@ -763,10 +795,10 @@ void UniversalSearchOverlay::runSearch() {
     lv_obj_set_user_data(row, reinterpret_cast<void*>(static_cast<uintptr_t>(i)));
     lv_obj_add_event_cb(row, onResultClick, LV_EVENT_CLICKED, this);
 
-    createIconWell(row, meta->icon, meta->hue, 20, 6);
+    createIconWell(row, rowIcon, rowHue, 20, 6);
 
     lv_obj_t* titleLbl = lv_label_create(row);
-    lv_label_set_text(titleLbl, meta->entry.title);
+    lv_label_set_text(titleLbl, rowTitle);
     lv_label_set_long_mode(titleLbl, LV_LABEL_LONG_DOT);
     lv_obj_set_flex_grow(titleLbl, 1);
     lv_obj_set_style_text_font(titleLbl, Theme::fontBody12(), 0);
@@ -774,7 +806,7 @@ void UniversalSearchOverlay::runSearch() {
     lv_obj_set_event_bubble(titleLbl, true);
 
     lv_obj_t* catLbl = lv_label_create(row);
-    lv_label_set_text(catLbl, meta->entry.category);
+    lv_label_set_text(catLbl, rowCat);
     lv_obj_set_style_text_font(catLbl, Theme::fontLabel10(), 0);
     lv_obj_set_style_text_color(catLbl, lv_color_hex(colors::kTextSecondary), 0);
     lv_obj_set_event_bubble(catLbl, true);
@@ -806,8 +838,13 @@ void UniversalSearchOverlay::launchSelected() {
     return;
   }
   const core::ScreenId target = matchedTargets_[selectedIdx_];
+  char luaSlug[33] = "";
+  snprintf(luaSlug, sizeof(luaSlug), "%s", matchedLuaSlugs_[selectedIdx_]);
   mgr_->closeUniversalSearch();
-  if (target == core::ScreenId::Home) {
+  if (target == core::ScreenId::LuaAppRunner && luaSlug[0] != '\0' &&
+      mgr_->hooks().onLaunchLuaApp != nullptr) {
+    mgr_->hooks().onLaunchLuaApp(luaSlug, mgr_->hooks().luaCtx);
+  } else if (target == core::ScreenId::Home) {
     mgr_->goHome();
   } else {
     mgr_->push(target);

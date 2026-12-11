@@ -702,7 +702,7 @@ class LiveAboutScreen final : public ui::IScreen {
     lv_obj_t* body = makeScrollBody(root);
     lv_obj_t* card = ui::createGroupedList(body, 300);
 
-    addKvRow(card, "OS", "LilyOS 0.7.0", false, false, group);
+    addKvRow(card, "OS", "LilyOS 0.8.0", false, false, group);
     addKvRow(card, "Device", "LILYGO T-Deck Plus", false, true, group);
     addKvRow(card, "SoC", "ESP32-S3 · 240 MHz", true, true, group);
 
