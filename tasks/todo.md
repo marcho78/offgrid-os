@@ -9,12 +9,12 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Using red-green-refactor TDD, implement pure C++17 `crypto_primitives.hpp` (SHA-256, HMAC-SHA256, AES-128/256 ECB/CTR/CCM, X25519, Ed25519, Base64/Hex), protocol-agnostic `mesh_types.hpp`, and `meshtastic_codec.hpp` (16 B LoRa header, `xorHash`, `AQ==` PSK expansion, AES-128/256-CTR channel encryption, Meshtastic 2.5+ PKI X25519 + AES-256-CCM DMs, and Protobuf `Data`/`User`/`Position`/`Routing` encode/decode) in `lib/core`, verified with Unity native tests.
 
 **Acceptance criteria:**
-- [ ] `test_crypto` passes NIST AES-128/256 ECB/CTR/CCM, FIPS-180 SHA-256, RFC 4231 HMAC-SHA256, RFC 7748 X25519, and RFC 8032 Ed25519 vectors
-- [ ] `test_meshtastic_codec` verifies `LongFast` (`0x08`) & `LongTurbo` (`0x76`) channel hashes, `AQ==` expansion, AES-CTR text/NodeInfo/Position/Routing roundtrips, and Meshtastic 2.5+ PKI (`channel==0`, X25519 + AES-256-CCM + 8 B tag + 4 B extraNonce) DM roundtrips & tamper rejection
-- [ ] `pio test -e native` passes all existing 42 + new test suites with zero warnings (`-Wall -Wextra -Werror`)
+- [x] `test_crypto` passes NIST AES-128/256 ECB/CTR/CCM, FIPS-180 SHA-256, RFC 4231 HMAC-SHA256, RFC 7748 X25519, and RFC 8032 Ed25519 vectors
+- [x] `test_meshtastic_codec` verifies `LongFast` (`0x08`) & `LongTurbo` (`0x76`) channel hashes, `AQ==` expansion, AES-CTR text/NodeInfo/Position/Routing roundtrips, and Meshtastic 2.5+ PKI (`channel==0`, X25519 + AES-256-CCM + 8 B tag + 4 B extraNonce) DM roundtrips & tamper rejection
+- [x] `pio test -e native` passes all existing 42 + new test suites with zero warnings (`-Wall -Wextra -Werror`)
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
+- [x] Tests pass: `pio test -e native` (51/51 passed)
 
 **Files likely touched:**
 - `lib/core/include/lily/core/crypto_primitives.hpp`
