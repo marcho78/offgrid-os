@@ -141,13 +141,13 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Implement mutex-guarded MicroSD FAT32 (`CS=39`) and internal LittleFS mounting with capacity reporting, NVS-backed persistence for `SettingsModel`, and non-destructive bring-up probes for the SX1262 LoRa chip (SPI status/register read on `CS=9`) and GPS UART (`GPIO 43/44` auto-detecting `38400` vs `9600` baud NMEA frames), wrapped under a single `Bsp::init()` facade.
 
 **Acceptance criteria:**
-- [ ] `Storage` mounts both LittleFS and MicroSD (under `SpiGuard`) cleanly without disrupting display flushes
-- [ ] `SettingsNvs` loads/saves `SettingsModel` persistently across reboots and falls back safely to defaults on schema mismatch
-- [ ] `Bsp` probes SX1262 SPI responsiveness and GPS UART baud rate (`38400` vs `9600`) without locking either bus
+- [x] `Storage` mounts both LittleFS and MicroSD (under `SpiGuard`) cleanly without disrupting display flushes
+- [x] `SettingsNvs` loads/saves `SettingsModel` persistently across reboots and falls back safely to defaults on schema mismatch
+- [x] `Bsp` probes SX1262 SPI responsiveness and GPS UART baud rate (`38400` vs `9600`) without locking either bus
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Build succeeds: `pio run -e tdeck_plus`
+- [x] Tests pass: `pio test -e native`
+- [x] Build succeeds: `pio run -e tdeck_plus`
 
 **Dependencies:** Task 5
 
