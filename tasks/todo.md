@@ -1,79 +1,85 @@
-# Task List: `connectivity` (Module 7)
+# Task List: `lua-apps` (Module 8)
 
 Commit discipline: **Implement → Test → Verify → Commit on `main` → Next task.**
-Priority order: **Wi-Fi & Bluetooth first (Tasks 1–2), then Offline Map Downloader (Task 3), then Files/Notes/Settings (Task 4).**
 
 ---
 
-## Task 1: Portable Connectivity Core Types, HID Map, Map Plan & Path Helpers (TDD)
+## Task 1: Vendor Lua 5.4.7 (`lib/lua_vm`) + Portable Lua App Core & Sandbox TDD (`lib/core` + `test_lua_apps`)
 
-**Description:** Create pure C++17 `lib/core/include/lily/core/connectivity_types.hpp` and comprehensive native unit tests `test/test_connectivity/test_connectivity.cpp`.
+**Description:** Vendor official MIT-licensed Lua 5.4.7 C sources into `lib/lua_vm/` (shared by `tdeck_plus` and `native`), implement portable `lib/core/include/lily/core/lua_app_types.hpp` (manifest schema & parser, permission flags, jailed path resolver, memory budget tracker, RGB565 2D canvas rasterizer + 5×7 font), and prove sandbox safety (blocked globals, OOM cap, instruction watchdog, error reporting) via `test/test_lua_apps/test_lua_apps.cpp`.
 
 **Acceptance criteria:**
-- [x] `WifiConfig` NVS defaults, upsert (up to 4 saved SSIDs), forget, and sanitization tested
-- [x] `asciiToHidReport` maps lowercase, uppercase, shifted symbols, digits, Enter/BS/Tab/Esc, and trackball arrows accurately
-- [x] `estimateMapDownload`, `parseNominatimLatLon`, `parseLatLonInput`, and `applyDarkStreetFilterRgb565` verified
-- [x] Safe file/note path helpers (`sanitizeNoteFilename`, `joinSafePath`, `isTextViewableExt`) reject traversal (`..`) and handle edge cases
-- [x] `pio test -e native` passes all tests cleanly under `-Wall -Wextra -Werror`
+- [ ] Official Lua 5.4.7 compiles cleanly in both `env:native` and `env:tdeck_plus` (`lib/lua_vm`)
+- [ ] `parseLuaManifestJson` validates required fields, slugs, safe relative `entry`, `api == 1`, icon enum, and permission bitmask
+- [ ] `resolveAppReadPath` & `resolveAppDataPath` reject `..`, leading `/`, `\`, and overlong paths
+- [ ] `CanvasRgb565` draws clipped pixels/lines/rects/round-rects/circles/5×7 text safely
+- [ ] Real Lua 5.4.7 VM native tests confirm blocked globals, `256 KB` memory-cap recovery, infinite-loop watchdog abort, and syntax/runtime error diagnostics
 
 **Verification:**
-- [x] Tests pass: `pio test -e native` (test_connectivity 4/4 passed)
+- [ ] Tests pass: `pio test -e native` (100% green under `-Wall -Wextra -Werror`)
+
+**Dependencies:** None
 
 ---
 
-## Task 2: Live Wi-Fi (+ NTP & TCP APIs) & Bluetooth 5 (MeshCore/Meshtastic Companion + Opt-in HID + Scanner) — Hardware Verified
+## Task 2: Sandboxed Lua Runtime, `lily.*` API Bindings & `LuaAppManager` (`lib/lua_apps`)
 
-**Description:** Implement `WifiService`, `BleService` (3 profiles: `MeshCore` NUS, `Meshtastic` GATT, opt-in `Keyboard` HID + BLE 5 Scanner), and `CompanionBridge` (BLE + Wi-Fi TCP `:5000` MeshCore & `:4403` Meshtastic) in `lib/connectivity`, wire `ShellHooks` & Quick Controls pills, build `WifiScreen` & `BluetoothScreen`, wire into `src/main.cpp`, and verify real Wi-Fi, Bluetooth, MeshCore (`meshGO!`), and Meshtastic live on T-Deck Plus before moving to Task 3.
+**Description:** Implement `LuaAppManager` (SD `/apps/<slug>/manifest.json` + LittleFS fallback discovery, PSRAM catalog, install/uninstall), `LuaRuntime` (PSRAM `256 KB` allocator, instruction + time watchdog, sandboxed stdlib, rolling 16-line console, protected lifecycle dispatch), and full permission-gated `lily.*` C-to-Lua bindings (`ui`, `gfx`, `sys`, `audio`, `gps`, `radio`, `mesh`, jailed `fs`).
 
 **Acceptance criteria:**
-- [x] Wi-Fi & BLE cleanly hand off internal DRAM (`>= 96 KB` guard) and reclaim RAM cleanly when turned OFF
-- [x] Wi-Fi scans nearby 2.4 GHz networks asynchronously, connects with password/saved NVS creds, auto-reconnects after scan, shows IP/RSSI/TCP API status, and syncs NTP UTC time into status bar clock
-- [x] Bluetooth 5 exposes 3 explicit profiles (`MeshCore` NUS `6E400001` default, `Meshtastic` GATT `6BA1B218`, opt-in `Keyboard` HID `0x1812`) plus nearby BLE scanner, live bond count, `Disconnect`, and `Unpair`
-- [x] `CompanionBridge` serves both MeshCore (`meshGO!` / MeshCore app) and Meshtastic (official apps / custom clients) over both BLE GATT and Wi-Fi TCP (`:5000` & `:4403`)
-- [x] `pio test -e native` (75/75) and `pio run -e tdeck_plus` pass with zero project warnings
-- [x] Hardware verified on T-Deck Plus (`/dev/ttyACM0`): Wi-Fi/NTP + TCP `:5000` & `:4403` + live MeshCore BLE app connection (`rx=28 tx=63`) + `LoopStackMinFree = 8136 B`
+- [ ] `LuaAppManager` discovers up to 24 sorted apps in PSRAM with scoped `bsp::SpiGuard`
+- [ ] `LuaRuntime` allocates VM + canvas strictly in PSRAM and frees 100% on teardown (zero leaks)
+- [ ] All `lily.ui` widget creation/update/callback routing works via generation-guarded handle table
+- [ ] All `lily.gfx` primitives render into `320 × 220` PSRAM RGB565 buffer via `CanvasRgb565`
+- [ ] Permission-gated `lily.audio`, `lily.gps`, `lily.radio`, `lily.mesh`, `lily.fs` obey `listen_only`, rate limits, and `/apps/<slug>/data/` write jail
 
 **Verification:**
-- [x] Tests pass: `pio test -e native` (75/75 passed)
-- [x] Flash & verify: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
-- [x] Manual check: Wi-Fi, Bluetooth, MeshCore app BLE, and TCP companion APIs verified live on T-Deck Plus
+- [ ] Tests pass: `pio test -e native`
+- [ ] Build succeeds: `pio run -e tdeck_plus` (0 warnings in LilyOS code)
+
+**Dependencies:** Task 1
 
 ---
 
-## Task 3: On-Device Wi-Fi Offline Map Region Downloader & Live Style Switcher
+## Task 3: Live `Apps` Library, App Inspector, `LuaAppRunnerScreen` (+ Crash Dialog) & Shell Wiring
 
-**Description:** Implement Core 0 `MapDownloadService` (Esri JPEG tiles + Nominatim city search + scoped `SpiGuard` SD writes), `MapDownloaderScreen`, and live style switcher (`Dark | Street | Topo | Sat`) + RGB565 dark-street filter in `GpsMapScreen` / `MapTileCache`.
+**Description:** Replace placeholder SD apps section via `LuaAppsScreen` (`ScreenId::Apps` override with live SD apps, `Rescan [R]`, `Install Starter Apps`, App Inspector, `View Code`, two-tap `Uninstall`), build `LuaAppRunnerScreen` (`ScreenId::LuaAppRunner` hosting Native UI / 2D Canvas + OS-reserved exit + Apple+M3 Crash Dialog), hook installed Lua apps into Universal Search, and wire everything into `src/main.cpp` (`LilyOS 0.8.0`).
 
 **Acceptance criteria:**
-- [x] Downloads any chosen region (GPS / preset / city search / `lat,lon`) directly over Wi-Fi to MicroSD `/maps/<style>/z/x/y.jpg` without freezing LVGL or LoRa
-- [x] Existing `/maps/dark/` tiles remain 100% compatible; live style switching works on `GpsMapScreen` (with automatic dark-filtered fallback to `/maps/street/` for newly downloaded regions)
-- [x] Progress bar, tile count, KB/s, Cancel, Open Map jump, and two-tap Clear Style work cleanly
+- [ ] `Apps` screen shows live SD apps with icons, versions, inspector, read-only code viewer, and uninstall
+- [ ] `LuaAppRunnerScreen` runs both Native UI and 2D Canvas apps cleanly, intercepts OS exit (`Esc`/Back in UI; Long-press Trackball / Double-Esc in Canvas), and renders Crash Dialog (`Retry [R]` / `Close [Esc]`) on any Lua error/watchdog/OOM
+- [ ] Universal Search dynamically includes discovered SD apps and launches them directly
+- [ ] `src/main.cpp` forwards live radio RX / mesh messages cleanly and adds serial smoke command for live verification
 
 **Verification:**
-- [x] Tests pass: `pio test -e native` (75/75 passed)
-- [x] Flash & verify: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0` (live Nominatim `Seattle, WA` + 53/53 Esri Topo tiles `833 KB` + 53/53 cache-skip verified, `LoopStackMinFree=9128 B`, `internal=89 KB`)
+- [ ] Tests pass: `pio test -e native`
+- [ ] Build succeeds: `pio run -e tdeck_plus` (0 warnings in LilyOS code)
+
+**Dependencies:** Task 2
 
 ---
 
-## Task 4: MicroSD `Files`, `Notes` & Remaining Settings (`Node Identity`, `Battery`, `Storage`, `About`)
+## Task 4: 4 Starter SD Apps, Developer Guide (`docs/LUA-APP-API.md`) & Full Hardware Verification
 
-**Description:** Build full MicroSD `Files` browser (text viewer + `.wav` audio playback + delete), offline `Notes` editor (`/notes/*.txt` + LittleFS fallback), editable `Node Identity`, live `Battery`, `Storage`, and updated `About` & `Settings` overview.
+**Description:** Author the 4 starter apps (`signal_meter`, `calculator`, `morse_keyer`, `snake`) in `examples/lua_apps/`, embed them in `starter_apps_bundle.cpp` for one-tap SD installation, validate all 4 scripts in `test_lua_apps`, write `docs/LUA-APP-API.md`, flash to T-Deck Plus (`/dev/ttyACM0`), and verify all 4 apps + deliberate infinite-loop Crash Dialog recovery + zero leaks + `LoopStackMinFree >= 7.5 KB` live on hardware.
 
 **Acceptance criteria:**
-- [x] `Files` browses SD & LittleFS folders, plays `.wav` via `AudioService`, views text/code files, and deletes safely with two-tap confirmation
-- [x] `Notes` creates, edits, saves, reopens, and deletes `.txt` notes on SD (LittleFS fallback)
-- [x] `Node Identity` edits node name live in `SettingsModel` + `BleService`, displays `!nodeId` & Ed25519/X25519 keys, and broadcasts advert
-- [x] `Battery`, `Storage`, `About`, and `SettingsOverviewScreen` display live data with `LoopStackMinFree = 7908 B` (`>= 7.5 KB`) and zero heap leaks
+- [ ] `examples/lua_apps/{signal_meter,calculator,morse_keyer,snake}` + embedded installer bundle parse & pass Lua 5.4.7 smoke tests in `pio test -e native`
+- [ ] `docs/LUA-APP-API.md` documents manifest schema, lifecycle, every `lily.*` module, limits, and `tools/push_sd.py` deployment
+- [ ] Hardware verified on T-Deck Plus (`/dev/ttyACM0`): all 4 starter apps launch/run/exit cleanly, `snake` persists high score in `/apps/snake/data/`, infinite-loop app triggers Crash Dialog within `< 200 ms`, `LoopStackMinFree >= 7.5 KB`, zero memory leaks
+- [ ] `CAPABILITY-MAP.md` updated (`SPEC-lua-apps.md` marked done — verified on hardware)
 
 **Verification:**
-- [x] Tests pass: `pio test -e native` (75/75 passed)
-- [x] Flash & verify: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
-- [x] Manual check: All 6 screens swept live on T-Deck Plus (`internal=90 KB`, `PSRAM=8126 KB`, `LoopStackMinFree=7908 B`)
+- [ ] Tests pass: `pio test -e native`
+- [ ] Flash & verify: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
+- [ ] Hardware sweep on `/dev/ttyACM0` confirming all 4 apps + Crash Dialog + heap/stack telemetry
+
+**Dependencies:** Task 3
 
 ---
 
-## Checkpoint: `connectivity` Complete & Verified on Hardware
-- [x] All native unit tests pass (`pio test -e native`, 75/75)
-- [x] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
-- [x] Wi-Fi, NTP, BLE 5 Companion (MeshCore/Meshtastic) + Opt-In HID, TCP `:4403`/`:5000`, Offline Map Downloader, Files, Notes, and full Settings verified on T-Deck Plus
-- [x] All tasks committed atomically to `main`; ready to spec `lua-apps`
+## Checkpoint: `lua-apps` Complete & LilyOS v0.8.0 Verified on Hardware
+- [ ] All native unit + Lua VM sandbox tests pass (`pio test -e native`, `-Wall -Wextra -Werror`)
+- [ ] Target firmware builds cleanly with 0 project warnings (`pio run -e tdeck_plus`)
+- [ ] All 4 starter apps, Crash Dialog, Universal Search, and zero-leak cleanup verified on T-Deck Plus
+- [ ] All tasks committed atomically to `main`
