@@ -241,11 +241,14 @@ inline bool matchKnownHashtagHash(uint8_t hashByte, char* outName, size_t outCap
   if (outName == nullptr || outCap == 0) return false;
   outName[0] = '\0';
   static constexpr const char* kKnownTags[] = {
-      "#public",       "#socal",       "#test",      "#emergency", "#general",
-      "#mesh",         "#weather",     "#losangeles", "#orangecounty", "#sandiego",
-      "#bayarea",      "#westcoast",   "#ham",       "#offgrid",   "#california",
-      "#la",           "#oc",          "#sd",        "#bot",       "#ping",
-      "#chatter",      "#help",        "#events",    "#repeater",
+      "#public",       "#test",         "#meshbud",      "#emergency", "#socalalert",
+      "#breakingnews", "#emcommplanning", "#prepping",   "#socal",     "#wcmesh",
+      "#socalmesh",    "#general",      "#mesh",         "#weather",   "#losangeles",
+      "#orangecounty", "#sandiego",     "#bayarea",      "#westcoast", "#ham",
+      "#offgrid",      "#california",   "#la",           "#oc",        "#sd",
+      "#bot",          "#ping",         "#chatter",      "#help",      "#events",
+      "#repeater",     "#flight",       "#adsb",         "#traffic",   "#news",
+      "#alerts",
   };
   for (const char* tag : kKnownTags) {
     uint8_t key16[16]{};

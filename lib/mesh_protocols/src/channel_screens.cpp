@@ -230,12 +230,12 @@ class JoinChannelScreen final : public IScreen {
     lv_obj_set_style_pad_row(chipWrap, 5, 0);
     lv_obj_set_style_pad_column(chipWrap, 5, 0);
 
-    static constexpr const char* kMeshQuick[5] = {"LongTurbo", "LongFast", "ShortFast",
-                                                  "MediumFast", "ShortTurbo"};
-    static constexpr const char* kMcQuick[5] = {"#socal", "#test", "#emergency", "#general",
-                                                "#mesh"};
+    static constexpr const char* kMeshQuick[6] = {"LongTurbo", "LongFast", "ShortFast",
+                                                  "MediumFast", "ShortTurbo", "LongMod"};
+    static constexpr const char* kMcQuick[6] = {"#test",       "#meshbud",    "#emergency",
+                                                "#socalalert", "#socal",      "#breakingnews"};
     const char* const* quickList = isMc ? kMcQuick : kMeshQuick;
-    for (size_t i = 0; i < 5; ++i) {
+    for (size_t i = 0; i < 6; ++i) {
       lv_obj_t* chip = lv_button_create(chipWrap);
       clearChrome(chip);
       lv_obj_set_size(chip, LV_SIZE_CONTENT, 24);

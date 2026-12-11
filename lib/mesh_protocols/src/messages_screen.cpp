@@ -172,10 +172,7 @@ class MessagesScreen final : public IScreen {
     } else if (err == core::Error::BusBusy) {
       mgr_->showToast("Radio busy, retry", ToastTone::Info);
     } else if (err != core::Error::Ok) {
-      mgr_->showToast(mesh_.activeProtocol() == core::MeshProtocol::MeshCore
-                          ? "MeshCore advert in Task 5"
-                          : "Announce failed",
-                      ToastTone::Warn);
+      mgr_->showToast("Announce failed", ToastTone::Warn);
     } else {
       mgr_->showToast(mesh_.activeProtocol() == core::MeshProtocol::MeshCore
                           ? "MeshCore ADVERT sent"
@@ -509,18 +506,30 @@ class MessagesScreen final : public IScreen {
       lv_obj_set_style_text_color(nameLbl, lv_color_hex(colors::kTextPrimary), 0);
       lv_obj_set_event_bubble(nameLbl, true);
 
-      char metaBuf[24];
+      char metaBuf[28];
       const int rssiInt = static_cast<int>(std::lround(p->lastRssiDbm));
-      if (p->hasPubKey) {
-        snprintf(metaBuf, sizeof(metaBuf), "PKI · %dh · %d", p->lastHops, rssiInt);
+      uint32_t metaColor = colors::kTextSecondary;
+      if (p->protocol == core::MeshProtocol::MeshCore && p->nodeRole != 0) {
+        snprintf(metaBuf, sizeof(metaBuf), "%s · %uh · %d",
+                 core::meshcore::nodeRoleLabel(p->nodeRole), static_cast<unsigned>(p->lastHops),
+                 rssiInt);
+        metaColor = (p->nodeRole == static_cast<uint8_t>(core::meshcore::NodeRole::RoomServer))
+                        ? colors::kPrimary
+                        : ((p->nodeRole == static_cast<uint8_t>(core::meshcore::NodeRole::Repeater))
+                               ? colors::kTxFg
+                               : colors::kGpsFg);
+      } else if (p->hasPubKey) {
+        snprintf(metaBuf, sizeof(metaBuf), "PKI · %uh · %d", static_cast<unsigned>(p->lastHops),
+                 rssiInt);
+        metaColor = colors::kGpsFg;
       } else {
-        snprintf(metaBuf, sizeof(metaBuf), "%dh · %d dBm", p->lastHops, rssiInt);
+        snprintf(metaBuf, sizeof(metaBuf), "%uh · %d dBm", static_cast<unsigned>(p->lastHops),
+                 rssiInt);
       }
       lv_obj_t* metaLbl = lv_label_create(topLine);
       lv_label_set_text(metaLbl, metaBuf);
       lv_obj_set_style_text_font(metaLbl, Theme::fontLabel10(), 0);
-      lv_obj_set_style_text_color(
-          metaLbl, lv_color_hex(p->hasPubKey ? colors::kGpsFg : colors::kTextSecondary), 0);
+      lv_obj_set_style_text_color(metaLbl, lv_color_hex(metaColor), 0);
       lv_obj_set_event_bubble(metaLbl, true);
 
       lv_obj_t* botLine = lv_obj_create(col);

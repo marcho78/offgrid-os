@@ -20,7 +20,7 @@ Approved module decomposition and dependency build order for **LilyOS** (LILYGO 
 - `SPEC-bsp.md` *(done — verified on hardware)*
 - `SPEC-ui-kit.md` *(done — verified on hardware)*
 - `SPEC-radio-core.md` *(done — verified on hardware)*
-- `SPEC-mesh-protocols.md` *(approved)*
+- `SPEC-mesh-protocols.md` *(done — verified on hardware)*
 - `SPEC-gps-service.md` *(pending)*
 - `SPEC-audio-input.md` *(pending)*
 - `SPEC-connectivity.md` *(pending)*

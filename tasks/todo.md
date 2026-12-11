@@ -100,14 +100,14 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Wire MeshCore RX/TX (`GRP_TXT`, `ADVERT`, `TXT_MSG`, `ACK`, automatic `#hashtag` hint matching on observed unknown hashes) into `MeshService` and `Messages`/`JoinChannel`/`NodeIdentity` screens so switching Radio profile between Meshtastic and MeshCore seamlessly activates the matching protocol. Flash and verify both protocols live on T-Deck Plus.
 
 **Acceptance criteria:**
-- [ ] Switching to MeshCore (`MC US West 927.875 MHz` / `MC US/CA 910.525 MHz`) enables `#public`, `#hashtag` channel joining (e.g. `#socal`, `#test`), detected hashtag hints, signed `Send Advert`, and X25519 DMs
-- [ ] `pio test -e native` and `pio run -e tdeck_plus` pass cleanly with zero warnings
-- [ ] Verified live on T-Deck Plus and committed atomically on `main`
+- [x] Switching to MeshCore (`MC US West 927.875 MHz` / `MC US/CA 910.525 MHz`) enables `#public`, `#hashtag` channel joining (e.g. `#socal`, `#test`, `#meshbud`, `#socalalert`), detected hashtag hints, signed `Send Advert`, and X25519 DMs
+- [x] `pio test -e native` and `pio run -e tdeck_plus` pass cleanly with zero warnings
+- [x] Verified live on T-Deck Plus (real live `#public` messages + multi-byte path packets + `ADVERT` peers decoded on `927.875 MHz`) and committed atomically on `main`
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
-- [ ] Manual check: Both Meshtastic and MeshCore verified on T-Deck Plus
+- [x] Tests pass: `pio test -e native` (56/56 passed)
+- [x] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
+- [x] Manual check: Both Meshtastic and MeshCore verified on T-Deck Plus
 
 **Files likely touched:**
 - `lib/mesh_protocols/src/mesh_service.cpp`
@@ -118,7 +118,7 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 ---
 
 ## Checkpoint 2: `mesh-protocols` Complete & Verified on Hardware
-- [ ] All native unit tests pass (`pio test -e native`)
-- [ ] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
-- [ ] Both Meshtastic and MeshCore verified on T-Deck Plus
-- [ ] All tasks committed atomically to `main`; ready to spec `gps-service`
+- [x] All native unit tests pass (`pio test -e native`)
+- [x] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
+- [x] Both Meshtastic and MeshCore verified on T-Deck Plus
+- [x] All tasks committed atomically to `main`; ready to spec `gps-service`

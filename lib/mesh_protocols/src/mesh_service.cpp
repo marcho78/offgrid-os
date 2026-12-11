@@ -23,9 +23,35 @@ constexpr const char* kPeersFile = "/mesh/peers.bin";
 constexpr const char* kMessagesFile = "/mesh/messages.bin";
 constexpr uint32_t kStoreMagic = 0x4C4D5348U;  // "LMSH"
 constexpr uint16_t kStoreVersion = 1;
+constexpr uint16_t kPeersStoreVersion = 2;
 
-constexpr uint8_t kMeshCorePublicKey[16] = {0x8b, 0x33, 0x87, 0xe9, 0xc5, 0xcd, 0xea, 0x6a,
-                                            0xc9, 0xe5, 0xed, 0xba, 0xa1, 0x15, 0xcd, 0x72};
+void formatShortFromName(const char* name, uint32_t fallbackId, char out[8]) {
+  size_t pos = 0;
+  if (name != nullptr) {
+    for (size_t i = 0; name[i] != '\0' && pos < 4; ++i) {
+      const char c = name[i];
+      if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+        out[pos++] = (c >= 'a' && c <= 'z') ? static_cast<char>(c - ('a' - 'A')) : c;
+      }
+    }
+  }
+  if (pos == 0) {
+    snprintf(out, 8, "%04X", static_cast<unsigned>(fallbackId & 0xFFFFU));
+    return;
+  }
+  out[pos] = '\0';
+}
+
+uint32_t fnv1a32(const char* s) {
+  uint32_t h = 2166136261U;
+  if (s != nullptr) {
+    while (*s != '\0') {
+      h ^= static_cast<uint8_t>(*s++);
+      h *= 16777619U;
+    }
+  }
+  return h;
+}
 
 struct FileHeader {
   uint32_t magic = kStoreMagic;
@@ -199,11 +225,9 @@ void MeshService::ensureDefaultChannels() {
     ch.id = 1;
     ch.protocol = core::MeshProtocol::MeshCore;
     std::strcpy(ch.name, "#public");
-    std::memcpy(ch.psk, kMeshCorePublicKey, 16);
+    std::memcpy(ch.psk, core::meshcore::kPublicKey, 16);
     ch.pskLen = 16;
-    uint8_t dig[32]{};
-    core::crypto::sha256(ch.psk, 16, dig);
-    ch.hashByte = dig[0];
+    ch.hashByte = core::meshcore::computeChannelHash(ch.psk);
     ch.isDefault = true;
     channels_[channelCount_++] = ch;
   }
@@ -540,27 +564,7 @@ void MeshService::suggestNameForHash(core::MeshProtocol proto,
       }
     }
   } else {
-    static constexpr const char* kCommonHashtags[] = {
-        "#public",   "#socal",       "#test",      "#emergency", "#general",
-        "#mesh",     "#weather",     "#losangeles", "#orangecounty", "#sandiego",
-        "#bayarea",  "#westcoast",   "#ham",       "#offgrid",
-    };
-    for (const char* nm : kCommonHashtags) {
-      uint8_t psk[16]{};
-      if (std::strcmp(nm, "#public") == 0) {
-        std::memcpy(psk, kMeshCorePublicKey, 16);
-      } else {
-        uint8_t kdf[32]{};
-        core::crypto::sha256(reinterpret_cast<const uint8_t*>(nm), std::strlen(nm), kdf);
-        std::memcpy(psk, kdf, 16);
-      }
-      uint8_t dig[32]{};
-      core::crypto::sha256(psk, 16, dig);
-      if (dig[0] == hashByte) {
-        snprintf(out, 24, "%s", nm);
-        return;
-      }
-    }
+    core::meshcore::matchKnownHashtagHash(hashByte, out, 24);
   }
 }
 
@@ -600,8 +604,220 @@ void MeshService::handleRxPacket(const radio::RadioPacket& pkt) {
   syncDefaultMeshtasticChannel();
   if (activeProtocol() == core::MeshProtocol::Meshtastic) {
     handleMeshtasticRx(pkt);
+  } else {
+    handleMeshCoreRx(pkt);
   }
-  // MeshCore RX handler wired in Task 5
+}
+
+void MeshService::scanTextForHashtagHints(const char* text, float rssiDbm) {
+  if (text == nullptr) return;
+  const char* p = text;
+  while (*p != '\0') {
+    if (*p == '#' && (p == text || p[-1] == ' ' || p[-1] == '\n' || p[-1] == '(')) {
+      char tag[24]{};
+      size_t len = 0;
+      tag[len++] = '#';
+      ++p;
+      while (*p != '\0' && len + 1 < sizeof(tag)) {
+        const char c = *p;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '_') {
+          tag[len++] = toLowerAscii(c);
+          ++p;
+        } else {
+          break;
+        }
+      }
+      tag[len] = '\0';
+      if (len >= 3) {
+        bool alreadyJoined = false;
+        for (size_t i = 0; i < channelCount_; ++i) {
+          if (channels_[i].protocol == core::MeshProtocol::MeshCore &&
+              std::strcmp(channels_[i].name, tag) == 0) {
+            alreadyJoined = true;
+            break;
+          }
+        }
+        if (!alreadyJoined) {
+          uint8_t key16[16]{};
+          if (core::meshcore::deriveHashtagKey(tag, key16)) {
+            const uint8_t h = core::meshcore::computeChannelHash(key16);
+            recordHeardHash(core::MeshProtocol::MeshCore, h, rssiDbm);
+            for (size_t i = 0; i < hintCount_; ++i) {
+              if (hints_[i].protocol == core::MeshProtocol::MeshCore && hints_[i].hashByte == h) {
+                copyStr(hints_[i].suggestedName, tag);
+                break;
+              }
+            }
+          }
+        }
+      }
+    } else {
+      ++p;
+    }
+  }
+}
+
+void MeshService::handleMeshCoreRx(const radio::RadioPacket& pkt) {
+  core::meshcore::FrameView fv{};
+  if (!core::meshcore::parseFrame(pkt.data, pkt.len, fv)) {
+    return;
+  }
+  Serial.printf("[MC RAW] route=%u type=%u hops=%u hsz=%u plen=%u rssi=%.0f snr=%.1f\n",
+                static_cast<unsigned>(fv.routeType), static_cast<unsigned>(fv.payloadType),
+                static_cast<unsigned>(fv.hopCount), static_cast<unsigned>(fv.pathHashSize),
+                static_cast<unsigned>(fv.payloadLen), static_cast<double>(pkt.rssiDbm),
+                static_cast<double>(pkt.snrDb));
+
+  const bool ok = core::meshcore::decodePacket(pkt.data, pkt.len, id_.ed25519Scalar, id_.ed25519Pub,
+                                               peers_, peerCount_, channels_, channelCount_,
+                                               mcDecScratch_);
+  if (!ok) {
+    if (mcDecScratch_.hasUnmatchedChannelHash) {
+      recordHeardHash(core::MeshProtocol::MeshCore, mcDecScratch_.rawChannelHash, pkt.rssiDbm);
+      Serial.printf("[MC HINT] unknown chHash=0x%02X rssi=%.0f\n", mcDecScratch_.rawChannelHash,
+                    static_cast<double>(pkt.rssiDbm));
+    }
+    return;
+  }
+
+  // --- Signed ADVERT (Discovers Users, Repeaters, Room Servers, Sensors) ---
+  if (mcDecScratch_.payloadType == core::meshcore::PayloadType::Advert &&
+      mcDecScratch_.signatureValid) {
+    if (std::memcmp(mcDecScratch_.advertPubKey, id_.ed25519Pub, 32) == 0) {
+      return;  // Ignore our own echo
+    }
+    if (isDuplicate(mcDecScratch_.senderNodeId, mcDecScratch_.timestampSec ^ 0xAD01U)) {
+      return;
+    }
+
+    core::MeshPeer* peer = upsertPeer(core::MeshProtocol::MeshCore, mcDecScratch_.senderNodeId);
+    std::memcpy(peer->pubKey, mcDecScratch_.advertPubKey, 32);
+    peer->hasPubKey = true;
+    peer->pubHash = mcDecScratch_.advertPubKey[0];
+    peer->nodeRole = static_cast<uint8_t>(mcDecScratch_.advertRole);
+    peer->lastRssiDbm = pkt.rssiDbm;
+    peer->lastSnrDb = pkt.snrDb;
+    peer->lastHops = fv.hopCount;
+    peer->lastHeardSec = currentEpochSec();
+
+    if (mcDecScratch_.advertName[0] != '\0') {
+      copyStr(peer->longName, mcDecScratch_.advertName);
+      formatShortFromName(mcDecScratch_.advertName, peer->nodeId, peer->shortName);
+    }
+    if (mcDecScratch_.hasPosition) {
+      peer->hasPosition = true;
+      peer->latE7 = mcDecScratch_.latE7;
+      peer->lonE7 = mcDecScratch_.lonE7;
+    }
+    if (peer->lastPreview[0] == '\0') {
+      snprintf(peer->lastPreview, sizeof(peer->lastPreview), "%s · %u hop%s",
+               core::meshcore::nodeRoleLabel(peer->nodeRole), static_cast<unsigned>(fv.hopCount),
+               fv.hopCount == 1 ? "" : "s");
+    }
+    dirtyPeers_ = true;
+    ++revision_;
+    Serial.printf("[MC ADVERT] %s [%s] id=%08lx hops=%u rssi=%.0f\n", peer->longName,
+                  core::meshcore::nodeRoleLabel(peer->nodeRole),
+                  static_cast<unsigned long>(peer->nodeId), static_cast<unsigned>(fv.hopCount),
+                  static_cast<double>(pkt.rssiDbm));
+    return;
+  }
+
+  // --- GRP_TXT (Channel Broadcast: #public, #hashtag, or PSK) ---
+  if (mcDecScratch_.payloadType == core::meshcore::PayloadType::GrpTxt &&
+      mcDecScratch_.decrypted && mcDecScratch_.text[0] != '\0') {
+    if (isDuplicate(fnv1a32(mcDecScratch_.senderName), mcDecScratch_.timestampSec)) {
+      return;
+    }
+    core::MeshMessage msg{};
+    msg.protocol = core::MeshProtocol::MeshCore;
+    msg.isChannel = true;
+    msg.channelId = mcDecScratch_.matchedChannelId;
+    msg.packetId = mcDecScratch_.timestampSec;
+    msg.timestampSec = currentEpochSec();
+    msg.rssiDbm = pkt.rssiDbm;
+    msg.snrDb = pkt.snrDb;
+    msg.hops = fv.hopCount;
+    msg.outgoing = false;
+    copyStr(msg.senderName, mcDecScratch_.senderName);
+    copyStr(msg.text, mcDecScratch_.text);
+    appendMessage(msg);
+
+    core::MeshChannel* ch = findChannelMut(msg.channelId);
+    if (ch != nullptr) {
+      ++ch->unread;
+      ch->lastActivitySec = msg.timestampSec;
+      char prefix[24]{};
+      snprintf(prefix, sizeof(prefix), "%.16s: ", msg.senderName);
+      formatPreview(ch->lastPreview, prefix, msg.text);
+    }
+    scanTextForHashtagHints(msg.text, pkt.rssiDbm);
+
+    Serial.printf("[MC GRP] ch=%s from=%s: %s\n", ch ? ch->name : "?", msg.senderName, msg.text);
+    if (msgCb_ != nullptr) {
+      msgCb_(msg, msgCtx_);
+    }
+    return;
+  }
+
+  // --- TXT_MSG (Direct Encrypted X25519 DM) ---
+  if (mcDecScratch_.payloadType == core::meshcore::PayloadType::TxtMsg &&
+      mcDecScratch_.decrypted && mcDecScratch_.text[0] != '\0') {
+    if (isDuplicate(mcDecScratch_.senderNodeId, mcDecScratch_.timestampSec)) {
+      return;
+    }
+    core::MeshPeer* peer = upsertPeer(core::MeshProtocol::MeshCore, mcDecScratch_.senderNodeId);
+    peer->lastRssiDbm = pkt.rssiDbm;
+    peer->lastSnrDb = pkt.snrDb;
+    peer->lastHops = fv.hopCount;
+    peer->lastHeardSec = currentEpochSec();
+    ++peer->unread;
+    copyStr(peer->lastPreview, mcDecScratch_.text);
+    dirtyPeers_ = true;
+
+    core::MeshMessage msg{};
+    msg.protocol = core::MeshProtocol::MeshCore;
+    msg.isChannel = false;
+    msg.peerNodeId = mcDecScratch_.senderNodeId;
+    msg.packetId = mcDecScratch_.expectedAckHash;
+    msg.timestampSec = currentEpochSec();
+    msg.rssiDbm = pkt.rssiDbm;
+    msg.snrDb = pkt.snrDb;
+    msg.hops = fv.hopCount;
+    msg.outgoing = false;
+    msg.pkiEncrypted = true;
+    copyStr(msg.senderName, peer->longName);
+    copyStr(msg.text, mcDecScratch_.text);
+    appendMessage(msg);
+
+    if (!radio_->metrics().listenOnly && mcDecScratch_.expectedAckHash != 0) {
+      pendingMcAck_.active = true;
+      pendingMcAck_.sendAtMs = millis() + 200U;
+      pendingMcAck_.ackHash = mcDecScratch_.expectedAckHash;
+    }
+
+    Serial.printf("[MC DM] from=%s: %s\n", msg.senderName, msg.text);
+    if (msgCb_ != nullptr) {
+      msgCb_(msg, msgCtx_);
+    }
+    return;
+  }
+
+  // --- ACK (4-byte delivery confirmation) ---
+  if (mcDecScratch_.payloadType == core::meshcore::PayloadType::Ack &&
+      mcDecScratch_.ackHash != 0) {
+    for (size_t i = 0; i < msgCount_; ++i) {
+      const size_t idx = (msgHead_ + kMaxMessages - msgCount_ + i) % kMaxMessages;
+      if (messages_[idx].protocol == core::MeshProtocol::MeshCore && messages_[idx].outgoing &&
+          messages_[idx].packetId == mcDecScratch_.ackHash) {
+        messages_[idx].delivered = true;
+        dirtyMessages_ = true;
+        ++revision_;
+        break;
+      }
+    }
+  }
 }
 
 void MeshService::handleMeshtasticRx(const radio::RadioPacket& pkt) {
@@ -764,14 +980,18 @@ core::Error MeshService::sendChannelMessage(uint8_t channelId, const char* text)
   core::MeshChannel* ch = findChannelMut(channelId);
   if (ch == nullptr) return core::Error::NotFound;
 
-  if (ch->protocol != core::MeshProtocol::Meshtastic) {
-    return core::Error::NotFound;  // MeshCore TX wired in Task 5
+  size_t wireLen = 0;
+  uint32_t pktId = 0;
+  if (ch->protocol == core::MeshProtocol::Meshtastic) {
+    pktId = nextPacketId();
+    wireLen = core::meshtastic::encodeTextPacket(
+        id_.meshtasticNodeId, core::meshtastic::kBroadcastAddr, pktId, *ch, text, false, txWire_,
+        sizeof(txWire_));
+  } else {
+    pktId = currentEpochSec();
+    wireLen = core::meshcore::encodeGrpTxtPacket(*ch, pktId, bsp_->settings().nodeName, text,
+                                                 txWire_, sizeof(txWire_));
   }
-
-  const uint32_t pktId = nextPacketId();
-  const size_t wireLen = core::meshtastic::encodeTextPacket(
-      id_.meshtasticNodeId, core::meshtastic::kBroadcastAddr, pktId, *ch, text, false, txWire_,
-      sizeof(txWire_));
   if (wireLen == 0) return core::Error::InvalidArg;
 
   const core::Error err = radio_->transmit(txWire_, wireLen);
@@ -782,7 +1002,7 @@ core::Error MeshService::sendChannelMessage(uint8_t channelId, const char* text)
                                            rc.preambleLen, wireLen, rc.crcEnabled);
 
   core::MeshMessage msg{};
-  msg.protocol = core::MeshProtocol::Meshtastic;
+  msg.protocol = ch->protocol;
   msg.isChannel = true;
   msg.channelId = ch->id;
   msg.packetId = pktId;
@@ -804,25 +1024,33 @@ core::Error MeshService::sendDirectMessage(uint32_t peerNodeId, const char* text
   if (text == nullptr || text[0] == '\0') return core::Error::InvalidArg;
 
   core::MeshPeer* peer = upsertPeer(activeProtocol(), peerNodeId);
-  if (peer->protocol != core::MeshProtocol::Meshtastic) {
-    return core::Error::NotFound;  // MeshCore DM wired in Task 5
-  }
-
-  const uint32_t pktId = nextPacketId();
+  uint32_t pktId = 0;
   size_t wireLen = 0;
   bool usedPki = false;
-  if (peer->hasPubKey) {
-    const uint32_t extraNonce = esp_random();
-    wireLen = core::meshtastic::encodePkiTextPacket(id_.meshtasticNodeId, peerNodeId, pktId,
-                                                    extraNonce, id_.x25519Priv, peer->pubKey, text,
-                                                    true, txWire_, sizeof(txWire_));
-    usedPki = (wireLen > 0);
-  }
-  if (!usedPki) {
-    const core::MeshChannel* defCh = findChannelById(0);
-    if (defCh == nullptr) return core::Error::NotFound;
-    wireLen = core::meshtastic::encodeTextPacket(id_.meshtasticNodeId, peerNodeId, pktId, *defCh,
-                                                 text, true, txWire_, sizeof(txWire_));
+
+  if (peer->protocol == core::MeshProtocol::Meshtastic) {
+    pktId = nextPacketId();
+    if (peer->hasPubKey) {
+      const uint32_t extraNonce = esp_random();
+      wireLen = core::meshtastic::encodePkiTextPacket(id_.meshtasticNodeId, peerNodeId, pktId,
+                                                      extraNonce, id_.x25519Priv, peer->pubKey,
+                                                      text, true, txWire_, sizeof(txWire_));
+      usedPki = (wireLen > 0);
+    }
+    if (!usedPki) {
+      const core::MeshChannel* defCh = findChannelById(0);
+      if (defCh == nullptr) return core::Error::NotFound;
+      wireLen = core::meshtastic::encodeTextPacket(id_.meshtasticNodeId, peerNodeId, pktId, *defCh,
+                                                   text, true, txWire_, sizeof(txWire_));
+    }
+  } else {
+    if (!peer->hasPubKey) return core::Error::NotFound;
+    uint32_t expectedAck = 0;
+    wireLen = core::meshcore::encodeTxtMsgPacket(id_.ed25519Scalar, id_.ed25519Pub, peer->pubKey,
+                                                 currentEpochSec(), 0, text, txWire_,
+                                                 sizeof(txWire_), &expectedAck);
+    pktId = expectedAck;
+    usedPki = true;
   }
   if (wireLen == 0) return core::Error::InvalidArg;
 
@@ -834,7 +1062,7 @@ core::Error MeshService::sendDirectMessage(uint32_t peerNodeId, const char* text
                                            rc.preambleLen, wireLen, rc.crcEnabled);
 
   core::MeshMessage msg{};
-  msg.protocol = core::MeshProtocol::Meshtastic;
+  msg.protocol = peer->protocol;
   msg.isChannel = false;
   msg.peerNodeId = peerNodeId;
   msg.packetId = pktId;
@@ -854,8 +1082,23 @@ core::Error MeshService::sendDirectMessage(uint32_t peerNodeId, const char* text
 core::Error MeshService::sendAnnounce() {
   if (!initialized_ || radio_ == nullptr) return core::Error::NotInitialized;
   syncDefaultMeshtasticChannel();
-  if (activeProtocol() != core::MeshProtocol::Meshtastic) {
-    return core::Error::NotFound;  // MeshCore ADVERT wired in Task 5
+  if (activeProtocol() == core::MeshProtocol::MeshCore) {
+    bool hasPos = false;
+    int32_t latE7 = 0;
+    int32_t lonE7 = 0;
+    if (posProvider_ != nullptr) {
+      core::PositionSample ps{};
+      if (posProvider_(ps, posCtx_) && ps.valid) {
+        hasPos = true;
+        latE7 = ps.latE7;
+        lonE7 = ps.lonE7;
+      }
+    }
+    const size_t wireLen = core::meshcore::encodeAdvertPacket(
+        id_.ed25519Seed, id_.ed25519Pub, currentEpochSec(), core::meshcore::NodeRole::Chat,
+        bsp_->settings().nodeName, hasPos, latE7, lonE7, txWire_, sizeof(txWire_));
+    if (wireLen == 0) return core::Error::InvalidArg;
+    return radio_->transmit(txWire_, wireLen);
   }
   const core::MeshChannel* defCh = findChannelById(0);
   if (defCh == nullptr) return core::Error::NotFound;
@@ -917,6 +1160,17 @@ void MeshService::tick(uint32_t nowMs) {
     }
   }
 
+  if (pendingMcAck_.active && static_cast<int32_t>(nowMs - pendingMcAck_.sendAtMs) >= 0) {
+    pendingMcAck_.active = false;
+    if (radio_ != nullptr && !radio_->metrics().transmitting && !radio_->metrics().listenOnly) {
+      const size_t n =
+          core::meshcore::encodeAckPacket(pendingMcAck_.ackHash, txWire_, sizeof(txWire_));
+      if (n > 0) {
+        radio_->transmit(txWire_, n);
+      }
+    }
+  }
+
   // Debounce message & peer persistence to LittleFS (at most once every 5 s)
   if ((dirtyMessages_ || dirtyPeers_) && (nowMs - lastMsgSaveMs_) >= 5000U) {
     lastMsgSaveMs_ = nowMs;
@@ -970,7 +1224,7 @@ void MeshService::loadPeersFromFs() {
   if (!f) return;
   FileHeader hdr{};
   if (f.read(reinterpret_cast<uint8_t*>(&hdr), sizeof(hdr)) == sizeof(hdr) &&
-      hdr.magic == kStoreMagic && hdr.version == kStoreVersion && hdr.count <= kMaxPeers) {
+      hdr.magic == kStoreMagic && hdr.version == kPeersStoreVersion && hdr.count <= kMaxPeers) {
     peerCount_ = 0;
     for (uint16_t i = 0; i < hdr.count; ++i) {
       core::MeshPeer p{};
@@ -989,7 +1243,7 @@ void MeshService::savePeersToFs() {
   }
   File f = LittleFS.open(kPeersFile, "w");
   if (!f) return;
-  FileHeader hdr{kStoreMagic, kStoreVersion, static_cast<uint16_t>(peerCount_)};
+  FileHeader hdr{kStoreMagic, kPeersStoreVersion, static_cast<uint16_t>(peerCount_)};
   f.write(reinterpret_cast<const uint8_t*>(&hdr), sizeof(hdr));
   for (size_t i = 0; i < peerCount_; ++i) {
     f.write(reinterpret_cast<const uint8_t*>(&peers_[i]), sizeof(core::MeshPeer));

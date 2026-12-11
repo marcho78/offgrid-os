@@ -179,7 +179,7 @@ void logBootTelemetry() {
   }
   Serial.printf("GPS:      %s (%lu baud)\n", gDiag.gps.detected ? "OK" : "NO_NMEA",
                 static_cast<unsigned long>(gDiag.gps.baudRate));
-  Serial.println("[LilyOS] Shell + SX1262 + Meshtastic engine ready");
+  Serial.println("[LilyOS] Shell + SX1262 + Meshtastic & MeshCore engines ready");
   Serial.println("========================================");
 }
 

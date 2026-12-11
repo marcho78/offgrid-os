@@ -307,11 +307,10 @@ class ConversationScreen final : public IScreen {
       mgr_->showToast("LoRa radio is off", ToastTone::Warn);
     } else if (err == core::Error::BusBusy) {
       mgr_->showToast("Radio busy, retry", ToastTone::Info);
+    } else if (err == core::Error::NotFound && !thread_.isChannel) {
+      mgr_->showToast("Need peer ADVERT key first", ToastTone::Warn);
     } else if (err != core::Error::Ok) {
-      mgr_->showToast(thread_.protocol == core::MeshProtocol::MeshCore
-                          ? "MeshCore TX arrives in Task 5"
-                          : "Send failed",
-                      ToastTone::Alert);
+      mgr_->showToast("Send failed", ToastTone::Alert);
     } else {
       lv_textarea_set_text(composer_, "");
       updateCounter();

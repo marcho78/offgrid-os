@@ -4,6 +4,7 @@
 #include <cstdint>
 #include "lily/bsp/bsp.hpp"
 #include "lily/core/mesh_types.hpp"
+#include "lily/core/meshcore_codec.hpp"
 #include "lily/core/meshtastic_codec.hpp"
 #include "lily/core/result.hpp"
 #include "lily/radio/radio_service.hpp"
@@ -116,6 +117,12 @@ class MeshService {
     uint8_t channelId = 0;
   };
 
+  struct PendingMcAck {
+    bool active = false;
+    uint32_t sendAtMs = 0;
+    uint32_t ackHash = 0;
+  };
+
   void loadOrCreateIdentity();
   void ensureDefaultChannels();
   void loadChannelsFromFs();
@@ -126,6 +133,8 @@ class MeshService {
   void saveMessagesToFs();
 
   void handleMeshtasticRx(const radio::RadioPacket& pkt);
+  void handleMeshCoreRx(const radio::RadioPacket& pkt);
+  void scanTextForHashtagHints(const char* text, float rssiDbm);
   bool isDuplicate(uint32_t from, uint32_t id);
   void recordHeardHash(core::MeshProtocol proto, uint8_t hashByte, float rssiDbm);
   void suggestNameForHash(core::MeshProtocol proto, uint8_t hashByte, char out[24]) const;
@@ -159,6 +168,7 @@ class MeshService {
   size_t dedupHead_ = 0;
 
   PendingAck pendingAck_{};
+  PendingMcAck pendingMcAck_{};
   uint32_t pendingTxMsgSeq_ = 0;
   uint32_t packetIdCounter_ = 0;
   uint32_t revision_ = 1;
@@ -179,6 +189,7 @@ class MeshService {
   // Scratch buffers kept off loopTask stack
   uint8_t txWire_[255]{};
   core::meshtastic::DecodedPacket meshDecScratch_{};
+  core::meshcore::DecodedPacket mcDecScratch_{};
   bool initialized_ = false;
 };
 
