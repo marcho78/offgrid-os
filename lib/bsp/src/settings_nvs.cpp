@@ -19,19 +19,20 @@ core::Result<core::SettingsModel> SettingsNvs::load() {
     return core::Result<core::SettingsModel>::fail(core::Error::NotInitialized);
   }
   Preferences prefs;
-  if (!prefs.begin(kNvsNamespace, /*readOnly=*/true)) {
+  if (!prefs.begin(kNvsNamespace, /*readOnly=*/false)) {
     return core::Result<core::SettingsModel>::success(core::defaultSettings());
   }
 
   core::SettingsModel raw{};
-  const size_t len = prefs.getBytesLength(kCfgKey);
-  if (len == sizeof(core::SettingsModel)) {
+  if (prefs.isKey(kCfgKey) && prefs.getBytesLength(kCfgKey) == sizeof(core::SettingsModel)) {
     prefs.getBytes(kCfgKey, &raw, sizeof(core::SettingsModel));
     prefs.end();
     return core::Result<core::SettingsModel>::success(core::sanitizeSettings(raw));
   }
+  const core::SettingsModel defaults = core::defaultSettings();
+  prefs.putBytes(kCfgKey, &defaults, sizeof(core::SettingsModel));
   prefs.end();
-  return core::Result<core::SettingsModel>::success(core::defaultSettings());
+  return core::Result<core::SettingsModel>::success(defaults);
 }
 
 core::Error SettingsNvs::save(const core::SettingsModel& model) {

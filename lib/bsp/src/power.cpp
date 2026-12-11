@@ -20,7 +20,7 @@ void BoardPower::initBatteryAdc() {
     return;
   }
   analogReadResolution(12);
-  analogSetPinAttenuation(pins::kBatAdc, ADC_11db);
+  analogSetAttenuation(ADC_11db);
   adcInitialized_ = true;
 }
 

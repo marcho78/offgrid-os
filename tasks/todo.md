@@ -165,14 +165,14 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Implement the LilyOS-styled (`#0A0E10` / `#151B1E` / `#5AD7F0`) 320×240 BSP Bring-Up Self-Test screen in `src/main.cpp`, flash it to the connected T-Deck Plus on `/dev/ttyACM0`, capture USB-CDC boot logs, and verify every peripheral interactively with the user (display orientation & backlight, touch crosshair, keyboard echo + hex + backlight toggle, exact trackball directional GPIO polarity, MicroSD free space, battery mV/%, I²C devices, SX1262 probe, GPS baud auto-detect).
 
 **Acceptance criteria:**
-- [ ] Firmware flashes cleanly to `/dev/ttyACM0` and boots upright in 320×240 landscape on both USB and battery
-- [ ] USB-CDC serial log confirms PSRAM (8 MB), I²C devices (`0x55`, GT911, `0x40`), MicroSD FAT32 mount + capacity, LittleFS mount, SX1262 SPI probe, and GPS UART detection
-- [ ] Interactive touch crosshair, keyboard echo/backlight, and trackball direction/click/hold verified on physical hardware (and any axis/polarity correction committed cleanly)
+- [x] Firmware flashes cleanly to `/dev/ttyACM0` and boots upright in 320×240 landscape on both USB and battery
+- [x] USB-CDC serial log confirms PSRAM (8 MB), I²C devices (`0x55`, GT911, `0x40`), MicroSD FAT32 mount + capacity, LittleFS mount, SX1262 SPI probe, and GPS UART detection
+- [x] Interactive touch crosshair, keyboard echo/backlight, and trackball direction/click/hold verified on physical hardware (and any axis/polarity correction committed cleanly)
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
-- [ ] Manual check: Capture serial log + confirm display, touch, keyboard, trackball, MicroSD, and battery on physical T-Deck Plus
+- [x] Tests pass: `pio test -e native`
+- [x] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
+- [x] Manual check: Capture serial log + confirm display, touch, keyboard, trackball, MicroSD, and battery on physical T-Deck Plus
 
 **Dependencies:** Task 6
 
@@ -185,7 +185,7 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 ---
 
 ## Checkpoint 2: `bsp` Complete & Hardware Verified
-- [ ] All native unit tests pass (`pio test -e native`)
-- [ ] Target firmware builds cleanly (`pio run -e tdeck_plus`)
-- [ ] Live hardware verification confirmed on T-Deck Plus
-- [ ] All tasks committed atomically to `main`; ready to draft `SPEC-ui-kit.md`
+- [x] All native unit tests pass (`pio test -e native`)
+- [x] Target firmware builds cleanly (`pio run -e tdeck_plus`)
+- [x] Live hardware verification confirmed on T-Deck Plus
+- [x] All tasks committed atomically to `main`; ready to draft `SPEC-ui-kit.md`

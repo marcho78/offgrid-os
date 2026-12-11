@@ -25,7 +25,9 @@ struct StorageStats {
 class Storage {
  public:
   core::Error init(SpiBus& spiBus);
-  core::Error mountSd();
+  core::Error mountSd(bool formatIfNoFat = false);
+  core::Error ensureAppsDir();
+  core::Error verifySdReadWrite();
   void unmountSd();
   StorageStats stats();
 
