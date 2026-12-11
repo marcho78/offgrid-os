@@ -9,12 +9,12 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Using red-green-refactor TDD, implement portable navigation stack state (`screen_stack.hpp` with per-level focus index save/restore, duplicate-top guard, home reset) and universal search matcher (`search_index.hpp` with case-insensitive prefix > substring ranking across apps, settings, and actions).
 
 **Acceptance criteria:**
-- [ ] `ScreenStack` tracks push/pop depth up to capacity, restores saved focus indices on pop, guards against duplicate consecutive screens, and supports `goHome()`
-- [ ] `SearchIndex` matches case-insensitively across title & keywords, ranks prefix matches ahead of substring matches, and handles empty/no-match queries cleanly
-- [ ] `pio test -e native` passes all existing + new test suites with zero warnings
+- [x] `ScreenStack` tracks push/pop depth up to capacity, restores saved focus indices on pop, guards against duplicate consecutive screens, and supports `goHome()`
+- [x] `SearchIndex` matches case-insensitively across title & keywords, ranks prefix matches ahead of substring matches, and handles empty/no-match queries cleanly
+- [x] `pio test -e native` passes all existing + new test suites with zero warnings
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
+- [x] Tests pass: `pio test -e native`
 
 **Dependencies:** None
 
