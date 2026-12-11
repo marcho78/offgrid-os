@@ -1,80 +1,78 @@
-# Task List: `audio-input` (Module 6)
+# Task List: `connectivity` (Module 7)
 
 Commit discipline: **Implement → Test → Verify → Commit on `main` → Next task.**
+Priority order: **Wi-Fi & Bluetooth first (Tasks 1–2), then Offline Map Downloader (Task 3), then Files/Notes/Settings (Task 4).**
 
 ---
 
-## Task 1: Portable Audio Synth, Volume Curve, Quiet Hours & WAV Codec (TDD)
+## Task 1: Portable Connectivity Core Types, HID Map, Map Plan & Path Helpers (TDD)
 
-**Description:** Using red-green-refactor TDD, create pure C++17 `audio_synth.hpp` in `lib/core` with `AudioConfig`, perceptual logarithmic volume curve, overnight-safe `isInQuietHours`, multi-note enveloped 16 kHz PCM `ToneSynthesizer`, standard RIFF PCM WAV header parser/writer, and live VU meter helper.
+**Description:** Create pure C++17 `lib/core/include/lily/core/connectivity_types.hpp` and comprehensive native unit tests `test/test_connectivity/test_connectivity.cpp`.
 
 **Acceptance criteria:**
-- [x] `test_audio_synth` verifies `AudioConfig` defaults/sanitization, monotonic log volume curve (`0%` = 0, `100%` = 32767), `isInQuietHours` overnight wrap (`22:00–07:00`), enveloped tone generation for all Message/Channel/System tones (non-zero peak, clean zero decay), WAV header roundtrip + corrupt-header rejection, and VU level calculation
-- [x] `pio test -e native` passes all tests cleanly with zero warnings (`-Wall -Wextra -Werror`)
+- [ ] `WifiConfig` NVS defaults, upsert (up to 4 saved SSIDs), forget, and sanitization tested
+- [ ] `asciiToHidReport` maps lowercase, uppercase, shifted symbols, digits, Enter/BS/Tab/Esc, and trackball arrows accurately
+- [ ] `estimateMapDownload`, `parseNominatimLatLon`, `parseLatLonInput`, and `applyDarkStreetFilterRgb565` verified
+- [ ] Safe file/note path helpers (`sanitizeNoteFilename`, `joinSafePath`, `isTextViewableExt`) reject traversal (`..`) and handle edge cases
+- [ ] `pio test -e native` passes all tests cleanly under `-Wall -Wextra -Werror`
 
 **Verification:**
-- [x] Tests pass: `pio test -e native` (test_audio_synth 4/4 passed)
-
-**Files likely touched:**
-- `lib/core/include/lily/core/audio_synth.hpp`
-- `test/test_audio_synth/test_audio_synth.cpp`
+- [ ] Tests pass: `pio test -e native`
 
 ---
 
-## Task 2: `AudioService` Runtime (`MAX98357A` I2S0 + On-Demand `ES7210` Mic) & Shell Hooks
+## Task 2: Live Wi-Fi (+ NTP) & Bluetooth 5 (BLE Scanner + BLE HID Keyboard) — Hardware Verify FIRST
 
-**Description:** Create `lib/audio_input` (`library.json`, `audio_service.hpp`, `audio_service.cpp`) with Core 0 FreeRTOS I2S0 playback task, lock-minimal SD WAV streaming, on-demand `ES7210` I²C `0x40` + I2S1 WAV voice memo recorder, NVS `"audio_v1"` persistence; add `ScreenId::VoiceMemos`, `ShellHooks::onSilentChanged`, and `ShellHooks::onKeyPressed`.
+**Description:** Implement `WifiService` & `BleService` in `lib/connectivity`, wire `ShellHooks` & Quick Controls pills, build `WifiScreen` & `BluetoothScreen`, wire into `src/main.cpp`, and verify real Wi-Fi & Bluetooth live on T-Deck Plus before moving to Task 3.
 
 **Acceptance criteria:**
-- [x] `AudioService` compiles cleanly on ESP32-S3 with ESP-IDF `driver/i2s_std.h` (`I2S0` TX + on-demand `I2S1` RX), never blocks LVGL, and enforces `SpiGuard`/`I2cGuard` discipline
-- [x] Quick Controls Silent toggle and physical keystroke hook invoke `ShellHooks` cleanly
-- [x] `pio test -e native` and `pio run -e tdeck_plus` pass cleanly with zero warnings in project code
+- [ ] Wi-Fi & BLE stay OFF at boot (zero RAM overhead until enabled)
+- [ ] Wi-Fi scans nearby 2.4 GHz networks asynchronously, connects with password/saved NVS creds, shows IP/RSSI, and syncs NTP UTC time into status bar clock when GPS has no time lock
+- [ ] Bluetooth 5 runs non-blocking BLE scan AND real BLE HID Wireless Keyboard (`0x1812`) forwarding physical T-Deck keystrokes + trackball arrows to paired host, cleanly tearing down when turned OFF
+- [ ] `pio test -e native` and `pio run -e tdeck_plus` pass with zero project warnings
+- [ ] Hardware verified on T-Deck Plus (`/dev/ttyACM0`): Wi-Fi connect/NTP + BLE scan/HID keyboard + `LoopStackMinFree >= 7.5 KB`
 
 **Verification:**
-- [x] Tests pass: `pio test -e native` (69/69 passed)
-- [x] Build succeeds: `pio run -e tdeck_plus` (RAM 11.9%, Flash 17.0%, zero project warnings)
-
-**Files likely touched:**
-- `platformio.ini`
-- `lib/core/include/lily/core/screen_stack.hpp`
-- `lib/ui_kit/include/lily/ui/screen.hpp`
-- `lib/ui_kit/src/overlays.cpp`
-- `lib/ui_kit/src/screen.cpp`
-- `lib/audio_input/library.json`
-- `lib/audio_input/include/lily/audio/audio_service.hpp`
-- `lib/audio_input/src/audio_service.cpp`
+- [ ] Tests pass: `pio test -e native`
+- [ ] Flash & verify: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
+- [ ] Manual check: Wi-Fi & Bluetooth verified live on T-Deck Plus
 
 ---
 
-## Task 3: `Sound`, `Voice Memos` & `Keyboard & trackball` UI Screens + Hardware Verification
+## Task 3: On-Device Wi-Fi Offline Map Region Downloader & Live Style Switcher
 
-**Description:** Implement pixel-accurate `SoundScreen` (`08_sound.html`), `VoiceMemosScreen`, and `KeyboardTrackballScreen` (`11_keyboard_trackball.html`); wire `AudioService` into `src/main.cpp` (incoming mesh alerts, key clicks, Quick Controls Silent, GPS quiet hours); flash and verify live audio & input hardware on T-Deck Plus.
+**Description:** Implement Core 0 `MapDownloadService` (Esri JPEG tiles + Nominatim city search + scoped `SpiGuard` SD writes), `MapDownloaderScreen`, and live style switcher (`Dark | Street | Topo | Sat`) + RGB565 dark-street filter in `GpsMapScreen` / `MapTileCache`.
 
 **Acceptance criteria:**
-- [x] `Sound` screen matches `08_sound.html` with live `VerticalVolumePill`, live-preview Message/Channel tones, Key clicks, Quiet hours, `Play test tone`, and `Memos` button
-- [x] `Voice Memos` probes `ES7210`, shows live VU meter, records/plays/deletes `/memos/*.wav` cleanly
-- [x] `Keyboard & trackball` matches `11_keyboard_trackball.html` with live key tester (keycap + hex code), live ESP32-C3 backlight slider & timeout, typing switches, and live trackball speed/accel/hold persisted in NVS
-- [x] Boot telemetry on `/dev/ttyACM0` verifies `MAX98357A=OK`, `ES7210` probe status, `LoopStackMinFree >= 7.5 KB`, and zero crashes
+- [ ] Downloads any chosen region (GPS / preset / city search / `lat,lon`) directly over Wi-Fi to MicroSD `/maps/<style>/z/x/y.jpg` without freezing LVGL or LoRa
+- [ ] Existing `/maps/dark/` tiles remain 100% compatible; live style switching works on `GpsMapScreen`
+- [ ] Progress bar, tile count, KB/s, Cancel, and Clear Style work cleanly
 
 **Verification:**
-- [x] Tests pass: `pio test -e native` (69/69 passed)
-- [x] Flash & run: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0` (zero project warnings)
-- [x] Manual check: Live speaker tone, key clicks, mic memo, and keyboard/trackball tuning verified on T-Deck Plus
-
-**Files likely touched:**
-- `lib/audio_input/include/lily/audio/audio_screens.hpp`
-- `lib/audio_input/src/audio_screens.cpp`
-- `lib/ui_kit/include/lily/ui/lvgl_bridge.hpp`
-- `lib/ui_kit/src/lvgl_bridge.cpp`
-- `lib/ui_kit/src/components.cpp`
-- `src/main.cpp`
-- `CAPABILITY-MAP.md`
-- `tasks/todo.md`
+- [ ] Tests pass: `pio test -e native`
+- [ ] Flash & verify: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
 
 ---
 
-## Checkpoint: `audio-input` Complete & Verified on Hardware
-- [x] All native unit tests pass (`pio test -e native`)
-- [x] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
-- [x] MAX98357A speaker audio, ES7210 voice memos, `Sound`, and `Keyboard & trackball` verified on T-Deck Plus
-- [x] All tasks committed atomically to `main`; ready to spec `connectivity`
+## Task 4: MicroSD `Files`, `Notes` & Remaining Settings (`Node Identity`, `Battery`, `Storage`, `About`)
+
+**Description:** Build full MicroSD `Files` browser (text viewer + `.wav` audio playback + delete), offline `Notes` editor (`/notes/*.txt` + LittleFS fallback), editable `Node Identity`, live `Battery`, `Storage`, and updated `About` & `Settings` overview.
+
+**Acceptance criteria:**
+- [ ] `Files` browses SD folders, plays `.wav` via `AudioService`, views text/code files, and deletes safely
+- [ ] `Notes` creates, edits, saves, reopens, and deletes `.txt` notes on SD (LittleFS fallback)
+- [ ] `Node Identity` edits node name live in `SettingsModel` + `MeshService`, displays `!nodeId` & Ed25519 key, and broadcasts advert
+- [ ] `Battery`, `Storage`, `About`, and `SettingsOverviewScreen` display live data with `LoopStackMinFree >= 7.5 KB`
+
+**Verification:**
+- [ ] Tests pass: `pio test -e native`
+- [ ] Flash & verify: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
+- [ ] Manual check: All connectivity, map downloader, files, notes, and settings verified on T-Deck Plus
+
+---
+
+## Checkpoint: `connectivity` Complete & Verified on Hardware
+- [ ] All native unit tests pass (`pio test -e native`)
+- [ ] Target firmware builds cleanly with zero warnings (`pio run -e tdeck_plus`)
+- [ ] Wi-Fi, NTP, BLE 5 + HID keyboard, Offline Map Downloader, Files, Notes, and full Settings verified on T-Deck Plus
+- [ ] All tasks committed atomically to `main`; ready to spec `lua-apps`
