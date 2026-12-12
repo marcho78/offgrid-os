@@ -261,6 +261,22 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 .map-pop-title{font-size:15px;font-weight:700;color:#F8FAFC}
 .map-pop-sub{font-size:12px;color:#94A3B8;margin-top:2px}
 
+/* Phase 3: Lua Studio & SD File Manager */
+.studio-shell{display:grid;grid-template-columns:255px minmax(0,1fr);gap:14px;min-height:520px}
+.studio-list{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--border);border-radius:var(--r-lg);overflow:hidden}
+.studio-list-hdr{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:10px 12px;border-bottom:1px solid var(--border)}
+.studio-apps{flex:1;overflow-y:auto;padding:6px;max-height:560px}
+.studio-ed{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--border);border-radius:var(--r-lg);overflow:hidden;min-width:0}
+.studio-ed-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid var(--border);background:var(--bg-elev)}
+.code-area{width:100%;flex:1;min-height:330px;padding:14px 16px;border:0;outline:none;resize:vertical;background:#070B14;color:#E2E8F0;font-family:var(--mono);font-size:13px;line-height:1.55;tab-size:2;white-space:pre;overflow:auto}
+[data-theme="light"] .code-area{background:#F8FAFC;color:#0F172A}
+.studio-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;border-top:1px solid var(--border);background:var(--bg-elev);font-size:12px;color:var(--text-2);flex-wrap:wrap}
+.lua-console{border-top:1px solid var(--border);background:#05080F;color:#94A3B8;padding:10px 14px;font-family:var(--mono);font-size:12px;max-height:130px;overflow-y:auto;white-space:pre-wrap}
+[data-theme="light"] .lua-console{background:#F1F5F9;color:#334155}
+.fs-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.fs-pathbar{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--card);border:1px solid var(--border);border-radius:var(--r-md);margin-bottom:12px;flex-wrap:wrap}
+.modal-lg{max-width:680px}
+
 /* Modal / Bottom Sheet */
 .modal-bg{position:fixed;inset:0;z-index:50;background:rgba(2,6,23,.62);backdrop-filter:blur(6px);display:none;align-items:center;justify-content:center;padding:16px}
 .modal-bg.open{display:flex}
@@ -304,6 +320,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
   .chat-shell:not(.in-thread) .chat-main{display:none}
   .chat-back{display:inline-flex}
   .map-stage{height:calc(100dvh - 178px);min-height:400px}
+  .studio-shell{grid-template-columns:1fr}
+  .studio-apps{max-height:220px}
   .save-dock{bottom:calc(72px + var(--sab))}
   .toast{bottom:calc(78px + var(--sab))}
   .modal-bg{align-items:flex-end;padding:0}
@@ -349,6 +367,14 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
       <button class="nav-btn" data-tab="mirror">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>
         Screen Mirror
+      </button>
+      <button class="nav-btn" data-tab="studio">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+        Lua Studio
+      </button>
+      <button class="nav-btn" data-tab="files">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+        Files &amp; Notes
       </button>
       <button class="nav-btn" data-tab="radio">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.4M19.1 4.9c3.9 3.9 3.9 10.3 0 14.2M16.2 7.8c2.3 2.3 2.3 6.1 0 8.4"/><circle cx="12" cy="12" r="2"/></svg>
@@ -397,11 +423,13 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
     </header>
 
     <main class="content">
-      <!-- Mobile-only sub-navigation for Device tabs (Radio / Network / Settings) -->
+      <!-- Mobile-only sub-navigation for Device tabs -->
       <div class="mob-subnav" id="mobDeviceSub" role="tablist" aria-label="Device configuration sections">
-        <button data-devtab="radio" onclick="setTab('radio')">Radio &amp; RF</button>
-        <button data-devtab="network" onclick="setTab('network')">Connectivity</button>
+        <button data-devtab="radio" onclick="setTab('radio')">Radio</button>
+        <button data-devtab="network" onclick="setTab('network')">Network</button>
         <button data-devtab="settings" onclick="setTab('settings')">Settings</button>
+        <button data-devtab="studio" onclick="setTab('studio')">Lua Studio</button>
+        <button data-devtab="files" onclick="setTab('files')">Files</button>
       </div>
 
       <!-- TAB 1: OVERVIEW -->
@@ -1108,11 +1136,32 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           </div>
         </div>
 
+        <div class="sec-label">Backup &amp; Restore</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">Export Full Configuration Backup</div>
+              <div class="row-sub">Downloads JSON with device settings, all 3 LoRa radio profiles, GPS, audio, BLE, and Web Console preferences (passwords omitted)</div>
+            </div>
+            <button class="btn btn-primary btn-sm" onclick="downloadBackup()">Export JSON</button>
+          </div>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">Restore Configuration Backup</div>
+              <div class="row-sub">Import a previously exported Off Grid OS backup file to restore all settings to NVS</div>
+            </div>
+            <div>
+              <input type="file" id="backupFileIn" accept=".json,application/json" style="display:none" onchange="handleBackupFile(this)">
+              <button class="btn btn-sm" onclick="$('backupFileIn').click()">Restore JSON...</button>
+            </div>
+          </div>
+        </div>
+
         <div class="sec-label">About Off Grid OS</div>
         <div class="group">
           <div class="row">
             <div class="row-info"><div class="row-title">Off Grid OS v0.8.0</div><div class="row-sub">Built by Devsec AI · LILYGO T-Deck Plus (ESP32-S3)</div></div>
-            <span class="tag accent">Phase 2 Console</span>
+            <span class="tag accent">Full Console</span>
           </div>
           <div class="row">
             <div class="row-info"><div class="row-title">X · @devsec_ai</div><div class="row-sub">https://x.com/devsec_ai</div></div>
@@ -1123,6 +1172,89 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <a class="btn btn-sm" href="https://offgrid.devsecai.sh" target="_blank" rel="noopener">Open</a>
           </div>
         </div>
+      </section>
+
+      <!-- TAB 5: LUA APP STUDIO -->
+      <section class="tab-pane" id="tab-studio">
+        <div class="studio-shell">
+          <div class="studio-list">
+            <div class="studio-list-hdr">
+              <span style="font-size:13.5px;font-weight:700">Lua Apps</span>
+              <div style="display:flex;gap:5px">
+                <button class="btn btn-primary btn-sm" onclick="openNewLuaModal()">+ New</button>
+                <button class="btn btn-sm" onclick="luaInstallStarters()" title="Install missing built-in starter apps">Starters</button>
+              </div>
+            </div>
+            <div class="studio-apps" id="luaAppList"></div>
+          </div>
+
+          <div class="studio-ed">
+            <div class="studio-ed-hdr">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <strong id="luaEdTitle">Select an app</strong>
+                <div class="seg-bar" id="luaFileSeg">
+                  <button class="seg-opt active" data-lf="main.lua" onclick="switchLuaFile('main.lua')">main.lua</button>
+                  <button class="seg-opt" data-lf="manifest.json" onclick="switchLuaFile('manifest.json')">manifest.json</button>
+                </div>
+                <span class="tag warn" id="luaDirtyTag" style="display:none">Unsaved</span>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button class="btn btn-sm" onclick="saveLuaFile(false)">Save</button>
+                <button class="btn btn-primary btn-sm" onclick="saveAndRunLua()">Save &amp; Run</button>
+                <button class="btn btn-sm" id="luaMirrorBtn" style="display:none" onclick="setTab('mirror')">View Mirror</button>
+                <button class="btn btn-sm btn-danger" id="luaStopBtn" style="display:none" onclick="luaStopApp()">Stop</button>
+                <button class="btn btn-sm btn-danger" id="luaDelBtn" style="display:none" onclick="luaDeleteApp()">Delete</button>
+              </div>
+            </div>
+            <textarea class="code-area" id="luaCode" spellcheck="false" placeholder="Select a Lua app on the left or click + New to create one..."></textarea>
+            <div class="studio-foot">
+              <span class="num" id="luaEdStats">0 lines · 0 B</span>
+              <span class="num" id="luaVmStats">VM idle</span>
+            </div>
+            <div class="lua-console" id="luaConsole">Lua console output will appear here when an app runs on the T-Deck.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: SD & FLASH FILES & NOTES MANAGER -->
+      <section class="tab-pane" id="tab-files">
+        <div class="fs-toolbar">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <div class="seg-bar" id="fsRootSeg">
+              <button class="seg-opt active" data-fs="sd" onclick="setFsRoot('sd')">MicroSD</button>
+              <button class="seg-opt" data-fs="lfs" onclick="setFsRoot('lfs')">Flash</button>
+            </div>
+            <div class="chip-row">
+              <button class="chip" onclick="loadFsDir('/')">/</button>
+              <button class="chip" onclick="loadFsDir('/notes')">/notes</button>
+              <button class="chip" onclick="loadFsDir('/apps')">/apps</button>
+              <button class="chip" onclick="loadFsDir('/memos')">/memos</button>
+              <button class="chip" onclick="loadFsDir('/maps')">/maps</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn btn-primary btn-sm" onclick="openNewNoteModal()">+ New Note</button>
+            <button class="btn btn-sm" onclick="createFsFolder()">+ Folder</button>
+            <input type="file" id="fsUploadIn" style="display:none" onchange="uploadFsFile(this)">
+            <button class="btn btn-sm" onclick="$('fsUploadIn').click()">Upload</button>
+          </div>
+        </div>
+
+        <div class="fs-pathbar">
+          <button class="btn btn-sm" id="fsUpBtn" onclick="fsGoUp()">↑ Up</button>
+          <span class="mono" id="fsCurPath" style="font-weight:700;flex:1">/</span>
+          <button class="btn btn-sm btn-ghost" onclick="loadFsDir(fsPath)">Refresh</button>
+        </div>
+
+        <div id="fsAudioWrap" class="card" style="display:none;margin-bottom:12px;padding:12px 16px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px">
+            <strong class="mono" id="fsAudioTitle">Audio</strong>
+            <button class="btn btn-sm btn-ghost" onclick="closeFsAudio()">Close</button>
+          </div>
+          <audio id="fsAudioPlayer" controls style="width:100%"></audio>
+        </div>
+
+        <div class="group" id="fsList"></div>
       </section>
     </main>
   </div>
@@ -1166,6 +1298,49 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
   </div>
 </div>
 
+<!-- New Lua App Modal -->
+<div class="modal-bg" id="newLuaModal" onclick="if(event.target===this)$('newLuaModal').classList.remove('open')">
+  <div class="modal" role="dialog" aria-modal="true">
+    <h3>Create New Lua App</h3>
+    <p>Scaffolds manifest.json and main.lua in /apps/&lt;slug&gt;/</p>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <input class="input" id="nlName" maxlength="32" placeholder="App Name (e.g. Field Beacon)" oninput="syncNewLuaSlug()">
+      <input class="input mono" id="nlSlug" maxlength="24" placeholder="slug (lowercase, e.g. field_beacon)">
+      <select class="select" id="nlTpl">
+        <option value="ui">Native M3 UI App (Buttons, Rows, Telemetry)</option>
+        <option value="canvas">2D RGB565 Canvas App (Graphics / Game)</option>
+      </select>
+      <div>
+        <div class="row-sub" style="margin-bottom:6px">Permissions</div>
+        <div class="chip-row" id="nlPermRow">
+          <button type="button" class="chip" data-perm="radio" onclick="this.classList.toggle('active')">Radio</button>
+          <button type="button" class="chip" data-perm="mesh" onclick="this.classList.toggle('active')">Mesh</button>
+          <button type="button" class="chip" data-perm="gps" onclick="this.classList.toggle('active')">GPS</button>
+          <button type="button" class="chip" data-perm="audio" onclick="this.classList.toggle('active')">Audio</button>
+          <button type="button" class="chip" data-perm="fs" onclick="this.classList.toggle('active')">Storage</button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" onclick="$('newLuaModal').classList.remove('open')">Cancel</button>
+      <button class="btn btn-primary" onclick="createNewLuaApp()">Create App</button>
+    </div>
+  </div>
+</div>
+
+<!-- File / Note Editor Modal -->
+<div class="modal-bg" id="fileEditModal" onclick="if(event.target===this)$('fileEditModal').classList.remove('open')">
+  <div class="modal modal-lg" role="dialog" aria-modal="true">
+    <h3 id="feTitle">Edit File</h3>
+    <p class="mono" id="fePath">/notes/note.txt</p>
+    <textarea class="code-area" id="feBody" style="min-height:280px;border:1px solid var(--border);border-radius:12px" spellcheck="true"></textarea>
+    <div class="modal-actions">
+      <button class="btn" onclick="$('fileEditModal').classList.remove('open')">Cancel</button>
+      <button class="btn btn-primary" onclick="saveFsModalFile()">Save File</button>
+    </div>
+  </div>
+</div>
+
 <!-- PIN Unlock Gate -->
 <div class="pin-gate" id="pinGate">
   <div class="pin-box">
@@ -1189,8 +1364,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 <script>
 const $=id=>document.getElementById(id);
 let S=null, META=null, M=null, meshRev=0, meshSub='chat', selThread=null, addChProto=1, addChHashtag=true, lastDeviceTab='settings', activeTab='overview', radioDirty=false, radioStagedProf=1, gpsMask=15, wifiTargetSsid='', pinBuf='', authTok=sessionStorage.getItem('og_tok')||'';
-const TAB_TITLES={overview:'Overview',mesh:'Mesh & Chat',map:'Off-Grid Map',mirror:'Screen Mirror',radio:'Radio & RF',network:'Connectivity',settings:'Settings'};
-const DEV_TABS=['radio','network','settings'];
+const TAB_TITLES={overview:'Overview',mesh:'Mesh & Chat',map:'Off-Grid Map',mirror:'Screen Mirror',studio:'Lua Studio',files:'Files & Notes',radio:'Radio & RF',network:'Connectivity',settings:'Settings'};
+const DEV_TABS=['radio','network','settings','studio','files'];
 let mirEnabled=true, mirSeq=0, mirLoopRunning=false, mirTimer=null, mirKbArmed=false, mirFrames=0, mirFpsTs=performance.now(), mirFps=0, mirLastBytes=0;
 
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -1227,6 +1402,8 @@ function setTab(tab){
   document.querySelectorAll('#mobDeviceSub [data-devtab]').forEach(b=>b.classList.toggle('active',b.dataset.devtab===tab));
   if(tab==='mesh')loadMeshState(false);
   if(tab==='map'){initMapView();loadMapMeta(false);}
+  if(tab==='studio')loadLuaApps();
+  if(tab==='files')loadFsDir(fsPath);
   if(tab==='radio')loadPackets();
   if(tab==='network')loadWifiScan();
   if(tab==='mirror'){startMirrorLoop(true);}else{stopMirrorLoop();setKbArmed(false);}
@@ -2592,11 +2769,379 @@ function locatePeerOnMap(lat,lon,nodeId){
   },80);
 }
 
+// ============================================================================
+// Phase 3: Lua App Studio, SD/LittleFS File Manager & Config Backup/Restore
+// ============================================================================
+let LUA_DATA=null, luaSlug='', luaFile='main.lua', luaDirty=false;
+let fsRoot='sd', fsPath='/', feTargetPath='';
+
+function updateLuaStats(){
+  const v=$('luaCode').value||'';
+  const lines=v?v.split('\n').length:0;
+  $('luaEdStats').textContent=`${lines} lines · ${v.length} B`;
+  $('luaDirtyTag').style.display=luaDirty?'inline-flex':'none';
+}
+$('luaCode').addEventListener('input',()=>{luaDirty=true;updateLuaStats();});
+$('luaCode').addEventListener('keydown',e=>{
+  if(e.key==='Tab'){
+    e.preventDefault();
+    const ta=$('luaCode'), s=ta.selectionStart, en=ta.selectionEnd;
+    ta.value=ta.value.substring(0,s)+'  '+ta.value.substring(en);
+    ta.selectionStart=ta.selectionEnd=s+2;
+    luaDirty=true;updateLuaStats();
+  }else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){
+    e.preventDefault();saveLuaFile(false);
+  }
+});
+
+async function loadLuaApps(){
+  try{
+    LUA_DATA=await api('/api/v1/lua/apps');
+    renderLuaStudio();
+    if(!luaSlug&&LUA_DATA.apps&&LUA_DATA.apps.length){
+      selectLuaApp(LUA_DATA.apps[0].slug);
+    }
+  }catch(e){if(e.message!=='PIN required')toast(e.message,'err');}
+}
+
+function renderLuaStudio(){
+  if(!LUA_DATA)return;
+  const list=$('luaAppList');
+  if(!LUA_DATA.apps||!LUA_DATA.apps.length){
+    list.innerHTML='<div class="row-sub" style="padding:14px">No Lua apps installed yet. Click <strong>+ New</strong> or <strong>Starters</strong>.</div>';
+  }else{
+    list.innerHTML=LUA_DATA.apps.map(a=>{
+      const act=a.slug===luaSlug;
+      const run=LUA_DATA.running&&LUA_DATA.activeSlug===a.slug;
+      return `<button class="thread-item ${act?'active':''}" onclick="selectLuaApp('${esc(a.slug)}')">
+        <div class="thread-av">${run?'▶':esc((a.name||a.slug).slice(0,2).toUpperCase())}</div>
+        <div class="thread-body">
+          <div class="thread-top">
+            <span class="thread-name">${esc(a.name)}</span>
+            <span class="tag ${run?'ok':''}" style="font-size:10.5px;padding:1px 6px">${run?'RUN':a.storage.toUpperCase()}</span>
+          </div>
+          <div class="thread-prev mono">${esc(a.slug)} · v${esc(a.version)}</div>
+        </div>
+      </button>`;
+    }).join('');
+  }
+  $('luaStopBtn').style.display=LUA_DATA.running?'inline-flex':'none';
+  $('luaMirrorBtn').style.display=LUA_DATA.running?'inline-flex':'none';
+  $('luaDelBtn').style.display=luaSlug?'inline-flex':'none';
+  $('luaVmStats').textContent=LUA_DATA.running
+    ?`Running ${LUA_DATA.activeSlug} · ${(LUA_DATA.luaUsedB/1024).toFixed(1)} / ${(LUA_DATA.luaLimitB/1024).toFixed(0)} KB`
+    :(LUA_DATA.hasFault?`Fault in ${LUA_DATA.activeSlug}`:'VM idle');
+  const lines=[];
+  if(LUA_DATA.hasFault&&LUA_DATA.fault)lines.push('[FAULT] '+LUA_DATA.fault);
+  if(LUA_DATA.logs&&LUA_DATA.logs.length)lines.push(...LUA_DATA.logs);
+  $('luaConsole').textContent=lines.length?lines.join('\n'):'Lua console output will appear here when an app runs on the T-Deck.';
+}
+
+async function selectLuaApp(slug){
+  if(luaDirty&&slug!==luaSlug&&!confirm('Discard unsaved edits to '+luaSlug+'/'+luaFile+'?'))return;
+  luaSlug=slug;
+  const app=LUA_DATA&&LUA_DATA.apps?LUA_DATA.apps.find(a=>a.slug===slug):null;
+  $('luaEdTitle').textContent=app?`${app.name} (${slug})`:slug;
+  renderLuaStudio();
+  await loadLuaFileContent(slug,luaFile);
+}
+async function switchLuaFile(file){
+  if(luaDirty&&file!==luaFile&&!confirm('Discard unsaved edits to '+luaFile+'?'))return;
+  luaFile=file;
+  document.querySelectorAll('#luaFileSeg .seg-opt').forEach(b=>b.classList.toggle('active',b.dataset.lf===file));
+  if(luaSlug)await loadLuaFileContent(luaSlug,file);
+}
+async function loadLuaFileContent(slug,file){
+  try{
+    const hdrs={};if(authTok)hdrs['X-OffGrid-Token']=authTok;
+    const r=await fetch(`/api/v1/lua/file?slug=${encodeURIComponent(slug)}&file=${encodeURIComponent(file)}`,{headers:hdrs,credentials:'same-origin'});
+    if(r.status===401){showPinGate(true);return;}
+    if(!r.ok)throw new Error('Could not load '+file);
+    $('luaCode').value=await r.text();
+    luaDirty=false;updateLuaStats();
+  }catch(e){$('luaCode').value='';luaDirty=false;updateLuaStats();toast(e.message,'err');}
+}
+async function saveLuaFile(silent=false){
+  if(!luaSlug){toast('Select or create a Lua app first','err');return false;}
+  try{
+    const hdrs={'Content-Type':'text/plain; charset=utf-8'};
+    if(authTok)hdrs['X-OffGrid-Token']=authTok;
+    const r=await fetch(`/api/v1/lua/save?slug=${encodeURIComponent(luaSlug)}&file=${encodeURIComponent(luaFile)}`,{method:'POST',headers:hdrs,credentials:'same-origin',body:$('luaCode').value});
+    if(r.status===401){showPinGate(true);return false;}
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error((j.error&&j.error.message)||'Save failed');
+    luaDirty=false;updateLuaStats();
+    if(!silent)toast(`Saved ${luaSlug}/${luaFile} (${j.bytes} B)`,'ok');
+    await loadLuaApps();
+    return true;
+  }catch(e){toast(e.message,'err');return false;}
+}
+async function saveAndRunLua(){
+  if(!luaSlug){toast('Select or create a Lua app first','err');return;}
+  if(luaDirty){const ok=await saveLuaFile(true);if(!ok)return;}
+  try{
+    await api('/api/v1/lua/action',{action:'launch',slug:luaSlug});
+    toast(`Launched ${luaSlug} on T-Deck!`,'ok');
+    setTimeout(loadLuaApps,450);
+  }catch(e){toast(e.message,'err');}
+}
+async function luaStopApp(){
+  try{await api('/api/v1/lua/action',{action:'stop'});toast('Stopped Lua app','ok');setTimeout(loadLuaApps,250);}
+  catch(e){toast(e.message,'err');}
+}
+async function luaDeleteApp(){
+  if(!luaSlug||!confirm(`Uninstall Lua app "${luaSlug}" and delete /apps/${luaSlug}/?`))return;
+  try{
+    await api('/api/v1/lua/action',{action:'delete',slug:luaSlug});
+    toast('Deleted '+luaSlug,'ok');
+    luaSlug='';luaDirty=false;$('luaCode').value='';$('luaEdTitle').textContent='Select an app';updateLuaStats();
+    await loadLuaApps();
+  }catch(e){toast(e.message,'err');}
+}
+async function luaInstallStarters(){
+  try{
+    const r=await api('/api/v1/lua/action',{action:'installStarters',overwrite:false});
+    toast(r.installed?`Installed ${r.installed} starter app(s)`:'All starter apps already installed','ok');
+    await loadLuaApps();
+  }catch(e){toast(e.message,'err');}
+}
+function openNewLuaModal(){
+  $('nlName').value='';$('nlSlug').value='';
+  document.querySelectorAll('#nlPermRow .chip').forEach(c=>c.classList.remove('active'));
+  $('newLuaModal').classList.add('open');
+  setTimeout(()=>$('nlName').focus(),50);
+}
+function syncNewLuaSlug(){
+  const nm=$('nlName').value.trim().toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,24);
+  $('nlSlug').value=nm;
+}
+async function createNewLuaApp(){
+  const name=$('nlName').value.trim();
+  const slug=$('nlSlug').value.trim().toLowerCase();
+  if(!name||!/^[a-z0-9][a-z0-9_-]{0,23}$/.test(slug)){toast('Enter valid app name and lowercase slug','err');return;}
+  const perms=[...document.querySelectorAll('#nlPermRow .chip.active')].map(c=>c.dataset.perm);
+  const manifest=JSON.stringify({id:slug,name,version:'1.0.0',author:'Devsec AI',description:'Custom Off Grid OS app',category:'utility',icon:'apps',entry:'main.lua',api:1,permissions:perms},null,2)+'\n';
+  const tpl=$('nlTpl').value;
+  const code=(tpl==='canvas')
+    ?`-- ${name} (Off Grid OS 2D Canvas App)\nlocal x, y, dx, dy = 160, 110, 3, 2\n\nfunction on_init()\n  gfx.open()\n  sys.set_tick_ms(40)\n  print("${name} started")\nend\n\nfunction on_tick()\n  gfx.clear(0x0B1220)\n  x = x + dx; y = y + dy\n  if x < 12 or x > 308 then dx = -dx end\n  if y < 12 or y > 208 then dy = -dy end\n  gfx.rect(x - 10, y - 10, 20, 20, 0x38BDF8, true)\n  gfx.text(10, 10, "${name} · ESC exits", 0xF8FAFC, 1)\n  gfx.present()\nend\n`
+    :`-- ${name} (Off Grid OS Native UI App)\nlocal count = 0\nlocal lbl = 0\n\nfunction on_init()\n  ui.set_title("${name}")\n  ui.add_section("Controls")\n  ui.begin_card()\n  lbl = ui.add_label("Clicks: 0", "title")\n  ui.add_button("Increment", "primary", function()\n    count = count + 1\n    ui.set_text(lbl, "Clicks: " .. tostring(count))\n    print("Count = " .. tostring(count))\n  end)\n  ui.end_card()\nend\n`;
+  try{
+    const hdrs={'Content-Type':'text/plain; charset=utf-8'};
+    if(authTok)hdrs['X-OffGrid-Token']=authTok;
+    let r=await fetch(`/api/v1/lua/save?slug=${encodeURIComponent(slug)}&file=manifest.json`,{method:'POST',headers:hdrs,credentials:'same-origin',body:manifest});
+    if(!r.ok)throw new Error('Failed writing manifest.json');
+    r=await fetch(`/api/v1/lua/save?slug=${encodeURIComponent(slug)}&file=main.lua`,{method:'POST',headers:hdrs,credentials:'same-origin',body:code});
+    if(!r.ok)throw new Error('Failed writing main.lua');
+    $('newLuaModal').classList.remove('open');
+    toast('Created '+name,'ok');
+    luaDirty=false;luaSlug=slug;luaFile='main.lua';
+    document.querySelectorAll('#luaFileSeg .seg-opt').forEach(b=>b.classList.toggle('active',b.dataset.lf==='main.lua'));
+    await loadLuaApps();
+    await selectLuaApp(slug);
+  }catch(e){toast(e.message,'err');}
+}
+
+// SD / LittleFS File & Notes Manager
+function fmtBytes(b){
+  if(b<1024)return b+' B';
+  if(b<1048576)return (b/1024).toFixed(1)+' KB';
+  return (b/1048576).toFixed(2)+' MB';
+}
+function isEditableFile(name){return /\.(txt|md|lua|json|csv|log|ini|cfg)$/i.test(name);}
+function isAudioFile(name){return /\.wav$/i.test(name);}
+function setFsRoot(r){
+  fsRoot=r;fsPath='/';
+  document.querySelectorAll('#fsRootSeg .seg-opt').forEach(b=>b.classList.toggle('active',b.dataset.fs===r));
+  loadFsDir('/');
+}
+function fsJoin(dir,name){return (dir==='/'?'':dir)+'/'+name;}
+function fsGoUp(){
+  if(fsPath==='/')return;
+  const i=fsPath.lastIndexOf('/');
+  loadFsDir(i<=0?'/':fsPath.slice(0,i));
+}
+async function loadFsDir(path='/'){
+  try{
+    const r=await api(`/api/v1/fs/list?fs=${fsRoot}&path=${encodeURIComponent(path)}`);
+    fsPath=r.path||path;
+    $('fsCurPath').textContent=(fsRoot==='sd'?'SD:':'Flash:')+fsPath+(r.truncated?' (showing first 120)':'');
+    $('fsUpBtn').disabled=(fsPath==='/');
+    const el=$('fsList');
+    if(fsRoot==='sd'&&!r.sdMounted){
+      el.innerHTML='<div class="row"><div class="row-sub">MicroSD card not mounted — switch to Flash or insert a FAT32 SD card.</div></div>';
+      return;
+    }
+    if(!r.entries||!r.entries.length){
+      el.innerHTML='<div class="row"><div class="row-sub">Empty folder</div></div>';
+      return;
+    }
+    el.innerHTML=r.entries.map(e=>{
+      const full=fsJoin(fsPath,e.name);
+      const qFull=esc(full).replace(/'/g,"\\'");
+      const ext=(e.name.split('.').pop()||'').toUpperCase().slice(0,4);
+      const tag=e.isDir?'<span class="tag accent">DIR</span>':`<span class="tag">${esc(ext||'FILE')}</span>`;
+      let acts='';
+      if(e.isDir){
+        acts=`<button class="btn btn-sm" onclick="loadFsDir('${qFull}')">Open</button>`;
+      }else{
+        if(isEditableFile(e.name))acts+=`<button class="btn btn-sm" onclick="openFsEditor('${qFull}')">Edit</button>`;
+        if(isAudioFile(e.name))acts+=`<button class="btn btn-sm" onclick="playFsAudio('${qFull}')">Play</button>`;
+        acts+=`<button class="btn btn-sm" onclick="downloadFsFile('${qFull}')">Save</button>`;
+      }
+      acts+=`<button class="btn btn-sm btn-danger" onclick="deleteFsPath('${qFull}',${e.isDir?'true':'false'})">Del</button>`;
+      return `<div class="row">
+        <div class="row-info" style="cursor:${e.isDir?'pointer':'default'}" ${e.isDir?`onclick="loadFsDir('${qFull}')"`:''}>
+          <div class="row-title" style="display:flex;align-items:center;gap:8px">${tag}<span>${esc(e.name)}</span></div>
+          <div class="row-sub num">${e.isDir?'Directory':fmtBytes(e.size)}</div>
+        </div>
+        <div class="row-ctrl">${acts}</div>
+      </div>`;
+    }).join('');
+  }catch(e){if(e.message!=='PIN required')toast(e.message,'err');}
+}
+async function openFsEditor(path){
+  try{
+    const hdrs={};if(authTok)hdrs['X-OffGrid-Token']=authTok;
+    const r=await fetch(`/api/v1/fs/download?fs=${fsRoot}&path=${encodeURIComponent(path)}`,{headers:hdrs,credentials:'same-origin'});
+    if(!r.ok)throw new Error('Could not open file');
+    feTargetPath=path;
+    $('feTitle').textContent='Edit '+path.split('/').pop();
+    $('fePath').textContent=(fsRoot==='sd'?'SD:':'Flash:')+path;
+    $('feBody').value=await r.text();
+    $('fileEditModal').classList.add('open');
+  }catch(e){toast(e.message,'err');}
+}
+function openNewNoteModal(){
+  const nm=prompt('New note filename (saved in /notes/):','field_note.txt');
+  if(!nm)return;
+  const clean=nm.trim().replace(/[^A-Za-z0-9._-]/g,'_');
+  if(!clean)return;
+  const full='/notes/'+(clean.includes('.')?clean:(clean+'.txt'));
+  feTargetPath=full;
+  $('feTitle').textContent='New Note';
+  $('fePath').textContent=(fsRoot==='sd'?'SD:':'Flash:')+full;
+  $('feBody').value='';
+  $('fileEditModal').classList.add('open');
+  setTimeout(()=>$('feBody').focus(),40);
+}
+async function saveFsModalFile(){
+  if(!feTargetPath)return;
+  try{
+    const hdrs={'Content-Type':'text/plain; charset=utf-8'};
+    if(authTok)hdrs['X-OffGrid-Token']=authTok;
+    const r=await fetch(`/api/v1/fs/write?fs=${fsRoot}&path=${encodeURIComponent(feTargetPath)}`,{method:'POST',headers:hdrs,credentials:'same-origin',body:$('feBody').value});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error((j.error&&j.error.message)||'Save failed');
+    $('fileEditModal').classList.remove('open');
+    toast(`Saved ${feTargetPath} (${j.bytes} B)`,'ok');
+    loadFsDir(fsPath);
+  }catch(e){toast(e.message,'err');}
+}
+async function downloadFsFile(path){
+  try{
+    const hdrs={};if(authTok)hdrs['X-OffGrid-Token']=authTok;
+    const r=await fetch(`/api/v1/fs/download?fs=${fsRoot}&path=${encodeURIComponent(path)}&dl=1`,{headers:hdrs,credentials:'same-origin'});
+    if(!r.ok)throw new Error('Download failed');
+    const blob=await r.blob();
+    const u=URL.createObjectURL(blob);
+    const a=document.createElement('a');a.href=u;a.download=path.split('/').pop()||'file';a.click();
+    setTimeout(()=>URL.revokeObjectURL(u),2000);
+  }catch(e){toast(e.message,'err');}
+}
+async function playFsAudio(path){
+  try{
+    const hdrs={};if(authTok)hdrs['X-OffGrid-Token']=authTok;
+    const r=await fetch(`/api/v1/fs/download?fs=${fsRoot}&path=${encodeURIComponent(path)}`,{headers:hdrs,credentials:'same-origin'});
+    if(!r.ok)throw new Error('Audio load failed');
+    const blob=await r.blob();
+    const pl=$('fsAudioPlayer');
+    if(pl._url)URL.revokeObjectURL(pl._url);
+    pl._url=URL.createObjectURL(blob);
+    pl.src=pl._url;
+    $('fsAudioTitle').textContent=path;
+    $('fsAudioWrap').style.display='block';
+    pl.play().catch(()=>{});
+  }catch(e){toast(e.message,'err');}
+}
+function closeFsAudio(){
+  const pl=$('fsAudioPlayer');pl.pause();pl.removeAttribute('src');
+  if(pl._url){URL.revokeObjectURL(pl._url);pl._url='';}
+  $('fsAudioWrap').style.display='none';
+}
+async function createFsFolder(){
+  const nm=prompt('New folder name inside '+fsPath+':');
+  if(!nm)return;
+  const clean=nm.trim().replace(/[^A-Za-z0-9._-]/g,'_');
+  if(!clean)return;
+  try{
+    await api('/api/v1/fs/action',{fs:fsRoot,action:'mkdir',path:fsJoin(fsPath,clean)});
+    toast('Created folder '+clean,'ok');loadFsDir(fsPath);
+  }catch(e){toast(e.message,'err');}
+}
+async function deleteFsPath(path,isDir){
+  if(!confirm(`Delete ${isDir?'folder':'file'} "${path}"?`))return;
+  try{
+    await api('/api/v1/fs/action',{fs:fsRoot,action:'delete',path});
+    toast('Deleted '+path,'ok');loadFsDir(fsPath);
+  }catch(e){toast(e.message,'err');}
+}
+async function uploadFsFile(inp){
+  const f=inp.files&&inp.files[0];inp.value='';
+  if(!f)return;
+  const fd=new FormData();fd.append('file',f,f.name);
+  try{
+    toast('Uploading '+f.name+'...');
+    const hdrs={};if(authTok)hdrs['X-OffGrid-Token']=authTok;
+    const r=await fetch(`/api/v1/fs/upload?fs=${fsRoot}&dir=${encodeURIComponent(fsPath)}`,{method:'POST',headers:hdrs,credentials:'same-origin',body:fd});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error((j.error&&j.error.message)||'Upload failed');
+    toast(`Uploaded ${f.name} (${fmtBytes(j.bytes||f.size)})`,'ok');
+    loadFsDir(fsPath);
+  }catch(e){toast(e.message,'err');}
+}
+
+// Config Backup & Restore
+async function downloadBackup(){
+  try{
+    const hdrs={};if(authTok)hdrs['X-OffGrid-Token']=authTok;
+    const r=await fetch('/api/v1/backup/export',{headers:hdrs,credentials:'same-origin'});
+    if(r.status===401){showPinGate(true);return;}
+    if(!r.ok)throw new Error('Backup export failed');
+    const txt=await r.text();
+    const pretty=JSON.stringify(JSON.parse(txt),null,2);
+    const blob=new Blob([pretty],{type:'application/json'});
+    const nm=(S&&S.device&&S.device.nodeName)?S.device.nodeName.replace(/[^A-Za-z0-9_-]/g,'-'):'tdeck';
+    const dt=new Date().toISOString().slice(0,10);
+    const u=URL.createObjectURL(blob);
+    const a=document.createElement('a');a.href=u;a.download=`offgrid-backup-${nm}-${dt}.json`;a.click();
+    setTimeout(()=>URL.revokeObjectURL(u),2000);
+    toast('Exported full backup JSON','ok');
+  }catch(e){toast(e.message,'err');}
+}
+async function handleBackupFile(inp){
+  const f=inp.files&&inp.files[0];inp.value='';
+  if(!f)return;
+  try{
+    const txt=await f.text();
+    const obj=JSON.parse(txt);
+    if(obj.format!=='offgrid-os-backup')throw new Error('Not a valid Off Grid OS backup file');
+    const nm=(obj.device&&obj.device.nodeName)||'Unknown';
+    const mcF=obj.radioMeshCore?(obj.radioMeshCore.freqKhz/1000).toFixed(3)+' MHz':'--';
+    const mtF=obj.radioMeshtastic?(obj.radioMeshtastic.freqKhz/1000).toFixed(3)+' MHz':'--';
+    if(!confirm(`Restore Off Grid OS backup?\n\nNode: ${nm}\nMeshCore: ${mcF}\nMeshtastic: ${mtF}\n\nAll device, radio, GPS, audio, and console settings will be updated.`))return;
+    const r=await api('/api/v1/backup/restore',obj);
+    toast(`Restored ${r.restoredSections} config section(s)`,'ok');
+    radioDirty=false;
+    await pollStatus();
+  }catch(e){toast(e.message,'err');}
+}
+
 // Polling Loop
 async function pollStatus(){
   try{
     const s=await api('/api/v1/status');
     render(s);
+    if(activeTab==='studio'&&LUA_DATA&&LUA_DATA.running)loadLuaApps();
   }catch(e){
     if(e.message!=='PIN required'){
       $('connDot').className='dot err';

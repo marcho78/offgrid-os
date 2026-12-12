@@ -25,6 +25,13 @@ struct WebConsoleHooks {
   void (*onGoHome)(void* ctx) = nullptr;
   void (*onWifiBeforeEnable)(void* ctx) = nullptr;
   void (*onBleBeforeEnable)(void* ctx) = nullptr;
+  // Phase 3: Lua App Studio hooks (decoupled from lua_apps library)
+  size_t (*onLuaListJson)(char* out, size_t outCap, void* ctx) = nullptr;
+  bool (*onLuaLaunch)(const char* slug, void* ctx) = nullptr;
+  void (*onLuaStop)(void* ctx) = nullptr;
+  bool (*onLuaUninstall)(const char* slug, void* ctx) = nullptr;
+  size_t (*onLuaInstallStarters)(bool overwrite, void* ctx) = nullptr;
+  void (*onLuaRescan)(void* ctx) = nullptr;
   ui::LvglBridge* lvgl = nullptr;
   void* ctx = nullptr;
 };
@@ -104,6 +111,18 @@ class WebConsoleServer {
   void handleMapTile();
   void handleMapBroadcast();
   void scanMapStyles(bool force);
+  void handleLuaApps();
+  void handleLuaFile();
+  void handleLuaSave();
+  void handleLuaAction();
+  void handleFsList();
+  void handleFsDownload();
+  void handleFsWrite();
+  void handleFsUploadDone();
+  void handleFsUploadData();
+  void handleFsAction();
+  void handleBackupExport();
+  void handleBackupRestore();
   void releaseMirrorResources();
 
   struct MapStyleEntry {
@@ -153,6 +172,13 @@ class WebConsoleServer {
   uint8_t* mirrorEncBuf_ = nullptr;
   bool mirrorSessionActive_ = false;
   uint32_t lastMirrorActivityMs_ = 0;
+
+  // Streaming upload state for /api/v1/fs/upload
+  bool uploadUseSd_ = true;
+  bool uploadOk_ = false;
+  char uploadPath_[160]{};
+  char uploadErr_[64]{};
+  size_t uploadBytes_ = 0;
 
   // Large JSON serialization buffer in PSRAM (zero loopTask stack usage)
   char jsonBuf_[32768]{};

@@ -600,6 +600,29 @@ void setup() {
     gCompanion->init(gBsp, gRadio, *gMesh, *gGps, *gWifi, *gBle);
   }
 
+  gMapDl = allocInPsram<lily::conn::MapDownloadService>();
+  if (gMapDl != nullptr && gWifi != nullptr) {
+    gMapDl->init(gBsp, *gWifi);
+  }
+
+  gLuaMgr = allocInPsram<lily::lua::LuaAppManager>();
+  if (gLuaMgr != nullptr) {
+    gLuaMgr->init(gBsp);
+  }
+
+  gLuaRt = allocInPsram<lily::lua::LuaRuntime>();
+  if (gLuaRt != nullptr) {
+    lily::lua::LuaServices lsvc{};
+    lsvc.bsp = &gBsp;
+    lsvc.shell = &gShell;
+    lsvc.radio = &gRadio;
+    lsvc.mesh = gMesh;
+    lsvc.gps = gGps;
+    lsvc.audio = gAudio;
+    lsvc.manager = gLuaMgr;
+    gLuaRt->init(lsvc);
+  }
+
   gWebConsole = allocInPsram<lily::conn::WebConsoleServer>();
   if (gWebConsole != nullptr && gMesh != nullptr && gGps != nullptr && gAudio != nullptr &&
       gWifi != nullptr && gBle != nullptr && gCompanion != nullptr) {
@@ -635,30 +658,105 @@ void setup() {
         gWifi->setSoftApEnabled(false);
       }
     };
+    wh.onLuaListJson = [](char* out, size_t cap, void*) -> size_t {
+      if (out == nullptr || cap < 64 || gLuaMgr == nullptr) return 0;
+      size_t pos = 0;
+      auto ap = [&](const char* s) {
+        while (s && *s && pos + 1 < cap) out[pos++] = *s++;
+        out[pos] = '\0';
+      };
+      auto apq = [&](const char* s) {
+        ap("\"");
+        if (pos + 2 < cap) {
+          pos += lily::core::web::jsonEscape(s ? s : "", out + pos, cap - pos - 1);
+          out[pos] = '\0';
+        }
+        ap("\"");
+      };
+      const bool running = (gLuaRt != nullptr && gLuaRt->isRunning());
+      const bool hasFault = (gLuaRt != nullptr && gLuaRt->hasFault());
+      char tmp[160];
+      snprintf(tmp, sizeof(tmp), "{\"running\":%s,\"hasFault\":%s,\"hasMissingStarters\":%s,"
+               "\"luaUsedB\":%lu,\"luaLimitB\":%lu,\"activeSlug\":",
+               running ? "true" : "false", hasFault ? "true" : "false",
+               gLuaMgr->hasMissingStarterApps() ? "true" : "false",
+               static_cast<unsigned long>(gLuaRt ? gLuaRt->luaUsedBytes() : 0U),
+               static_cast<unsigned long>(gLuaRt ? gLuaRt->luaLimitBytes() : 0U));
+      ap(tmp);
+      apq((running || hasFault) && gLuaRt ? gLuaRt->activeApp().slug : "");
+      ap(",\"fault\":");
+      apq(hasFault && gLuaRt ? gLuaRt->faultMessage() : "");
+      ap(",\"apps\":[");
+      const size_t n = gLuaMgr->appCount();
+      for (size_t i = 0; i < n; ++i) {
+        const auto* a = gLuaMgr->appAt(i);
+        if (a == nullptr) continue;
+        char perms[64]{};
+        lily::core::lua::formatPermissionsSummary(a->permissions, perms, sizeof(perms));
+        if (i > 0) ap(",");
+        ap("{\"slug\":");
+        apq(a->slug);
+        ap(",\"name\":");
+        apq(a->name);
+        ap(",\"version\":");
+        apq(a->version);
+        ap(",\"author\":");
+        apq(a->author);
+        ap(",\"description\":");
+        apq(a->description);
+        ap(",\"category\":");
+        apq(a->category);
+        ap(",\"entry\":");
+        apq(a->entry);
+        ap(",\"perms\":");
+        apq(perms);
+        snprintf(tmp, sizeof(tmp), ",\"storage\":\"%s\"}", a->fromLittleFs ? "lfs" : "sd");
+        ap(tmp);
+      }
+      ap("],\"logs\":[");
+      if (gLuaRt != nullptr) {
+        const size_t lc = gLuaRt->logCount();
+        for (size_t i = 0; i < lc; ++i) {
+          if (i > 0) ap(",");
+          apq(gLuaRt->logLineAt(i));
+        }
+      }
+      ap("]}");
+      return pos;
+    };
+    wh.onLuaLaunch = [](const char* slug, void*) -> bool {
+      if (gLuaMgr == nullptr || slug == nullptr) return false;
+      gLuaMgr->rescan();
+      if (gLuaMgr->findBySlug(slug) == nullptr) return false;
+      gShell.closeAllOverlays();
+      if (gShell.currentScreenId() == lily::core::ScreenId::LuaAppRunner) {
+        gShell.pop();
+      }
+      gLuaMgr->selectAppToLaunch(slug);
+      return gShell.push(lily::core::ScreenId::LuaAppRunner) == lily::core::Error::Ok;
+    };
+    wh.onLuaStop = [](void*) {
+      if (gLuaRt != nullptr) gLuaRt->stopApp();
+      if (gShell.currentScreenId() == lily::core::ScreenId::LuaAppRunner) {
+        gShell.pop();
+      }
+    };
+    wh.onLuaUninstall = [](const char* slug, void*) -> bool {
+      if (gLuaMgr == nullptr || slug == nullptr) return false;
+      if (gLuaRt != nullptr && gLuaRt->isRunning() &&
+          std::strcmp(gLuaRt->activeApp().slug, slug) == 0) {
+        gLuaRt->stopApp();
+        if (gShell.currentScreenId() == lily::core::ScreenId::LuaAppRunner) gShell.pop();
+      }
+      return gLuaMgr->uninstallApp(slug) == lily::core::Error::Ok;
+    };
+    wh.onLuaInstallStarters = [](bool overwrite, void*) -> size_t {
+      return gLuaMgr ? gLuaMgr->installStarterApps(overwrite) : 0U;
+    };
+    wh.onLuaRescan = [](void*) {
+      if (gLuaMgr != nullptr) gLuaMgr->rescan();
+    };
     gWebConsole->init(gBsp, gRadio, *gMesh, *gGps, *gAudio, *gWifi, *gBle, *gCompanion, wh);
-  }
-
-  gMapDl = allocInPsram<lily::conn::MapDownloadService>();
-  if (gMapDl != nullptr && gWifi != nullptr) {
-    gMapDl->init(gBsp, *gWifi);
-  }
-
-  gLuaMgr = allocInPsram<lily::lua::LuaAppManager>();
-  if (gLuaMgr != nullptr) {
-    gLuaMgr->init(gBsp);
-  }
-
-  gLuaRt = allocInPsram<lily::lua::LuaRuntime>();
-  if (gLuaRt != nullptr) {
-    lily::lua::LuaServices lsvc{};
-    lsvc.bsp = &gBsp;
-    lsvc.shell = &gShell;
-    lsvc.radio = &gRadio;
-    lsvc.mesh = gMesh;
-    lsvc.gps = gGps;
-    lsvc.audio = gAudio;
-    lsvc.manager = gLuaMgr;
-    gLuaRt->init(lsvc);
   }
 
   const auto bridgeErr = gBridge.init(gBsp);

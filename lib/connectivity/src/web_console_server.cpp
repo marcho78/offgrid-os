@@ -2,8 +2,10 @@
 
 #include <Arduino.h>
 #include <ESPmDNS.h>
+#include <LittleFS.h>
 #include <Preferences.h>
 #include <SD.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -243,6 +245,22 @@ void WebConsoleServer::registerRoutes() {
   server_.on("/api/v1/map/meta", HTTP_GET, [this]() { handleMapMeta(); });
   server_.on("/api/v1/map/tile", HTTP_GET, [this]() { handleMapTile(); });
   server_.on("/api/v1/map/broadcast", HTTP_POST, [this]() { handleMapBroadcast(); });
+
+  server_.on("/api/v1/lua/apps", HTTP_GET, [this]() { handleLuaApps(); });
+  server_.on("/api/v1/lua/file", HTTP_GET, [this]() { handleLuaFile(); });
+  server_.on("/api/v1/lua/save", HTTP_POST, [this]() { handleLuaSave(); });
+  server_.on("/api/v1/lua/action", HTTP_POST, [this]() { handleLuaAction(); });
+
+  server_.on("/api/v1/fs/list", HTTP_GET, [this]() { handleFsList(); });
+  server_.on("/api/v1/fs/download", HTTP_GET, [this]() { handleFsDownload(); });
+  server_.on("/api/v1/fs/write", HTTP_POST, [this]() { handleFsWrite(); });
+  server_.on(
+      "/api/v1/fs/upload", HTTP_POST, [this]() { handleFsUploadDone(); },
+      [this]() { handleFsUploadData(); });
+  server_.on("/api/v1/fs/action", HTTP_POST, [this]() { handleFsAction(); });
+
+  server_.on("/api/v1/backup/export", HTTP_GET, [this]() { handleBackupExport(); });
+  server_.on("/api/v1/backup/restore", HTTP_POST, [this]() { handleBackupRestore(); });
 
   server_.onNotFound([this]() {
     if (server_.uri().startsWith("/api/")) {
@@ -2058,6 +2076,1024 @@ void WebConsoleServer::handleMapBroadcast() {
   } else {
     sendErrJson(500, "TX_FAILED", "Could not broadcast position");
   }
+}
+
+// ============================================================================
+// Phase 3: Lua App Studio, SD/LittleFS File Manager & Full Config Backup
+// ============================================================================
+
+namespace {
+
+bool isStrictLuaSlug(const char* s) {
+  if (s == nullptr || s[0] == '\0') return false;
+  const char f = s[0];
+  if (!((f >= 'a' && f <= 'z') || (f >= '0' && f <= '9'))) return false;
+  size_t len = 0;
+  for (; s[len] != '\0'; ++len) {
+    if (len >= 32) return false;
+    const char c = s[len];
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) return false;
+  }
+  return len > 0;
+}
+
+bool isSafeLuaFileName(const char* s) {
+  if (s == nullptr || s[0] == '\0') return false;
+  size_t len = 0;
+  for (; s[len] != '\0'; ++len) {
+    if (len >= 32) return false;
+    const char c = s[len];
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
+    if (!ok) return false;
+    if (c == '.' && s[len + 1] == '.') return false;
+  }
+  if (len < 4) return false;
+  auto endsCi = [&](const char* suf) -> bool {
+    const size_t sl = std::strlen(suf);
+    if (len < sl) return false;
+    return strcasecmp(s + len - sl, suf) == 0;
+  };
+  return endsCi(".lua") || endsCi(".json") || endsCi(".txt");
+}
+
+bool isSafeUploadLeaf(const char* s) {
+  if (s == nullptr || s[0] == '\0' || s[0] == '.') return false;
+  size_t len = 0;
+  for (; s[len] != '\0'; ++len) {
+    if (len >= 64) return false;
+    const unsigned char c = static_cast<unsigned char>(s[len]);
+    if (c < 0x20 || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' ||
+        c == '<' || c == '>' || c == '|') {
+      return false;
+    }
+    if (c == '.' && s[len + 1] == '.') return false;
+  }
+  return len > 0;
+}
+
+const char* mimeForPath(const char* path) {
+  if (path == nullptr) return "application/octet-stream";
+  const char* dot = std::strrchr(path, '.');
+  if (dot == nullptr) return "application/octet-stream";
+  if (strcasecmp(dot, ".txt") == 0 || strcasecmp(dot, ".md") == 0 ||
+      strcasecmp(dot, ".lua") == 0 || strcasecmp(dot, ".log") == 0 ||
+      strcasecmp(dot, ".csv") == 0) {
+    return "text/plain; charset=utf-8";
+  }
+  if (strcasecmp(dot, ".json") == 0) return "application/json; charset=utf-8";
+  if (strcasecmp(dot, ".wav") == 0) return "audio/wav";
+  if (strcasecmp(dot, ".png") == 0) return "image/png";
+  if (strcasecmp(dot, ".jpg") == 0 || strcasecmp(dot, ".jpeg") == 0) return "image/jpeg";
+  if (strcasecmp(dot, ".svg") == 0) return "image/svg+xml";
+  if (strcasecmp(dot, ".html") == 0) return "text/html; charset=utf-8";
+  return "application/octet-stream";
+}
+
+bool ensureParentDirFs(fs::FS& fs, const char* fullPath) {
+  char tmp[160]{};
+  snprintf(tmp, sizeof(tmp), "%.159s", fullPath);
+  for (size_t i = 1; tmp[i] != '\0'; ++i) {
+    if (tmp[i] == '/') {
+      tmp[i] = '\0';
+      if (!fs.exists(tmp)) {
+        fs.mkdir(tmp);
+      }
+      tmp[i] = '/';
+    }
+  }
+  return true;
+}
+
+void writeRadioProfileJson(JsonWriter& j, const core::RadioConfig& rc) {
+  j.appendf("{\"profile\":%u,\"region\":%u,\"preset\":%u,\"freqKhz\":%lu,\"bwHz\":%lu,"
+            "\"sf\":%u,\"crDenom\":%u,\"txPowerDbm\":%d,\"preambleLen\":%u,\"syncWord\":%u,"
+            "\"channelSlot\":%u,\"crcEnabled\":%s,\"invertIq\":%s,\"boostedRxGain\":%s,"
+            "\"powerSaveRx\":%s}",
+            static_cast<unsigned>(rc.profile), static_cast<unsigned>(rc.region),
+            static_cast<unsigned>(rc.preset), static_cast<unsigned long>(rc.freqKhz),
+            static_cast<unsigned long>(rc.bwHz), static_cast<unsigned>(rc.sf),
+            static_cast<unsigned>(rc.crDenom), static_cast<int>(rc.txPowerDbm),
+            static_cast<unsigned>(rc.preambleLen), static_cast<unsigned>(rc.syncWord),
+            static_cast<unsigned>(rc.channelSlot), rc.crcEnabled ? "true" : "false",
+            rc.invertIq ? "true" : "false", rc.boostedRxGain ? "true" : "false",
+            rc.powerSaveRx ? "true" : "false");
+}
+
+bool parseRadioProfileJson(const char* s,
+                           size_t n,
+                           core::RadioProfile expectedProfile,
+                           core::RadioConfig& out) {
+  out.profile = expectedProfile;
+  int64_t iv = 0;
+  bool bv = false;
+  if (core::web::jsonGetInt(s, n, "region", iv) && iv >= 0 && iv <= 7) {
+    out.region = static_cast<core::RegionId>(iv);
+  }
+  if (core::web::jsonGetInt(s, n, "preset", iv) && iv >= 0 && iv <= 15) {
+    out.preset = static_cast<core::ModemPresetId>(iv);
+  }
+  if (core::web::jsonGetInt(s, n, "freqKhz", iv) && iv >= 150000 && iv <= 960000) {
+    out.freqKhz = static_cast<uint32_t>(iv);
+  }
+  if (core::web::jsonGetInt(s, n, "bwHz", iv) && iv >= 7800 && iv <= 500000) {
+    out.bwHz = static_cast<uint32_t>(iv);
+  }
+  if (core::web::jsonGetInt(s, n, "sf", iv) && iv >= 5 && iv <= 12) {
+    out.sf = static_cast<uint8_t>(iv);
+  }
+  if (core::web::jsonGetInt(s, n, "crDenom", iv) && iv >= 5 && iv <= 8) {
+    out.crDenom = static_cast<uint8_t>(iv);
+  }
+  if (core::web::jsonGetInt(s, n, "txPowerDbm", iv) && iv >= -9 && iv <= 22) {
+    out.txPowerDbm = static_cast<int8_t>(iv);
+  }
+  if (core::web::jsonGetInt(s, n, "preambleLen", iv) && iv >= 4 && iv <= 64) {
+    out.preambleLen = static_cast<uint16_t>(iv);
+  }
+  if (core::web::jsonGetInt(s, n, "syncWord", iv) && iv >= 0 && iv <= 255) {
+    out.syncWord = static_cast<uint8_t>(iv);
+  }
+  if (core::web::jsonGetInt(s, n, "channelSlot", iv) && iv >= 0 && iv <= 255) {
+    out.channelSlot = static_cast<uint8_t>(iv);
+  }
+  if (core::web::jsonGetBool(s, n, "crcEnabled", bv)) out.crcEnabled = bv;
+  if (core::web::jsonGetBool(s, n, "invertIq", bv)) out.invertIq = bv;
+  if (core::web::jsonGetBool(s, n, "boostedRxGain", bv)) out.boostedRxGain = bv;
+  if (core::web::jsonGetBool(s, n, "powerSaveRx", bv)) out.powerSaveRx = bv;
+  return true;
+}
+
+}  // namespace
+
+void WebConsoleServer::handleLuaApps() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (hooks_.onLuaListJson == nullptr) {
+    sendErrJson(503, "LUA_UNAVAILABLE", "Lua runtime not initialized");
+    return;
+  }
+  const size_t n = hooks_.onLuaListJson(jsonBuf_, sizeof(jsonBuf_), hooks_.ctx);
+  if (n == 0) {
+    sendJson(200, "{\"apps\":[],\"running\":false,\"logs\":[]}");
+    return;
+  }
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleLuaFile() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const String slug = server_.arg("slug");
+  const String file = server_.arg("file");
+  if (!isStrictLuaSlug(slug.c_str()) || !isSafeLuaFileName(file.c_str())) {
+    sendErrJson(422, "VALIDATION_ERROR", "Invalid Lua app slug or filename");
+    return;
+  }
+
+  char path[96];
+  snprintf(path, sizeof(path), "/apps/%.32s/%.32s", slug.c_str(), file.c_str());
+
+  char* raw = static_cast<char*>(heap_caps_malloc(49152U, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (raw == nullptr) {
+    sendErrJson(500, "OUT_OF_MEMORY", "Could not allocate PSRAM read buffer");
+    return;
+  }
+
+  size_t got = 0;
+  bool found = false;
+  const char* storage = "sd";
+
+  if (bsp_->storage().sdMounted()) {
+    bsp::SpiGuard guard(bsp_->spi(), 250);
+    if (guard.acquired() && SD.exists(path)) {
+      File f = SD.open(path, FILE_READ);
+      if (f && !f.isDirectory()) {
+        const size_t sz = static_cast<size_t>(f.size());
+        const size_t toRead = (sz < 49151U) ? sz : 49151U;
+        got = f.read(reinterpret_cast<uint8_t*>(raw), toRead);
+        raw[got] = '\0';
+        found = true;
+      }
+      if (f) f.close();
+    }
+  }
+  if (!found && bsp_->storage().littlefsMounted() && LittleFS.exists(path)) {
+    File f = LittleFS.open(path, FILE_READ);
+    if (f && !f.isDirectory()) {
+      const size_t sz = static_cast<size_t>(f.size());
+      const size_t toRead = (sz < 49151U) ? sz : 49151U;
+      got = f.read(reinterpret_cast<uint8_t*>(raw), toRead);
+      raw[got] = '\0';
+      found = true;
+      storage = "lfs";
+    }
+    if (f) f.close();
+  }
+
+  if (!found) {
+    heap_caps_free(raw);
+    sendErrJson(404, "NOT_FOUND", "App file not found");
+    return;
+  }
+
+  server_.sendHeader("Cache-Control", "no-store");
+  server_.sendHeader("X-Storage", storage);
+  server_.send_P(200, "text/plain; charset=utf-8", raw, got);
+  heap_caps_free(raw);
+}
+
+void WebConsoleServer::handleLuaSave() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const String slug = server_.arg("slug");
+  const String file = server_.arg("file");
+  if (!isStrictLuaSlug(slug.c_str()) || !isSafeLuaFileName(file.c_str())) {
+    sendErrJson(422, "VALIDATION_ERROR", "Invalid Lua app slug or filename");
+    return;
+  }
+
+  const String content = server_.arg("plain");
+  if (content.length() > 49152U) {
+    sendErrJson(413, "TOO_LARGE", "Script exceeds 48 KB limit");
+    return;
+  }
+
+  char dirPath[48];
+  char filePath[96];
+  snprintf(dirPath, sizeof(dirPath), "/apps/%.32s", slug.c_str());
+  snprintf(filePath, sizeof(filePath), "/apps/%.32s/%.32s", slug.c_str(), file.c_str());
+
+  bool saved = false;
+  const char* storage = "sd";
+  if (bsp_->storage().sdMounted()) {
+    bsp::SpiGuard guard(bsp_->spi(), 300);
+    if (guard.acquired()) {
+      if (!SD.exists("/apps")) SD.mkdir("/apps");
+      if (!SD.exists(dirPath)) SD.mkdir(dirPath);
+      File f = SD.open(filePath, FILE_WRITE);
+      if (f) {
+        const size_t wr =
+            f.write(reinterpret_cast<const uint8_t*>(content.c_str()), content.length());
+        f.close();
+        saved = (wr == content.length());
+      }
+    }
+  } else if (bsp_->storage().littlefsMounted()) {
+    storage = "lfs";
+    if (!LittleFS.exists("/apps")) LittleFS.mkdir("/apps");
+    if (!LittleFS.exists(dirPath)) LittleFS.mkdir(dirPath);
+    File f = LittleFS.open(filePath, FILE_WRITE);
+    if (f) {
+      const size_t wr =
+          f.write(reinterpret_cast<const uint8_t*>(content.c_str()), content.length());
+      f.close();
+      saved = (wr == content.length());
+    }
+  }
+
+  if (!saved) {
+    sendErrJson(500, "WRITE_FAILED", "Could not save Lua app file to storage");
+    return;
+  }
+
+  if (hooks_.onLuaRescan != nullptr) {
+    hooks_.onLuaRescan(hooks_.ctx);
+  }
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"ok\":true,\"bytes\":%u,\"storage\":", static_cast<unsigned>(content.length()));
+  j.appendQuoted(storage);
+  j.append("}");
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleLuaAction() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const String body = server_.arg("plain");
+  const char* s = body.c_str();
+  const size_t n = body.length();
+
+  char act[24]{};
+  char slug[36]{};
+  if (!core::web::jsonGetString(s, n, "action", act, sizeof(act))) {
+    sendErrJson(422, "VALIDATION_ERROR", "Missing action");
+    return;
+  }
+  core::web::jsonGetString(s, n, "slug", slug, sizeof(slug));
+
+  if (std::strcmp(act, "launch") == 0) {
+    if (!isStrictLuaSlug(slug) || hooks_.onLuaLaunch == nullptr) {
+      sendErrJson(422, "VALIDATION_ERROR", "Valid slug required to launch app");
+      return;
+    }
+    if (hooks_.onLuaLaunch(slug, hooks_.ctx)) {
+      sendOkJson();
+    } else {
+      sendErrJson(404, "NOT_FOUND", "App not found or manifest invalid (check manifest.json)");
+    }
+  } else if (std::strcmp(act, "stop") == 0) {
+    if (hooks_.onLuaStop != nullptr) hooks_.onLuaStop(hooks_.ctx);
+    sendOkJson();
+  } else if (std::strcmp(act, "delete") == 0) {
+    if (!isStrictLuaSlug(slug) || hooks_.onLuaUninstall == nullptr) {
+      sendErrJson(422, "VALIDATION_ERROR", "Valid slug required");
+      return;
+    }
+    if (hooks_.onLuaUninstall(slug, hooks_.ctx)) {
+      sendOkJson();
+    } else {
+      sendErrJson(404, "NOT_FOUND", "App not found");
+    }
+  } else if (std::strcmp(act, "installStarters") == 0) {
+    bool overwrite = false;
+    core::web::jsonGetBool(s, n, "overwrite", overwrite);
+    const size_t installed =
+        hooks_.onLuaInstallStarters ? hooks_.onLuaInstallStarters(overwrite, hooks_.ctx) : 0U;
+    JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+    j.appendf("{\"ok\":true,\"installed\":%u}", static_cast<unsigned>(installed));
+    sendJson(200, jsonBuf_);
+  } else if (std::strcmp(act, "rescan") == 0) {
+    if (hooks_.onLuaRescan != nullptr) hooks_.onLuaRescan(hooks_.ctx);
+    sendOkJson();
+  } else {
+    sendErrJson(422, "VALIDATION_ERROR", "Unknown Lua action");
+  }
+}
+
+void WebConsoleServer::handleFsList() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const String fsArg = server_.hasArg("fs") ? server_.arg("fs") : "sd";
+  String pathArg = server_.hasArg("path") ? server_.arg("path") : "/";
+  if (pathArg.length() == 0) pathArg = "/";
+  if (!core::web::isSafeSdPath(pathArg.c_str())) {
+    sendErrJson(422, "VALIDATION_ERROR", "Invalid path");
+    return;
+  }
+
+  const bool wantSd = (fsArg != "lfs");
+  const bool sdReady = bsp_->storage().sdMounted();
+  const bool useSd = wantSd && sdReady;
+  if (wantSd && !sdReady) {
+    JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+    j.append("{\"fs\":\"sd\",\"sdMounted\":false,\"path\":");
+    j.appendQuoted(pathArg.c_str());
+    j.append(",\"entries\":[]}");
+    sendJson(200, jsonBuf_);
+    return;
+  }
+
+  struct DirItem {
+    char name[48]{};
+    uint32_t size = 0;
+    bool isDir = false;
+  };
+  static constexpr size_t kMaxItems = 120;
+  auto* items = static_cast<DirItem*>(
+      heap_caps_calloc(kMaxItems, sizeof(DirItem), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (items == nullptr) {
+    sendErrJson(500, "OUT_OF_MEMORY", "PSRAM allocation failed");
+    return;
+  }
+
+  size_t count = 0;
+  bool truncated = false;
+  auto scanFs = [&](fs::FS& fs) {
+    if (!fs.exists(pathArg.c_str())) return;
+    File dir = fs.open(pathArg.c_str());
+    if (!dir || !dir.isDirectory()) {
+      if (dir) dir.close();
+      return;
+    }
+    File f = dir.openNextFile();
+    while (f) {
+      const char* bn = baseNameOf(f.name());
+      if (bn[0] != '\0' && bn[0] != '.') {
+        if (count < kMaxItems) {
+          snprintf(items[count].name, sizeof(items[count].name), "%.47s", bn);
+          items[count].isDir = f.isDirectory();
+          items[count].size = items[count].isDir ? 0U : static_cast<uint32_t>(f.size());
+          ++count;
+        } else {
+          truncated = true;
+          f.close();
+          break;
+        }
+      }
+      f.close();
+      f = dir.openNextFile();
+    }
+    dir.close();
+  };
+
+  if (useSd) {
+    bsp::SpiGuard guard(bsp_->spi(), 300);
+    if (guard.acquired()) scanFs(SD);
+  } else if (bsp_->storage().littlefsMounted()) {
+    scanFs(LittleFS);
+  }
+
+  std::sort(items, items + count, [](const DirItem& a, const DirItem& b) {
+    if (a.isDir != b.isDir) return a.isDir;
+    return strcasecmp(a.name, b.name) < 0;
+  });
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"fs\":\"%s\",\"sdMounted\":%s,\"truncated\":%s,\"path\":", useSd ? "sd" : "lfs",
+            sdReady ? "true" : "false", truncated ? "true" : "false");
+  j.appendQuoted(pathArg.c_str());
+  j.append(",\"entries\":[");
+  for (size_t i = 0; i < count; ++i) {
+    j.appendf("%s{\"name\":", i ? "," : "");
+    j.appendQuoted(items[i].name);
+    j.appendf(",\"isDir\":%s,\"size\":%lu}", items[i].isDir ? "true" : "false",
+              static_cast<unsigned long>(items[i].size));
+  }
+  j.append("]}");
+  heap_caps_free(items);
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleFsDownload() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const String fsArg = server_.hasArg("fs") ? server_.arg("fs") : "sd";
+  const String pathArg = server_.arg("path");
+  const bool asAttachment = server_.hasArg("dl") && server_.arg("dl") == "1";
+  if (!core::web::isSafeSdPath(pathArg.c_str()) || pathArg == "/") {
+    sendErrJson(422, "VALIDATION_ERROR", "Invalid file path");
+    return;
+  }
+
+  const bool useSd = (fsArg != "lfs");
+  if (useSd && !bsp_->storage().sdMounted()) {
+    sendErrJson(404, "NO_MEDIA", "MicroSD card not mounted");
+    return;
+  }
+
+  size_t fileSize = 0;
+  bool exists = false;
+  if (useSd) {
+    bsp::SpiGuard guard(bsp_->spi(), 250);
+    if (guard.acquired() && SD.exists(pathArg.c_str())) {
+      File f = SD.open(pathArg.c_str(), FILE_READ);
+      if (f && !f.isDirectory()) {
+        fileSize = static_cast<size_t>(f.size());
+        exists = true;
+      }
+      if (f) f.close();
+    }
+  } else if (bsp_->storage().littlefsMounted() && LittleFS.exists(pathArg.c_str())) {
+    File f = LittleFS.open(pathArg.c_str(), FILE_READ);
+    if (f && !f.isDirectory()) {
+      fileSize = static_cast<size_t>(f.size());
+      exists = true;
+    }
+    if (f) f.close();
+  }
+
+  if (!exists) {
+    sendErrJson(404, "NOT_FOUND", "File not found");
+    return;
+  }
+
+  const char* mime = mimeForPath(pathArg.c_str());
+  server_.sendHeader("Cache-Control", "no-store");
+  if (asAttachment) {
+    char disp[96];
+    snprintf(disp, sizeof(disp), "attachment; filename=\"%.60s\"", baseNameOf(pathArg.c_str()));
+    server_.sendHeader("Content-Disposition", disp);
+  }
+
+  // Fast single-shot PSRAM path for <= 64 KB files
+  if (fileSize <= 65536U) {
+    uint8_t* buf = static_cast<uint8_t*>(
+        heap_caps_malloc(fileSize ? fileSize : 1U, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (buf == nullptr) {
+      sendErrJson(500, "OUT_OF_MEMORY", "PSRAM allocation failed");
+      return;
+    }
+    size_t got = 0;
+    if (useSd) {
+      bsp::SpiGuard guard(bsp_->spi(), 250);
+      if (guard.acquired()) {
+        File f = SD.open(pathArg.c_str(), FILE_READ);
+        if (f) {
+          got = f.read(buf, fileSize);
+          f.close();
+        }
+      }
+    } else {
+      File f = LittleFS.open(pathArg.c_str(), FILE_READ);
+      if (f) {
+        got = f.read(buf, fileSize);
+        f.close();
+      }
+    }
+    server_.send_P(200, mime, reinterpret_cast<const char*>(buf), got);
+    heap_caps_free(buf);
+    return;
+  }
+
+  // Chunked streaming for large files (releases SPI lock between every 8 KB chunk!)
+  static constexpr size_t kChunk = 8192U;
+  uint8_t* chunk = static_cast<uint8_t*>(heap_caps_malloc(kChunk, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (chunk == nullptr) {
+    sendErrJson(500, "OUT_OF_MEMORY", "PSRAM allocation failed");
+    return;
+  }
+  server_.setContentLength(fileSize);
+  server_.send(200, mime, "");
+  WiFiClient client = server_.client();
+  size_t offset = 0;
+  while (offset < fileSize && client.connected()) {
+    const size_t want = ((fileSize - offset) < kChunk) ? (fileSize - offset) : kChunk;
+    size_t got = 0;
+    if (useSd) {
+      bsp::SpiGuard guard(bsp_->spi(), 250);
+      if (guard.acquired()) {
+        File f = SD.open(pathArg.c_str(), FILE_READ);
+        if (f) {
+          if (f.seek(offset)) {
+            got = f.read(chunk, want);
+          }
+          f.close();
+        }
+      }
+    } else {
+      File f = LittleFS.open(pathArg.c_str(), FILE_READ);
+      if (f) {
+        if (f.seek(offset)) {
+          got = f.read(chunk, want);
+        }
+        f.close();
+      }
+    }
+    if (got == 0) break;
+    client.write(chunk, got);
+    offset += got;
+    yield();
+  }
+  heap_caps_free(chunk);
+}
+
+void WebConsoleServer::handleFsWrite() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const String fsArg = server_.hasArg("fs") ? server_.arg("fs") : "sd";
+  const String pathArg = server_.arg("path");
+  if (!core::web::isSafeSdPath(pathArg.c_str()) || pathArg == "/") {
+    sendErrJson(422, "VALIDATION_ERROR", "Invalid file path");
+    return;
+  }
+  const bool useSd = (fsArg != "lfs");
+  if (!useSd && std::strncmp(pathArg.c_str(), "/mesh", 5) == 0) {
+    sendErrJson(403, "PROTECTED_PATH", "Cannot overwrite internal mesh database");
+    return;
+  }
+  const String content = server_.arg("plain");
+  if (content.length() > 65536U) {
+    sendErrJson(413, "TOO_LARGE", "Direct text save limited to 64 KB (use Upload for larger files)");
+    return;
+  }
+
+  bool ok = false;
+  if (useSd) {
+    if (!bsp_->storage().sdMounted()) {
+      sendErrJson(404, "NO_MEDIA", "MicroSD card not mounted");
+      return;
+    }
+    bsp::SpiGuard guard(bsp_->spi(), 300);
+    if (guard.acquired()) {
+      ensureParentDirFs(SD, pathArg.c_str());
+      File f = SD.open(pathArg.c_str(), FILE_WRITE);
+      if (f) {
+        ok = (f.write(reinterpret_cast<const uint8_t*>(content.c_str()), content.length()) ==
+              content.length());
+        f.close();
+      }
+    }
+  } else if (bsp_->storage().littlefsMounted()) {
+    ensureParentDirFs(LittleFS, pathArg.c_str());
+    File f = LittleFS.open(pathArg.c_str(), FILE_WRITE);
+    if (f) {
+      ok = (f.write(reinterpret_cast<const uint8_t*>(content.c_str()), content.length()) ==
+            content.length());
+      f.close();
+    }
+  }
+
+  if (!ok) {
+    sendErrJson(500, "WRITE_FAILED", "Could not write file");
+    return;
+  }
+  if (std::strncmp(pathArg.c_str(), "/apps/", 6) == 0 && hooks_.onLuaRescan != nullptr) {
+    hooks_.onLuaRescan(hooks_.ctx);
+  }
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"ok\":true,\"bytes\":%u}", static_cast<unsigned>(content.length()));
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleFsUploadData() {
+  HTTPUpload& up = server_.upload();
+  if (up.status == UPLOAD_FILE_START) {
+    uploadOk_ = false;
+    uploadBytes_ = 0;
+    uploadPath_[0] = '\0';
+    uploadErr_[0] = '\0';
+
+    if (!isAuthenticated()) {
+      snprintf(uploadErr_, sizeof(uploadErr_), "PIN required");
+      return;
+    }
+    const String fsArg = server_.hasArg("fs") ? server_.arg("fs") : "sd";
+    String dirArg = server_.hasArg("dir") ? server_.arg("dir") : "/";
+    if (dirArg.length() == 0) dirArg = "/";
+    uploadUseSd_ = (fsArg != "lfs");
+
+    const char* leaf = baseNameOf(up.filename.c_str());
+    if (!core::web::isSafeSdPath(dirArg.c_str()) || !isSafeUploadLeaf(leaf)) {
+      snprintf(uploadErr_, sizeof(uploadErr_), "Invalid directory or filename");
+      return;
+    }
+    if (dirArg == "/") {
+      snprintf(uploadPath_, sizeof(uploadPath_), "/%.64s", leaf);
+    } else {
+      snprintf(uploadPath_, sizeof(uploadPath_), "%.90s/%.64s", dirArg.c_str(), leaf);
+    }
+    if (!uploadUseSd_ && std::strncmp(uploadPath_, "/mesh", 5) == 0) {
+      snprintf(uploadErr_, sizeof(uploadErr_), "Cannot upload into internal /mesh");
+      return;
+    }
+
+    if (uploadUseSd_) {
+      if (!bsp_->storage().sdMounted()) {
+        snprintf(uploadErr_, sizeof(uploadErr_), "MicroSD not mounted");
+        return;
+      }
+      bsp::SpiGuard guard(bsp_->spi(), 300);
+      if (guard.acquired()) {
+        ensureParentDirFs(SD, uploadPath_);
+        File f = SD.open(uploadPath_, FILE_WRITE);
+        if (f) {
+          f.close();
+          uploadOk_ = true;
+        } else {
+          snprintf(uploadErr_, sizeof(uploadErr_), "Could not create SD file");
+        }
+      }
+    } else if (bsp_->storage().littlefsMounted()) {
+      ensureParentDirFs(LittleFS, uploadPath_);
+      File f = LittleFS.open(uploadPath_, FILE_WRITE);
+      if (f) {
+        f.close();
+        uploadOk_ = true;
+      } else {
+        snprintf(uploadErr_, sizeof(uploadErr_), "Could not create Flash file");
+      }
+    }
+  } else if (up.status == UPLOAD_FILE_WRITE && uploadOk_) {
+    const size_t maxBytes = uploadUseSd_ ? (4U * 1024U * 1024U) : (256U * 1024U);
+    if (uploadBytes_ + up.currentSize > maxBytes) {
+      uploadOk_ = false;
+      snprintf(uploadErr_, sizeof(uploadErr_), "File exceeds upload limit");
+      return;
+    }
+    if (uploadUseSd_) {
+      bsp::SpiGuard guard(bsp_->spi(), 250);
+      if (guard.acquired()) {
+        File f = SD.open(uploadPath_, FILE_APPEND);
+        if (f) {
+          const size_t wr = f.write(up.buf, up.currentSize);
+          f.close();
+          if (wr == up.currentSize) {
+            uploadBytes_ += wr;
+          } else {
+            uploadOk_ = false;
+            snprintf(uploadErr_, sizeof(uploadErr_), "SD write error");
+          }
+        } else {
+          uploadOk_ = false;
+          snprintf(uploadErr_, sizeof(uploadErr_), "SD append error");
+        }
+      }
+    } else {
+      File f = LittleFS.open(uploadPath_, FILE_APPEND);
+      if (f) {
+        const size_t wr = f.write(up.buf, up.currentSize);
+        f.close();
+        if (wr == up.currentSize) {
+          uploadBytes_ += wr;
+        } else {
+          uploadOk_ = false;
+          snprintf(uploadErr_, sizeof(uploadErr_), "Flash write error");
+        }
+      }
+    }
+  } else if (up.status == UPLOAD_FILE_END) {
+    if (uploadOk_ && std::strncmp(uploadPath_, "/apps/", 6) == 0 && hooks_.onLuaRescan != nullptr) {
+      hooks_.onLuaRescan(hooks_.ctx);
+    }
+  }
+}
+
+void WebConsoleServer::handleFsUploadDone() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (!uploadOk_) {
+    sendErrJson(400, "UPLOAD_FAILED", uploadErr_[0] ? uploadErr_ : "Upload failed");
+    return;
+  }
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"ok\":true,\"bytes\":%u,\"path\":", static_cast<unsigned>(uploadBytes_));
+  j.appendQuoted(uploadPath_);
+  j.append("}");
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleFsAction() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const String body = server_.arg("plain");
+  const char* s = body.c_str();
+  const size_t n = body.length();
+
+  char fsName[8] = "sd";
+  char act[16]{};
+  char path[160]{};
+  core::web::jsonGetString(s, n, "fs", fsName, sizeof(fsName));
+  if (!core::web::jsonGetString(s, n, "action", act, sizeof(act)) ||
+      !core::web::jsonGetString(s, n, "path", path, sizeof(path)) ||
+      !core::web::isSafeSdPath(path) || std::strcmp(path, "/") == 0) {
+    sendErrJson(422, "VALIDATION_ERROR", "Valid action and path required");
+    return;
+  }
+
+  const bool useSd = (std::strcmp(fsName, "lfs") != 0);
+  if (!useSd && std::strncmp(path, "/mesh", 5) == 0) {
+    sendErrJson(403, "PROTECTED_PATH", "Internal mesh store is protected");
+    return;
+  }
+
+  auto doAction = [&](fs::FS& fs) -> bool {
+    if (std::strcmp(act, "mkdir") == 0) {
+      return fs.exists(path) ? true : fs.mkdir(path);
+    }
+    if (std::strcmp(act, "delete") == 0) {
+      if (!fs.exists(path)) return false;
+      File f = fs.open(path);
+      if (!f) return false;
+      const bool isDir = f.isDirectory();
+      f.close();
+      return isDir ? fs.rmdir(path) : fs.remove(path);
+    }
+    return false;
+  };
+
+  bool ok = false;
+  if (useSd) {
+    if (!bsp_->storage().sdMounted()) {
+      sendErrJson(404, "NO_MEDIA", "MicroSD card not mounted");
+      return;
+    }
+    bsp::SpiGuard guard(bsp_->spi(), 300);
+    if (guard.acquired()) ok = doAction(SD);
+  } else if (bsp_->storage().littlefsMounted()) {
+    ok = doAction(LittleFS);
+  }
+
+  if (!ok) {
+    sendErrJson(409, "FS_ACTION_FAILED",
+                std::strcmp(act, "delete") == 0 ? "Could not delete (directory must be empty)"
+                                                : "Could not create folder");
+    return;
+  }
+  if (std::strncmp(path, "/apps/", 6) == 0 && hooks_.onLuaRescan != nullptr) {
+    hooks_.onLuaRescan(hooks_.ctx);
+  }
+  sendOkJson();
+}
+
+void WebConsoleServer::handleBackupExport() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+
+  const auto& st = bsp_->settings();
+  const auto& gc = gps_->config();
+  const auto& ac = audio_->config();
+  const auto& rcActive = radio_->config();
+  const auto& rcMt = radio_->savedProfileConfig(core::RadioProfile::Meshtastic);
+  const auto& rcMc = radio_->savedProfileConfig(core::RadioProfile::MeshCore);
+  const auto& rcRaw = radio_->savedProfileConfig(core::RadioProfile::RawLoRa);
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.append("{\"format\":\"offgrid-os-backup\",\"schemaVersion\":1,\"firmware\":\"0.8.0\",");
+  j.append("\"secretsOmitted\":true,\"device\":{\"nodeName\":");
+  j.appendQuoted(st.nodeName);
+  j.appendf(",\"displayBrightnessPct\":%u,\"displayTimeoutSec\":%u,"
+            "\"kbBrightnessPct\":%u,\"kbTimeoutSec\":%u,\"kbAutoCap\":%s,"
+            "\"kbDoubleSpacePeriod\":%s,\"trackballSpeed\":%u,\"trackballAccel\":%s,"
+            "\"trackballHoldMs\":%u,\"volumePct\":%u,\"keyClicks\":%s,\"quietHours\":%s},",
+            static_cast<unsigned>(st.displayBrightnessPct),
+            static_cast<unsigned>(st.displayTimeoutSec),
+            static_cast<unsigned>(st.kbBrightnessPct), static_cast<unsigned>(st.kbTimeoutSec),
+            st.kbAutoCap ? "true" : "false", st.kbDoubleSpacePeriod ? "true" : "false",
+            static_cast<unsigned>(st.trackballSpeed), st.trackballAccel ? "true" : "false",
+            static_cast<unsigned>(st.trackballHoldMs), static_cast<unsigned>(st.volumePct),
+            st.keyClicks ? "true" : "false", st.quietHours ? "true" : "false");
+
+  j.appendf("\"radioActiveProfile\":%u,\"radioEnabled\":%s,\"radioListenOnly\":%s,",
+            static_cast<unsigned>(rcActive.profile),
+            radio_->metrics().enabled ? "true" : "false",
+            radio_->metrics().listenOnly ? "true" : "false");
+  j.append("\"radioMeshtastic\":");
+  writeRadioProfileJson(j, rcMt);
+  j.append(",\"radioMeshCore\":");
+  writeRadioProfileJson(j, rcMc);
+  j.append(",\"radioRaw\":");
+  writeRadioProfileJson(j, rcRaw);
+
+  j.appendf(",\"gps\":{\"enabled\":%s,\"constellationMask\":%u,\"powerMode\":%u,"
+            "\"updateRateSec\":%u,\"broadcastPosition\":%s,\"broadcastIntervalMin\":%u,"
+            "\"preciseLocation\":%s,\"coordFormat\":%u,\"imperialUnits\":%s,"
+            "\"syncClockFromGps\":%s,\"tzOffsetMinutes\":%d},",
+            gc.enabled ? "true" : "false", static_cast<unsigned>(gc.constellationMask),
+            static_cast<unsigned>(gc.powerMode), static_cast<unsigned>(gc.updateRateSec),
+            gc.broadcastPosition ? "true" : "false",
+            static_cast<unsigned>(gc.broadcastIntervalMin), gc.preciseLocation ? "true" : "false",
+            static_cast<unsigned>(gc.coordFormat), gc.imperialUnits ? "true" : "false",
+            gc.syncClockFromGps ? "true" : "false", static_cast<int>(gc.tzOffsetMinutes));
+
+  j.appendf("\"audio\":{\"silent\":%s,\"msgTone\":%u,\"channelTone\":%u,"
+            "\"quietStartHour\":%u,\"quietEndHour\":%u,\"keyRepeat\":%u,\"symbolLock\":%s},",
+            audio_->isSilent() ? "true" : "false", static_cast<unsigned>(ac.msgTone),
+            static_cast<unsigned>(ac.channelTone), static_cast<unsigned>(ac.quietStartHour),
+            static_cast<unsigned>(ac.quietEndHour), static_cast<unsigned>(ac.keyRepeat),
+            ac.symbolLock ? "true" : "false");
+
+  j.appendf("\"ble\":{\"profile\":%u},\"wifi\":{\"autoConnect\":%s},\"web\":{\"hostname\":",
+            static_cast<unsigned>(ble_->profile()),
+            wifi_->config().autoConnect ? "true" : "false");
+  j.appendQuoted(config_.hostname);
+  j.appendf(",\"mirrorEnabled\":%s,\"pinEnabled\":%s}}",
+            config_.mirrorEnabled ? "true" : "false", config_.pinEnabled ? "true" : "false");
+
+  char disp[96];
+  snprintf(disp, sizeof(disp), "attachment; filename=\"offgrid-backup-%.24s.json\"", st.nodeName);
+  server_.sendHeader("Content-Disposition", disp);
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleBackupRestore() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const String body = server_.arg("plain");
+  const char* s = body.c_str();
+  const size_t n = body.length();
+
+  char fmt[32]{};
+  if (!core::web::jsonGetString(s, n, "format", fmt, sizeof(fmt)) ||
+      std::strcmp(fmt, "offgrid-os-backup") != 0) {
+    sendErrJson(422, "INVALID_BACKUP", "Not a valid Off Grid OS backup file");
+    return;
+  }
+
+  const char* sub = nullptr;
+  size_t subLen = 0;
+  int64_t iv = 0;
+  bool bv = false;
+  int restoredSections = 0;
+
+  // 1. Device Settings
+  if (core::web::jsonGetObject(s, n, "device", sub, subLen)) {
+    auto st = bsp_->settings();
+    char nm[core::kNodeNameMaxLen]{};
+    if (core::web::jsonGetString(sub, subLen, "nodeName", nm, sizeof(nm)) && nm[0] != '\0') {
+      snprintf(st.nodeName, sizeof(st.nodeName), "%.23s", nm);
+    }
+    if (core::web::jsonGetInt(sub, subLen, "displayBrightnessPct", iv))
+      st.displayBrightnessPct = static_cast<uint8_t>(iv);
+    if (core::web::jsonGetInt(sub, subLen, "displayTimeoutSec", iv))
+      st.displayTimeoutSec = static_cast<uint16_t>(iv);
+    if (core::web::jsonGetInt(sub, subLen, "kbBrightnessPct", iv))
+      st.kbBrightnessPct = static_cast<uint8_t>(iv);
+    if (core::web::jsonGetInt(sub, subLen, "kbTimeoutSec", iv))
+      st.kbTimeoutSec = static_cast<uint16_t>(iv);
+    if (core::web::jsonGetBool(sub, subLen, "kbAutoCap", bv)) st.kbAutoCap = bv;
+    if (core::web::jsonGetBool(sub, subLen, "kbDoubleSpacePeriod", bv)) st.kbDoubleSpacePeriod = bv;
+    if (core::web::jsonGetInt(sub, subLen, "trackballSpeed", iv))
+      st.trackballSpeed = static_cast<uint8_t>(iv);
+    if (core::web::jsonGetBool(sub, subLen, "trackballAccel", bv)) st.trackballAccel = bv;
+    if (core::web::jsonGetInt(sub, subLen, "trackballHoldMs", iv))
+      st.trackballHoldMs = static_cast<uint16_t>(iv);
+    if (core::web::jsonGetInt(sub, subLen, "volumePct", iv))
+      st.volumePct = static_cast<uint8_t>(iv);
+    if (core::web::jsonGetBool(sub, subLen, "keyClicks", bv)) st.keyClicks = bv;
+    if (core::web::jsonGetBool(sub, subLen, "quietHours", bv)) st.quietHours = bv;
+    st = core::sanitizeSettings(st);
+    bsp_->settings() = st;
+    bsp_->settingsStore().save(st);
+    bsp_->display().setBrightness(st.displayBrightnessPct);
+    bsp_->keyboard().setBacklight(st.kbBrightnessPct);
+    bsp_->keyboard().setBacklightTimeout(st.kbTimeoutSec);
+    bsp_->trackball().configure(st.trackballSpeed, st.trackballAccel, st.trackballHoldMs);
+    audio_->setVolumePct(st.volumePct);
+    if (ble_ != nullptr) ble_->refreshDeviceName();
+    ++restoredSections;
+  }
+
+  // 2. Radio Profiles (all 3 profiles + active profile)
+  int64_t activeProf = static_cast<int64_t>(radio_->config().profile);
+  core::web::jsonGetInt(s, n, "radioActiveProfile", activeProf);
+  auto restoreProf = [&](const char* key, core::RadioProfile prof) {
+    if (!core::web::jsonGetObject(s, n, key, sub, subLen)) return;
+    auto rc = radio_->savedProfileConfig(prof);
+    if (parseRadioProfileJson(sub, subLen, prof, rc)) {
+      radio_->applyConfig(rc, true);
+      ++restoredSections;
+    }
+  };
+  restoreProf("radioRaw", core::RadioProfile::RawLoRa);
+  restoreProf("radioMeshCore", core::RadioProfile::MeshCore);
+  restoreProf("radioMeshtastic", core::RadioProfile::Meshtastic);
+  if (activeProf >= 0 && activeProf <= 2) {
+    radio_->switchProfile(static_cast<core::RadioProfile>(activeProf));
+  }
+  if (core::web::jsonGetBool(s, n, "radioListenOnly", bv)) radio_->setListenOnly(bv);
+  if (core::web::jsonGetBool(s, n, "radioEnabled", bv)) radio_->setEnabled(bv);
+  mesh_->syncDefaultMeshtasticChannel();
+
+  // 3. GPS Config
+  if (core::web::jsonGetObject(s, n, "gps", sub, subLen)) {
+    auto gc = gps_->config();
+    if (core::web::jsonGetBool(sub, subLen, "enabled", bv)) gc.enabled = bv;
+    if (core::web::jsonGetInt(sub, subLen, "constellationMask", iv))
+      gc.constellationMask = static_cast<uint8_t>(iv);
+    if (core::web::jsonGetInt(sub, subLen, "powerMode", iv) && iv >= 0 && iv <= 2)
+      gc.powerMode = static_cast<core::GpsPowerMode>(iv);
+    if (core::web::jsonGetInt(sub, subLen, "updateRateSec", iv))
+      gc.updateRateSec = static_cast<uint8_t>(iv);
+    if (core::web::jsonGetBool(sub, subLen, "broadcastPosition", bv)) gc.broadcastPosition = bv;
+    if (core::web::jsonGetInt(sub, subLen, "broadcastIntervalMin", iv))
+      gc.broadcastIntervalMin = static_cast<uint16_t>(iv);
+    if (core::web::jsonGetBool(sub, subLen, "preciseLocation", bv)) gc.preciseLocation = bv;
+    if (core::web::jsonGetInt(sub, subLen, "coordFormat", iv) && iv >= 0 && iv <= 2)
+      gc.coordFormat = static_cast<core::CoordFormat>(iv);
+    if (core::web::jsonGetBool(sub, subLen, "imperialUnits", bv)) gc.imperialUnits = bv;
+    if (core::web::jsonGetBool(sub, subLen, "syncClockFromGps", bv)) gc.syncClockFromGps = bv;
+    if (core::web::jsonGetInt(sub, subLen, "tzOffsetMinutes", iv))
+      gc.tzOffsetMinutes = static_cast<int16_t>(iv);
+    gps_->applyConfig(gc, true);
+    ++restoredSections;
+  }
+
+  // 4. Audio Config
+  if (core::web::jsonGetObject(s, n, "audio", sub, subLen)) {
+    auto ac = audio_->config();
+    if (core::web::jsonGetBool(sub, subLen, "silent", bv)) audio_->setSilent(bv);
+    if (core::web::jsonGetInt(sub, subLen, "msgTone", iv) && iv >= 0 && iv <= 4)
+      ac.msgTone = static_cast<core::audio::MessageTone>(iv);
+    if (core::web::jsonGetInt(sub, subLen, "channelTone", iv) && iv >= 0 && iv <= 4)
+      ac.channelTone = static_cast<core::audio::ChannelTone>(iv);
+    if (core::web::jsonGetInt(sub, subLen, "quietStartHour", iv))
+      ac.quietStartHour = static_cast<uint8_t>(iv);
+    if (core::web::jsonGetInt(sub, subLen, "quietEndHour", iv))
+      ac.quietEndHour = static_cast<uint8_t>(iv);
+    if (core::web::jsonGetInt(sub, subLen, "keyRepeat", iv) && iv >= 0 && iv <= 3)
+      ac.keyRepeat = static_cast<core::audio::KeyRepeatPreset>(iv);
+    if (core::web::jsonGetBool(sub, subLen, "symbolLock", bv)) ac.symbolLock = bv;
+    audio_->applyConfig(ac, true);
+    ++restoredSections;
+  }
+
+  // 5. BLE Profile
+  if (core::web::jsonGetObject(s, n, "ble", sub, subLen)) {
+    if (core::web::jsonGetInt(sub, subLen, "profile", iv) && iv >= 0 && iv <= 2) {
+      ble_->setProfile(static_cast<BleProfile>(iv));
+      ++restoredSections;
+    }
+  }
+
+  // 6. Web Console (safe non-secret settings)
+  if (core::web::jsonGetObject(s, n, "web", sub, subLen)) {
+    auto wc = config_;
+    char host[core::web::kHostnameMaxLen]{};
+    if (core::web::jsonGetString(sub, subLen, "hostname", host, sizeof(host)) && host[0] != '\0') {
+      snprintf(wc.hostname, sizeof(wc.hostname), "%.23s", host);
+    }
+    if (core::web::jsonGetBool(sub, subLen, "mirrorEnabled", bv)) wc.mirrorEnabled = bv;
+    applyConfig(wc, true);
+    ++restoredSections;
+  }
+
+  if (hooks_.onRadioConfigUpdated != nullptr) hooks_.onRadioConfigUpdated(hooks_.ctx);
+  if (hooks_.onDeviceSettingsUpdated != nullptr) hooks_.onDeviceSettingsUpdated(hooks_.ctx);
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"ok\":true,\"restoredSections\":%d}", restoredSections);
+  sendJson(200, jsonBuf_);
 }
 
 }  // namespace lily::conn
