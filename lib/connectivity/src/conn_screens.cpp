@@ -1046,7 +1046,7 @@ class BluetoothScreen final : public ui::IScreen {
       return;
     }
     if (!gBleSvc->isHidConnected()) {
-      mgr_->showToast("Pair 'LilyOS-KB' from phone/PC first", ui::ToastTone::Info, 2200);
+      mgr_->showToast("Pair 'OffGrid-KB' from phone/PC first", ui::ToastTone::Info, 2200);
       return;
     }
     typingCapture_ = !typingCapture_;
@@ -1149,7 +1149,7 @@ class BluetoothScreen final : public ui::IScreen {
       lv_obj_set_style_text_color(hidSubLbl_, lv_color_hex(0x7FE3A0U), 0);
     } else {
       lv_label_set_text(hidSubLbl_,
-                        "Pair \"LilyOS-KB\" from your phone or PC to type wirelessly.");
+                        "Pair \"OffGrid-KB\" from your phone or PC to type wirelessly.");
       lv_obj_set_style_text_color(hidSubLbl_, lv_color_hex(ui::colors::kTextSecondary), 0);
     }
 

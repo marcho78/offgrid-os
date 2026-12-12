@@ -14,7 +14,7 @@ namespace {
 
 constexpr uint32_t kWorkerStackBytes = 10240U;
 constexpr size_t kMinFreeInternalForTls = 52000U;
-constexpr const char* kUserAgent = "LilyOS/0.7 (T-Deck Plus Offline Maps)";
+constexpr const char* kUserAgent = "OffGridOS/0.8 (T-Deck Plus Offline Maps)";
 
 void urlEncode(const char* src, char* dst, size_t dstCap) {
   static const char kHex[] = "0123456789ABCDEF";

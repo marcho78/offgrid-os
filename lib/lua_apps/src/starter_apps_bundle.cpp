@@ -6,7 +6,7 @@ constexpr char k_signal_meter_manifest[] = R"LILY({
   "id": "signal_meter",
   "name": "Signal Meter",
   "version": "1.0.0",
-  "author": "LilyOS",
+  "author": "Devsec AI",
   "description": "Live LoRa RSSI/SNR meter, GPS range & Geiger tone",
   "category": "radio",
   "icon": "radio",
@@ -180,7 +180,7 @@ constexpr char k_calculator_manifest[] = R"LILY({
   "id": "calculator",
   "name": "Field Calc",
   "version": "1.0.0",
-  "author": "LilyOS",
+  "author": "Devsec AI",
   "description": "Calculator & RF dBm/mW / antenna wavelength tool",
   "category": "utility",
   "icon": "note",
@@ -321,7 +321,7 @@ constexpr char k_morse_keyer_manifest[] = R"LILY({
   "id": "morse_keyer",
   "name": "Morse Keyer",
   "version": "1.0.0",
-  "author": "LilyOS",
+  "author": "Devsec AI",
   "description": "Text-to-Morse speaker keyer, WPM control & SOS/CQ",
   "category": "radio",
   "icon": "sound",
@@ -426,8 +426,8 @@ function on_init()
 
   lily.ui.card()
   w.status = lily.ui.label("Ready", { style = "title", color = 0x5AD7F0 })
-  w.pattern = lily.ui.label(encode_preview("CQ LILYOS"), { style = "mono" })
-  w.input = lily.ui.input("Type message to key...", "CQ LILYOS", function(txt)
+  w.pattern = lily.ui.label(encode_preview("CQ OFFGRID"), { style = "mono" })
+  w.input = lily.ui.input("Type message to key...", "CQ OFFGRID", function(txt)
     start_tx(txt)
   end)
   lily.ui.button("Play Message", function()
@@ -512,7 +512,7 @@ constexpr char k_snake_manifest[] = R"LILY({
   "id": "snake",
   "name": "Snake",
   "version": "1.0.0",
-  "author": "LilyOS",
+  "author": "Devsec AI",
   "description": "2D Canvas arcade Snake with trackball & high score",
   "category": "game",
   "icon": "apps",

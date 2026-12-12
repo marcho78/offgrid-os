@@ -99,7 +99,7 @@ void BleService::buildDeviceName() {
                static_cast<unsigned>(meshtasticNodeId_ & 0xFFFFU));
       break;
     case BleProfile::Keyboard:
-      snprintf(devName_, sizeof(devName_), "LilyOS-KB");
+      snprintf(devName_, sizeof(devName_), "OffGrid-KB");
       break;
   }
 }
@@ -427,7 +427,7 @@ bool BleService::setupProfileGatt() {
     sec.setAuthenticationMode(true, false, true);
 
     BLEHIDDevice hid(server);
-    hid.manufacturer("LilyOS");
+    hid.manufacturer("Devsec AI");
     hid.pnp(0x02, 0x05AC, 0x820A, 0x0210);
     hid.hidInfo(0x00, 0x01);
     hid.reportMap(kKeyboardReportMap, sizeof(kKeyboardReportMap));

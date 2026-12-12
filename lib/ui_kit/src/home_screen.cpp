@@ -729,7 +729,7 @@ class SettingsOverviewScreen final : public IScreen {
     }
     addNavRow(g3, "Storage", storVal, &lily_icon_sd, colors::kHueSystem,
               core::ScreenId::StorageSettings, true, group, mgr);
-    addNavRow(g3, "About", "LilyOS 0.7.0", &lily_icon_info, colors::kHueSystem,
+    addNavRow(g3, "About", "Off Grid OS 0.8.0", &lily_icon_info, colors::kHueSystem,
               core::ScreenId::AboutSettings, true, group, mgr);
   }
 
@@ -1202,7 +1202,7 @@ class AboutScreen final : public IScreen {
     lv_obj_t* body = createScrollBody(root);
     lv_obj_t* card = createGroupedList(body);
 
-    addInfoRow(card, "OS", "LilyOS 0.2.0 (ui-kit)", false, false, group);
+    addInfoRow(card, "OS", "Off Grid OS 0.8.0", false, false, group);
     addInfoRow(card, "Device", "LILYGO T-Deck Plus", false, true, group);
 
     char memBuf[32];

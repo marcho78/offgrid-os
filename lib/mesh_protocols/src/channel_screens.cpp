@@ -521,7 +521,7 @@ class NodeIdentityScreen final : public IScreen {
     lv_obj_set_style_pad_all(nameCard, 10, 0);
     lv_obj_set_style_pad_row(nameCard, 8, 0);
 
-    nameTa_ = createInputField(nameCard, "Broadcast Node Name", "LilyOS-Node", 20, group);
+    nameTa_ = createInputField(nameCard, "Broadcast Node Name", "OffGrid-Node", 20, group);
     lv_textarea_set_text(nameTa_, mgr.bsp().settings().nodeName);
 
     lv_obj_t* saveBtn = lv_button_create(nameCard);

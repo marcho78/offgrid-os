@@ -2,7 +2,7 @@
   "id": "signal_meter",
   "name": "Signal Meter",
   "version": "1.0.0",
-  "author": "LilyOS",
+  "author": "Devsec AI",
   "description": "Live LoRa RSSI/SNR meter, GPS range & Geiger tone",
   "category": "radio",
   "icon": "radio",

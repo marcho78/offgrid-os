@@ -330,7 +330,7 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
 
   switch (cmd) {
     case mc::kCmdDeviceQuery: {
-      const size_t n = mc::encodeDeviceInfo(7, 32, 8, 0, "LilyOS 0.7", "LILYGO T-Deck Plus",
+      const size_t n = mc::encodeDeviceInfo(7, 32, 8, 0, "OffGrid 0.8", "LILYGO T-Deck Plus",
                                             "0.7.0", txScratch_, sizeof(txScratch_));
       sendMeshCoreResp(txScratch_, n, viaTcp);
       break;

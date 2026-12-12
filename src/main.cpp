@@ -26,6 +26,7 @@
 #include "lily/mesh/mesh_service.hpp"
 #include "lily/radio/radio_screens.hpp"
 #include "lily/radio/radio_service.hpp"
+#include "lily/ui/boot_splash.hpp"
 #include "lily/ui/home_screen.hpp"
 #include "lily/ui/lvgl_bridge.hpp"
 #include "lily/ui/screen.hpp"
@@ -51,6 +52,7 @@ lily::lua::LuaAppManager* gLuaMgr = nullptr;
 lily::lua::LuaRuntime* gLuaRt = nullptr;
 lily::ui::LvglBridge gBridge;
 lily::ui::ScreenManager gShell;
+lily::ui::BootSplash gBootSplash;
 
 uint32_t gBootMs = 0;
 uint32_t gLastBatMs = 0;
@@ -208,6 +210,9 @@ void onQuickVolumeChange(uint8_t pct, void*) {
 }
 
 void onShellKeyPressed(uint8_t, void*) {
+  if (gBootSplash.isActive()) {
+    gBootSplash.dismissEarly(millis());
+  }
   if (gAudio != nullptr) {
     gAudio->playKeyClick();
   }
@@ -373,7 +378,7 @@ void logBootTelemetry() {
   const uint32_t stackFreeBytes =
       static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr)) * sizeof(StackType_t);
   Serial.println("========================================");
-  Serial.println("LilyOS 0.8.0 (lua-apps: Sandboxed Lua 5.4) Boot Telemetry");
+  Serial.println("Off Grid OS 0.8.0 (by Devsec AI · @devsec_ai) Boot Telemetry");
   Serial.println("========================================");
   Serial.printf("Reset:    %s | LoopStackMinFree: %lu B (of 16384 B)\n",
                 resetReasonName(esp_reset_reason()),
@@ -456,7 +461,7 @@ void logBootTelemetry() {
                   static_cast<unsigned long>(gCompanion->rxCmdCount()),
                   static_cast<unsigned long>(gCompanion->txRespCount()));
   }
-  Serial.println("[LilyOS] Shell + SX1262 + Mesh + GNSS + Audio + Wi-Fi/BLE ready");
+  Serial.println("[Off Grid OS] Shell + SX1262 + Mesh + GNSS + Audio + Wi-Fi/BLE + Lua ready");
   Serial.println("========================================");
 }
 
@@ -618,6 +623,7 @@ void setup() {
   syncStateFromHardware();
   gUsbTransfer.init(gBsp, queryUsbGps, nullptr);
   gShell.init(gBsp, gBridge);
+  gBootSplash.start(millis(), 2400U);
 
   gBridge.tick(millis());
   logBootTelemetry();
@@ -706,6 +712,9 @@ void loop() {
       gShell.push(lily::core::ScreenId::AboutSettings);
     } else if (c == '0') {
       gShell.goHome();
+    } else if (c == 'z' || c == 'Z') {
+      gBootSplash.start(millis(), 2400U);
+      Serial.println("[BOOT] Replaying Off Grid OS boot screen");
     } else if (c == 'a' || c == 'A') {
       gShell.push(lily::core::ScreenId::Apps);
     } else if (c == 'l' || c == 'L') {
@@ -811,6 +820,7 @@ void loop() {
       gShell.refreshStatusBar();
     }
   }
+  gBootSplash.tick(now);
   gBridge.tick(now);
   gShell.tick(now);
 

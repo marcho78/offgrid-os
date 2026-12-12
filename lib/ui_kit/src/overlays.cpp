@@ -174,7 +174,7 @@ void QuickControlsOverlay::create(lv_obj_t* topLayer, ScreenManager& mgr) {
   lv_obj_set_style_text_color(timeLbl_, lv_color_hex(colors::kTextPrimary), 0);
 
   dateLbl_ = lv_label_create(hdrLeft);
-  lv_label_set_text(dateLbl_, "LilyOS");
+  lv_label_set_text(dateLbl_, "Off Grid OS");
   lv_obj_set_style_text_font(dateLbl_, Theme::fontSecondary11(), 0);
   lv_obj_set_style_text_color(dateLbl_, lv_color_hex(colors::kTextSecondary), 0);
   lv_obj_set_style_pad_bottom(dateLbl_, 2, 0);

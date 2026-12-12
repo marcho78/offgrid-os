@@ -2,7 +2,7 @@
   "id": "snake",
   "name": "Snake",
   "version": "1.0.0",
-  "author": "LilyOS",
+  "author": "Devsec AI",
   "description": "2D Canvas arcade Snake with trackball & high score",
   "category": "game",
   "icon": "apps",

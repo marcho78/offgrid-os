@@ -5,11 +5,13 @@
 #include <cstdio>
 #include <cstring>
 #include <esp_heap_caps.h>
+#include <lgfx/utility/lgfx_qrcode.h>
 #include "lily/core/connectivity_types.hpp"
 #include "lily/core/radio_regions.hpp"
 #include "lily/core/settings_model.hpp"
 #include "lily/ui/components.hpp"
 #include "lily/ui/icons.hpp"
+#include "lily/ui/logo.hpp"
 #include "lily/ui/theme.hpp"
 
 namespace lily::conn {
@@ -685,7 +687,7 @@ class StorageScreen final : public ui::IScreen {
 };
 
 // ============================================================
-// 4. Live AboutScreen (LilyOS 0.7.0 Full Hardware Diagnostics)
+// 4. Live AboutScreen (Off Grid OS 0.8.0 · Devsec AI + QR Links)
 // ============================================================
 
 class LiveAboutScreen final : public ui::IScreen {
@@ -694,15 +696,102 @@ class LiveAboutScreen final : public ui::IScreen {
   const char* title() const override { return "About"; }
 
   void onCreate(lv_obj_t* root, lv_group_t* group, ui::ScreenManager& mgr) override {
+    root_ = root;
+    group_ = group;
     mgr_ = &mgr;
     lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(root, 0, 0);
     ui::createAppHeader(root, "About", false, goBack, &mgr, group);
 
     lv_obj_t* body = makeScrollBody(root);
+
+    // 1. Hero Brand Lockup Card (Custom Emblem + Off Grid OS + by Devsec AI)
+    lv_obj_t* hero = ui::createGroupedList(body, 300);
+    lv_obj_set_style_pad_all(hero, 10, 0);
+    lv_obj_set_flex_flow(hero, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(hero, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(hero, 11, 0);
+
+    lv_obj_t* logoImg = lv_image_create(hero);
+    lv_image_set_src(logoImg, &offgrid_logo_36);
+
+    lv_obj_t* heroCol = lv_obj_create(hero);
+    clearChrome(heroCol);
+    lv_obj_set_flex_grow(heroCol, 1);
+    lv_obj_set_height(heroCol, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(heroCol, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(heroCol, 2, 0);
+
+    lv_obj_t* titleRow = lv_obj_create(heroCol);
+    clearChrome(titleRow);
+    lv_obj_set_size(titleRow, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(titleRow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(titleRow, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(titleRow, 6, 0);
+
+    lv_obj_t* osTitle = lv_label_create(titleRow);
+    lv_label_set_text(osTitle, "Off Grid OS");
+    lv_obj_set_style_text_font(osTitle, ui::Theme::fontTitle15(), 0);
+    lv_obj_set_style_text_color(osTitle, lv_color_hex(ui::colors::kTextPrimary), 0);
+
+    lv_obj_t* verChip = lv_obj_create(titleRow);
+    clearChrome(verChip);
+    lv_obj_set_size(verChip, LV_SIZE_CONTENT, 16);
+    lv_obj_set_style_radius(verChip, 8, 0);
+    lv_obj_set_style_bg_color(verChip, lv_color_hex(ui::colors::kContainer), 0);
+    lv_obj_set_style_bg_opa(verChip, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_left(verChip, 6, 0);
+    lv_obj_set_style_pad_right(verChip, 6, 0);
+    lv_obj_t* verLbl = lv_label_create(verChip);
+    lv_label_set_text(verLbl, "v0.8.0");
+    lv_obj_set_style_text_font(verLbl, ui::Theme::fontKeycap9(), 0);
+    lv_obj_set_style_text_color(verLbl, lv_color_hex(ui::colors::kPrimary), 0);
+    lv_obj_center(verLbl);
+
+    lv_obj_t* byLbl = lv_label_create(heroCol);
+    lv_label_set_text(byLbl, "by Devsec AI");
+    lv_obj_set_style_text_font(byLbl, ui::Theme::fontSecondary11(), 0);
+    lv_obj_set_style_text_color(byLbl, lv_color_hex(ui::colors::kTextSecondary), 0);
+
+    // 2. Creator & Links Card (Tap either row for scannable QR code)
+    ui::createSectionHeader(body, "CREATOR & LINKS");
+    lv_obj_t* linksCard = ui::createGroupedList(body, 300);
+
+    ui::ListRowSpec xRow{};
+    xRow.title = "X · @devsec_ai";
+    xRow.subtitle = "x.com/devsec_ai · Tap for QR";
+    xRow.value = "QR";
+    xRow.icon = &lily_icon_messages;
+    xRow.hue = ui::colors::kHueMessages;
+    xRow.rightKind = ui::RowRightKind::ValueChevron;
+    xRow.showTopDivider = false;
+    xRow.onClick = [](void* c) {
+      static_cast<LiveAboutScreen*>(c)->openQrModal("@devsec_ai on X", "x.com/devsec_ai",
+                                                    "https://x.com/devsec_ai");
+    };
+    xRow.ctx = this;
+    ui::addListRow(linksCard, xRow, group);
+
+    ui::ListRowSpec webRow{};
+    webRow.title = "Website";
+    webRow.subtitle = "offgrid.devsecai.sh · Tap for QR";
+    webRow.value = "QR";
+    webRow.icon = &lily_icon_wifi;
+    webRow.hue = ui::colors::kHueApps;
+    webRow.rightKind = ui::RowRightKind::ValueChevron;
+    webRow.showTopDivider = true;
+    webRow.onClick = [](void* c) {
+      static_cast<LiveAboutScreen*>(c)->openQrModal("Off Grid OS Site", "offgrid.devsecai.sh",
+                                                    "https://offgrid.devsecai.sh");
+    };
+    webRow.ctx = this;
+    ui::addListRow(linksCard, webRow, group);
+
+    // 3. Hardware & Live Diagnostics Card
+    ui::createSectionHeader(body, "DEVICE & SYSTEM");
     lv_obj_t* card = ui::createGroupedList(body, 300);
 
-    addKvRow(card, "OS", "LilyOS 0.8.0", false, false, group);
+    addKvRow(card, "OS", "Off Grid OS 0.8.0", false, false, group);
     addKvRow(card, "Device", "LILYGO T-Deck Plus", false, true, group);
     addKvRow(card, "SoC", "ESP32-S3 · 240 MHz", true, true, group);
 
@@ -733,6 +822,16 @@ class LiveAboutScreen final : public ui::IScreen {
 
   void onShow(ui::ScreenManager&) override { refreshLive(); }
 
+  void onDestroy() override { closeQrModal(); }
+
+  bool onCaptureRawKey(uint8_t ascii, ui::ScreenManager&) override {
+    if (qrModal_ != nullptr && (ascii == 0x1B || ascii == '\r' || ascii == '\n')) {
+      closeQrModal();
+      return true;
+    }
+    return false;
+  }
+
   void onTick(uint32_t nowMs, ui::ScreenManager&) override {
     if ((nowMs - lastMs_) >= 1000U) {
       lastMs_ = nowMs;
@@ -741,6 +840,136 @@ class LiveAboutScreen final : public ui::IScreen {
   }
 
  private:
+  void openQrModal(const char* heading, const char* displayUrl, const char* fullUrl) {
+    closeQrModal();
+    if (root_ == nullptr) return;
+
+    constexpr uint8_t kQrVer = 3;  // 29x29 modules (holds up to 53 bytes ECC_LOW)
+    constexpr int32_t kScale = 3;  // 29*3 = 87 px + 2*10 quiet zone = 107 -> 108x108 canvas
+    constexpr int32_t kCanvasSz = 108;
+
+    const uint16_t modBytes = lgfx_qrcode_getBufferSize(kQrVer);
+    auto* modBuf = static_cast<uint8_t*>(std::malloc(modBytes));
+    qrBuf_ = static_cast<uint16_t*>(heap_caps_malloc(
+        static_cast<size_t>(kCanvasSz) * static_cast<size_t>(kCanvasSz) * sizeof(uint16_t),
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (modBuf == nullptr || qrBuf_ == nullptr) {
+      std::free(modBuf);
+      closeQrModal();
+      return;
+    }
+
+    QRCode qr{};
+    const bool ok = (lgfx_qrcode_initText(&qr, modBuf, kQrVer, ECC_LOW, fullUrl) == 0);
+
+    // Fill crisp pure-white quiet zone
+    const size_t totalPx = static_cast<size_t>(kCanvasSz) * static_cast<size_t>(kCanvasSz);
+    for (size_t i = 0; i < totalPx; ++i) {
+      qrBuf_[i] = 0xFFFFU;
+    }
+    if (ok) {
+      const int32_t pad = (kCanvasSz - static_cast<int32_t>(qr.size) * kScale) / 2;
+      for (uint8_t y = 0; y < qr.size; ++y) {
+        for (uint8_t x = 0; x < qr.size; ++x) {
+          if (lgfx_qrcode_getModule(&qr, x, y)) {
+            for (int32_t dy = 0; dy < kScale; ++dy) {
+              for (int32_t dx = 0; dx < kScale; ++dx) {
+                const int32_t px = pad + static_cast<int32_t>(x) * kScale + dx;
+                const int32_t py = pad + static_cast<int32_t>(y) * kScale + dy;
+                if (px >= 0 && py >= 0 && px < kCanvasSz && py < kCanvasSz) {
+                  qrBuf_[static_cast<size_t>(py) * static_cast<size_t>(kCanvasSz) +
+                         static_cast<size_t>(px)] = 0x0000U;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    std::free(modBuf);
+
+    // Floating dark overlay modal inside root_ (320 x 220)
+    qrModal_ = lv_obj_create(root_);
+    clearChrome(qrModal_);
+    lv_obj_set_floating(qrModal_, true);
+    lv_obj_set_size(qrModal_, 320, 220);
+    lv_obj_set_pos(qrModal_, 0, 0);
+    lv_obj_set_style_bg_color(qrModal_, lv_color_hex(ui::colors::kSheetBackdrop), 0);
+    lv_obj_set_style_bg_opa(qrModal_, LV_OPA_80, 0);
+    lv_obj_set_clickable(qrModal_, true);
+    lv_obj_add_event_cb(
+        qrModal_,
+        [](lv_event_t* e) { static_cast<LiveAboutScreen*>(lv_event_get_user_data(e))->closeQrModal(); },
+        LV_EVENT_CLICKED, this);
+
+    lv_obj_t* card = lv_obj_create(qrModal_);
+    clearChrome(card);
+    lv_obj_set_size(card, 286, 140);
+    lv_obj_center(card);
+    lv_obj_set_style_radius(card, 16, 0);
+    lv_obj_set_style_bg_color(card, lv_color_hex(ui::colors::kGroup), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(card, lv_color_hex(ui::colors::kDivider), 0);
+    lv_obj_set_style_border_width(card, 1, 0);
+    lv_obj_set_style_pad_all(card, 12, 0);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(card, 12, 0);
+
+    lv_obj_t* qrFrame = lv_obj_create(card);
+    clearChrome(qrFrame);
+    lv_obj_set_size(qrFrame, kCanvasSz, kCanvasSz);
+    lv_obj_set_style_radius(qrFrame, 8, 0);
+    lv_obj_set_style_clip_corner(qrFrame, true, 0);
+
+    lv_obj_t* canvas = lv_canvas_create(qrFrame);
+    lv_canvas_set_buffer(canvas, qrBuf_, kCanvasSz, kCanvasSz, LV_COLOR_FORMAT_RGB565);
+    lv_obj_set_size(canvas, kCanvasSz, kCanvasSz);
+
+    lv_obj_t* infoCol = lv_obj_create(card);
+    clearChrome(infoCol);
+    lv_obj_set_flex_grow(infoCol, 1);
+    lv_obj_set_height(infoCol, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(infoCol, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(infoCol, 4, 0);
+
+    lv_obj_t* hLbl = lv_label_create(infoCol);
+    lv_label_set_text(hLbl, heading);
+    lv_obj_set_style_text_font(hLbl, ui::Theme::fontTitle15(), 0);
+    lv_obj_set_style_text_color(hLbl, lv_color_hex(ui::colors::kTextPrimary), 0);
+
+    lv_obj_t* uLbl = lv_label_create(infoCol);
+    lv_label_set_text(uLbl, displayUrl);
+    lv_label_set_long_mode(uLbl, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(uLbl, 140);
+    lv_obj_set_style_text_font(uLbl, ui::Theme::fontSecondary11(), 0);
+    lv_obj_set_style_text_color(uLbl, lv_color_hex(ui::colors::kPrimary), 0);
+
+    lv_obj_t* hintLbl = lv_label_create(infoCol);
+    lv_label_set_text(hintLbl, "Scan with phone camera");
+    lv_obj_set_style_text_font(hintLbl, ui::Theme::fontLabel10(), 0);
+    lv_obj_set_style_text_color(hintLbl, lv_color_hex(ui::colors::kTextSecondary), 0);
+
+    lv_obj_t* closeBtn = ui::createActionPill(
+        infoCol, nullptr, "Close", "Esc", ui::colors::kTile, ui::colors::kTextPrimary,
+        [](void* c) { static_cast<LiveAboutScreen*>(c)->closeQrModal(); }, this, group_);
+    if (closeBtn != nullptr && group_ != nullptr) {
+      lv_obj_set_style_margin_top(closeBtn, 4, 0);
+      lv_group_focus_obj(closeBtn);
+    }
+  }
+
+  void closeQrModal() {
+    if (qrModal_ != nullptr) {
+      lv_obj_delete(qrModal_);
+      qrModal_ = nullptr;
+    }
+    if (qrBuf_ != nullptr) {
+      heap_caps_free(qrBuf_);
+      qrBuf_ = nullptr;
+    }
+  }
+
   void refreshLive() {
     char buf[40];
     snprintf(buf, sizeof(buf), "%luK int · %luK PS",
@@ -783,12 +1012,16 @@ class LiveAboutScreen final : public ui::IScreen {
     lv_label_set_text(uptimeLbl_, buf);
   }
 
+  lv_obj_t* root_ = nullptr;
+  lv_group_t* group_ = nullptr;
   ui::ScreenManager* mgr_ = nullptr;
   lv_obj_t* ramLbl_ = nullptr;
   lv_obj_t* radioLbl_ = nullptr;
   lv_obj_t* gpsLbl_ = nullptr;
   lv_obj_t* connLbl_ = nullptr;
   lv_obj_t* uptimeLbl_ = nullptr;
+  lv_obj_t* qrModal_ = nullptr;
+  uint16_t* qrBuf_ = nullptr;
   uint32_t lastMs_ = 0;
 };
 

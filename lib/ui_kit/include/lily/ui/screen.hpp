@@ -69,7 +69,7 @@ struct ShellState {
   uint32_t gpsBaud = 0;
 
   char clockStr[8] = "10:24";
-  char dateStr[16] = "LilyOS";
+  char dateStr[16] = "Off Grid OS";
 };
 
 class IScreen {
