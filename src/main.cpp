@@ -894,6 +894,16 @@ void loop() {
     gShell.state().loraFreqKhz = gRadio.config().freqKhz;
     gShell.state().loraSf = gRadio.config().sf;
     gShell.state().loraProfile = static_cast<uint8_t>(gRadio.config().profile);
+    if (gBle != nullptr && gBle->profile() != lily::conn::BleProfile::Keyboard) {
+      const auto wantBle = (gRadio.config().profile == lily::core::RadioProfile::MeshCore)
+                               ? lily::conn::BleProfile::MeshCore
+                               : lily::conn::BleProfile::Meshtastic;
+      if (gBle->profile() != wantBle) {
+        gBle->setProfile(wantBle);
+        snprintf(gShell.state().bleLabel, sizeof(gShell.state().bleLabel), "%s",
+                 lily::conn::bleProfileName(gBle->profile()));
+      }
+    }
     gShell.state().loraOn = gRadio.metrics().enabled;
     gShell.state().signalBars = lily::radio::RadioService::rssiToSignalBars(
         gRadio.metrics().rxCount > 0 ? gRadio.metrics().lastRssiDbm

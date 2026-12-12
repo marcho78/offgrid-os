@@ -465,6 +465,8 @@ namespace meshtastic {
 inline constexpr uint16_t kTcpPort = 4403;
 inline constexpr uint8_t kStreamMagic0 = 0x94;
 inline constexpr uint8_t kStreamMagic1 = 0xC3;
+inline constexpr uint32_t kSpecialNonceOnlyConfig = 69420U;
+inline constexpr uint32_t kSpecialNonceOnlyNodes = 69421U;
 
 enum class ToRadioKind : uint8_t {
   Unknown = 0,
@@ -590,12 +592,23 @@ inline size_t encodeFromRadioMyInfo(uint32_t seqId,
                                     uint32_t myNodeNum,
                                     uint32_t rebootCount,
                                     uint8_t* out,
-                                    size_t cap) {
-  uint8_t inner[32]{};
+                                    size_t cap,
+                                    uint32_t nodedbCount = 1,
+                                    const uint8_t* deviceId16 = nullptr,
+                                    const char* pioEnv = "t-deck") {
+  uint8_t inner[64]{};
   size_t ipos = 0;
   core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 1, myNodeNum);
   core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 8, rebootCount);
   core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 11, 30200U);
+  if (deviceId16 != nullptr) {
+    core::meshtastic::detail::pbWriteBytesField(inner, sizeof(inner), ipos, 12, deviceId16, 16);
+  }
+  if (pioEnv != nullptr && pioEnv[0] != '\0') {
+    core::meshtastic::detail::pbWriteStringField(inner, sizeof(inner), ipos, 13, pioEnv);
+  }
+  core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 15,
+                                               nodedbCount > 0 ? nodedbCount : 1U);
 
   size_t pos = 0;
   if (!core::meshtastic::detail::pbWriteVarintField(out, cap, pos, 1, seqId)) return 0;
@@ -612,7 +625,7 @@ inline size_t encodeFromRadioMetadata(uint32_t seqId,
   uint8_t inner[64]{};
   size_t ipos = 0;
   core::meshtastic::detail::pbWriteStringField(inner, sizeof(inner), ipos, 1,
-                                               fwVersion ? fwVersion : "2.5.0.lilyos");
+                                               fwVersion ? fwVersion : "2.6.4.offgrid");
   core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 2, 24U);
   core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 3, 1U);
   if (hasWifi) {
@@ -621,9 +634,10 @@ inline size_t encodeFromRadioMetadata(uint32_t seqId,
   if (hasBle) {
     core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 5, 1U);
   }
-  // hw_model = 50 (T_DECK) is field 10 in DeviceMetadata
-  core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 10,
+  // hw_model = 50 (T_DECK) is field 9 in DeviceMetadata; hasPKC = 1 is field 11
+  core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 9,
                                                core::meshtastic::kHwModelTDeck);
+  core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 11, 1U);
 
   size_t pos = 0;
   if (!core::meshtastic::detail::pbWriteVarintField(out, cap, pos, 1, seqId)) return 0;
@@ -721,6 +735,79 @@ inline uint8_t regionIdToMeshtasticEnum(core::RegionId r) {
   }
 }
 
+inline bool inferMeshtasticModemPreset(uint8_t sf, uint32_t bwKhz, uint8_t& outPreset) {
+  if (sf == 11 && bwKhz == 500U) {
+    outPreset = 9;  // LONG_TURBO
+    return true;
+  }
+  if (sf == 11 && bwKhz == 250U) {
+    outPreset = 0;  // LONG_FAST
+    return true;
+  }
+  if (sf == 11 && bwKhz == 125U) {
+    outPreset = 7;  // LONG_MODERATE
+    return true;
+  }
+  if (sf == 12 && bwKhz == 125U) {
+    outPreset = 1;  // LONG_SLOW
+    return true;
+  }
+  if (sf == 9 && bwKhz == 250U) {
+    outPreset = 4;  // MEDIUM_FAST
+    return true;
+  }
+  if (sf == 10 && bwKhz == 250U) {
+    outPreset = 3;  // MEDIUM_SLOW
+    return true;
+  }
+  if (sf == 7 && bwKhz == 250U) {
+    outPreset = 6;  // SHORT_FAST
+    return true;
+  }
+  if (sf == 8 && bwKhz == 250U) {
+    outPreset = 5;  // SHORT_SLOW
+    return true;
+  }
+  if (sf == 7 && bwKhz == 500U) {
+    outPreset = 8;  // SHORT_TURBO
+    return true;
+  }
+  return false;
+}
+
+inline size_t encodeFromRadioConfigEmpty(uint32_t seqId,
+                                         uint32_t configFieldNum,
+                                         uint8_t* out,
+                                         size_t cap) {
+  uint8_t cfgBuf[8]{};
+  size_t cpos = 0;
+  core::meshtastic::detail::pbWriteBytesField(cfgBuf, sizeof(cfgBuf), cpos, configFieldNum, nullptr,
+                                              0);
+  size_t pos = 0;
+  if (!core::meshtastic::detail::pbWriteVarintField(out, cap, pos, 1, seqId)) return 0;
+  if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 5, cfgBuf, cpos)) return 0;
+  return pos;
+}
+
+inline size_t encodeFromRadioSecurityConfig(uint32_t seqId,
+                                            const uint8_t* pubKey32,
+                                            uint8_t* out,
+                                            size_t cap) {
+  uint8_t secBuf[48]{};
+  size_t spos = 0;
+  if (pubKey32 != nullptr) {
+    core::meshtastic::detail::pbWriteBytesField(secBuf, sizeof(secBuf), spos, 1, pubKey32, 32);
+  }
+  uint8_t cfgBuf[56]{};
+  size_t cpos = 0;
+  core::meshtastic::detail::pbWriteBytesField(cfgBuf, sizeof(cfgBuf), cpos, 8, secBuf, spos);
+
+  size_t pos = 0;
+  if (!core::meshtastic::detail::pbWriteVarintField(out, cap, pos, 1, seqId)) return 0;
+  if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 5, cfgBuf, cpos)) return 0;
+  return pos;
+}
+
 inline size_t encodeFromRadioLoRaConfig(uint32_t seqId,
                                         core::RegionId region,
                                         uint8_t sf,
@@ -733,9 +820,17 @@ inline size_t encodeFromRadioLoRaConfig(uint32_t seqId,
                                         size_t cap) {
   uint8_t loraBuf[64]{};
   size_t lpos = 0;
-  core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 1, 0U);
-  core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 3, bwKhz);
-  core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 4, sf);
+  uint8_t modemPreset = 0;
+  if (inferMeshtasticModemPreset(sf, bwKhz, modemPreset)) {
+    core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 1, 1U);
+    if (modemPreset > 0) {
+      core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 2, modemPreset);
+    }
+  } else {
+    core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 1, 0U);
+    core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 3, bwKhz);
+    core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 4, sf);
+  }
   core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 5, crDenom);
   core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 7,
                                                regionIdToMeshtasticEnum(region));
@@ -745,7 +840,8 @@ inline size_t encodeFromRadioLoRaConfig(uint32_t seqId,
   }
   core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 10,
                                                static_cast<uint64_t>(txPowerDbm));
-  detail::pbWriteFloatField(loraBuf, sizeof(loraBuf), lpos, 16, freqMhz);
+  // override_frequency is field 14 in Config.LoRaConfig
+  detail::pbWriteFloatField(loraBuf, sizeof(loraBuf), lpos, 14, freqMhz);
 
   uint8_t cfgBuf[72]{};
   size_t cpos = 0;
@@ -777,9 +873,7 @@ inline size_t encodeFromRadioChannel(uint32_t seqId,
   if (index > 0) {
     core::meshtastic::detail::pbWriteVarintField(chBuf, sizeof(chBuf), cpos, 1, index);
   }
-  if (spos > 0) {
-    core::meshtastic::detail::pbWriteBytesField(chBuf, sizeof(chBuf), cpos, 2, setBuf, spos);
-  }
+  core::meshtastic::detail::pbWriteBytesField(chBuf, sizeof(chBuf), cpos, 2, setBuf, spos);
   if (role > 0) {
     core::meshtastic::detail::pbWriteVarintField(chBuf, sizeof(chBuf), cpos, 3, role);
   }
@@ -787,6 +881,31 @@ inline size_t encodeFromRadioChannel(uint32_t seqId,
   size_t pos = 0;
   if (!core::meshtastic::detail::pbWriteVarintField(out, cap, pos, 1, seqId)) return 0;
   if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 10, chBuf, cpos)) return 0;
+  return pos;
+}
+
+inline size_t encodeFromRadioQueueStatus(uint32_t seqId,
+                                         int32_t res,
+                                         uint32_t freeEntries,
+                                         uint32_t maxEntries,
+                                         uint32_t meshPacketId,
+                                         uint8_t* out,
+                                         size_t cap) {
+  uint8_t qBuf[32]{};
+  size_t qpos = 0;
+  if (res != 0) {
+    core::meshtastic::detail::pbWriteVarintField(qBuf, sizeof(qBuf), qpos, 1,
+                                                 static_cast<uint64_t>(static_cast<int64_t>(res)));
+  }
+  core::meshtastic::detail::pbWriteVarintField(qBuf, sizeof(qBuf), qpos, 2, freeEntries);
+  core::meshtastic::detail::pbWriteVarintField(qBuf, sizeof(qBuf), qpos, 3, maxEntries);
+  if (meshPacketId != 0) {
+    core::meshtastic::detail::pbWriteVarintField(qBuf, sizeof(qBuf), qpos, 4, meshPacketId);
+  }
+
+  size_t pos = 0;
+  if (!core::meshtastic::detail::pbWriteVarintField(out, cap, pos, 1, seqId)) return 0;
+  if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 11, qBuf, qpos)) return 0;
   return pos;
 }
 

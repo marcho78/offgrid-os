@@ -76,25 +76,60 @@ void test_meshtastic_companion_protobuf_and_tcp_framer() {
                           static_cast<uint8_t>(parsed.kind));
   TEST_ASSERT_EQUAL_UINT32(42U, parsed.wantConfigId);
 
-  // Encode a FromRadio TextPacket and verify non-empty protobuf + TCP wrap/unwrap
+  // Verify two-stage Meshtastic handshake nonces
+  TEST_ASSERT_EQUAL_UINT32(69420U, mt::kSpecialNonceOnlyConfig);
+  TEST_ASSERT_EQUAL_UINT32(69421U, mt::kSpecialNonceOnlyNodes);
+
+  // Encode FromRadio payloads and verify official protobuf wire field numbers
   uint8_t pb[256]{};
-  const size_t nMy = mt::encodeFromRadioMyInfo(1, 0x20EDCF8FU, 1, pb, sizeof(pb));
-  TEST_ASSERT_TRUE(nMy > 8U);
+  uint8_t devId[16]{};
+  for (uint8_t i = 0; i < 16; ++i) devId[i] = static_cast<uint8_t>(0x10U + i);
+  const size_t nMy = mt::encodeFromRadioMyInfo(1, 0x20EDCF8FU, 1, pb, sizeof(pb), 5U, devId, "t-deck");
+  TEST_ASSERT_TRUE(nMy > 30U);
+  // Check nodedb_count (field 15, tag = (15<<3)|0 = 0x78) is encoded with value 5
+  bool foundNodeDbCount = false;
+  for (size_t i = 0; i + 1 < nMy; ++i) {
+    if (pb[i] == 0x78U && pb[i + 1] == 5U) foundNodeDbCount = true;
+  }
+  TEST_ASSERT_TRUE(foundNodeDbCount);
 
   const size_t nMeta =
-      mt::encodeFromRadioMetadata(2, "2.5.0.lilyos", true, true, pb, sizeof(pb));
+      mt::encodeFromRadioMetadata(2, "2.6.4.offgrid", true, true, pb, sizeof(pb));
   TEST_ASSERT_TRUE(nMeta > 16U);
+  // Check DeviceMetadata.hw_model (field 9, tag = (9<<3)|0 = 0x48) = 50 (T_DECK)
+  bool foundHwModel9 = false;
+  for (size_t i = 0; i + 1 < nMeta; ++i) {
+    if (pb[i] == 0x48U && pb[i + 1] == 50U) foundHwModel9 = true;
+  }
+  TEST_ASSERT_TRUE(foundHwModel9);
 
-  const size_t nLoRa = mt::encodeFromRadioLoRaConfig(3, RegionId::US, 9, 250, 5, 906.875f,
+  const size_t nLoRa = mt::encodeFromRadioLoRaConfig(3, RegionId::US, 11, 500, 8, 908.750f,
                                                      20, true, pb, sizeof(pb));
   TEST_ASSERT_TRUE(nLoRa > 16U);
+  // Check LoRaConfig.override_frequency (field 14, wire type 5, tag = (14<<3)|5 = 0x75)
+  bool foundOverrideFreq14 = false;
+  for (size_t i = 0; i < nLoRa; ++i) {
+    if (pb[i] == 0x75U) foundOverrideFreq14 = true;
+  }
+  TEST_ASSERT_TRUE(foundOverrideFreq14);
+
+  uint8_t secPub[32]{};
+  for (uint8_t i = 0; i < 32; ++i) secPub[i] = static_cast<uint8_t>(0x30U + i);
+  const size_t nSec = mt::encodeFromRadioSecurityConfig(4, secPub, pb, sizeof(pb));
+  TEST_ASSERT_TRUE(nSec > 34U);
+
+  const size_t nQ = mt::encodeFromRadioQueueStatus(5, 0, 16, 16, 0x1234U, pb, sizeof(pb));
+  TEST_ASSERT_TRUE(nQ > 8U);
 
   const size_t nCh = mt::encodeFromRadioChannel(
-      4, 0, 1, "LongFast", lily::core::meshtastic::kDefaultPsk, 16, pb, sizeof(pb));
+      6, 0, 1, "LongTurbo", lily::core::meshtastic::kDefaultPsk, 16, pb, sizeof(pb));
   TEST_ASSERT_TRUE(nCh > 20U);
 
-  const size_t nDone = mt::encodeFromRadioConfigComplete(5, 42U, pb, sizeof(pb));
-  TEST_ASSERT_TRUE(nDone >= 4U);
+  const size_t nChDis = mt::encodeFromRadioChannel(7, 1, 0, "", nullptr, 0, pb, sizeof(pb));
+  TEST_ASSERT_TRUE(nChDis >= 6U);
+
+  const size_t nDone = mt::encodeFromRadioConfigComplete(8, mt::kSpecialNonceOnlyNodes, pb, sizeof(pb));
+  TEST_ASSERT_TRUE(nDone >= 6U);
 
   const size_t nPkt = mt::encodeFromRadioTextPacket(
       6, 0x11223344U, 0xFFFFFFFFU, 0, 999U, 1700000300U, 5.5f, -95, "Hi Meshtastic!", pb,

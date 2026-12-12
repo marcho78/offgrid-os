@@ -927,6 +927,7 @@ class RadioConfigScreen final : public IScreen {
       self->staged_ = self->applied_;
       self->mgr_->state().loraFreqKhz = self->applied_.freqKhz;
       self->mgr_->state().loraSf = self->applied_.sf;
+      self->mgr_->state().loraProfile = static_cast<uint8_t>(self->applied_.profile);
       self->mgr_->refreshStatusBar();
       self->refreshUi();
       self->mgr_->showToast("Radio config applied & saved", ToastTone::Success);

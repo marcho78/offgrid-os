@@ -162,7 +162,7 @@ void CompanionBridge::pollTcpClients() {
       ++revision_;
       Serial.println("[COMPANION] Meshtastic TCP client disconnected");
     } else {
-      size_t budget = 256;
+      size_t budget = 1024;
       while (mtTcpClient_.available() > 0 && budget-- > 0) {
         const int b = mtTcpClient_.read();
         if (b < 0) break;
@@ -732,7 +732,12 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
     return;
   }
   mt::ToRadioParsed parsed{};
-  if (!mt::parseToRadio(data, len, parsed)) return;
+  if (!mt::parseToRadio(data, len, parsed)) {
+    Serial.printf("[COMPANION MT] Unhandled ToRadio len=%u b0=0x%02X port=%lu (%s)\n",
+                  static_cast<unsigned>(len), data[0], static_cast<unsigned long>(parsed.portNum),
+                  viaTcp ? "TCP" : "BLE");
+    return;
+  }
 
   ++rxCmdCount_;
   ++revision_;
@@ -740,71 +745,109 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
   if (parsed.kind == mt::ToRadioKind::WantConfig) {
     const auto& id = mesh_->identity();
     const auto& rc = radio_->config();
+    const bool configOnly = (parsed.wantConfigId == mt::kSpecialNonceOnlyConfig);
+    const bool nodesOnly = (parsed.wantConfigId == mt::kSpecialNonceOnlyNodes);
+    const size_t maxPeers = viaTcp ? 64U : 40U;
 
-    Serial.printf("[COMPANION MT] WantConfig id=%lu (%s)\n",
-                  static_cast<unsigned long>(parsed.wantConfigId), viaTcp ? "TCP" : "BLE");
-
-    // 1. MyNodeInfo
-    size_t n = mt::encodeFromRadioMyInfo(nextMtSeq(), id.meshtasticNodeId, 1, txScratch_,
-                                         sizeof(txScratch_));
-    sendMeshtasticFromRadio(txScratch_, n, viaTcp);
-
-    // 2. DeviceMetadata (T_DECK=50)
-    n = mt::encodeFromRadioMetadata(nextMtSeq(), "2.5.0.lilyos", true, true, txScratch_,
-                                    sizeof(txScratch_));
-    sendMeshtasticFromRadio(txScratch_, n, viaTcp);
-
-    // 3. LoRaConfig
-    n = mt::encodeFromRadioLoRaConfig(
-        nextMtSeq(), rc.region, rc.sf, rc.bwHz / 1000U, rc.crDenom,
-        static_cast<float>(rc.freqKhz) / 1000.0f, rc.txPowerDbm, !radio_->metrics().listenOnly,
-        txScratch_, sizeof(txScratch_));
-    sendMeshtasticFromRadio(txScratch_, n, viaTcp);
-
-    // 4. Channels (slot 0 PRIMARY + secondary slots)
-    uint8_t chSlot = 0;
-    const size_t totalCh = mesh_->channelCount();
-    for (size_t i = 0; i < totalCh && chSlot < 8U; ++i) {
-      const auto* ch = mesh_->channelAt(i);
-      if (ch == nullptr || ch->protocol != core::MeshProtocol::Meshtastic) continue;
-      const uint8_t role = (chSlot == 0) ? 1U : 2U;
-      n = mt::encodeFromRadioChannel(nextMtSeq(), chSlot, role, ch->name, ch->psk, ch->pskLen,
-                                     txScratch_, sizeof(txScratch_));
-      sendMeshtasticFromRadio(txScratch_, n, viaTcp);
-      ++chSlot;
-    }
-
-    // 5. Self NodeInfo
-    char shortName[5]{};
-    mesh_->formatShortName(shortName);
-    const bool selfPos = (gps_ != nullptr && gps_->snapshot().hasFix);
-    n = mt::encodeFromRadioNodeInfo(
-        nextMtSeq(), id.meshtasticNodeId, bsp_->settings().nodeName, shortName, id.x25519Pub,
-        selfPos, selfPos ? gps_->snapshot().latE7 : 0, selfPos ? gps_->snapshot().lonE7 : 0,
-        selfPos ? static_cast<int32_t>(std::lround(gps_->snapshot().altitudeM)) : 0, 0.0f,
-        currentEpochSec(), 0,
-        txScratch_, sizeof(txScratch_));
-    sendMeshtasticFromRadio(txScratch_, n, viaTcp);
-
-    // 6. Peer NodeInfos (cap at 24 to leave comfortable BLE queue headroom)
-    size_t sentPeers = 0;
+    // Count exact Meshtastic peers we will emit so MyNodeInfo.nodedb_count matches 100%
+    size_t mtPeerCount = 0;
     const size_t totalPeers = mesh_->peerCount();
-    for (size_t i = 0; i < totalPeers && sentPeers < 24U; ++i) {
+    for (size_t i = 0; i < totalPeers && mtPeerCount < maxPeers; ++i) {
       const auto* p = mesh_->peerAt(i);
-      if (p == nullptr || p->protocol != core::MeshProtocol::Meshtastic) continue;
-      n = mt::encodeFromRadioNodeInfo(
-          nextMtSeq(), p->nodeId, p->longName, p->shortName, p->hasPubKey ? p->pubKey : nullptr,
-          p->hasPosition, p->latE7, p->lonE7, p->altMeters, p->lastSnrDb,
-          p->lastHeardSec > 0 ? p->lastHeardSec : currentEpochSec(), p->lastHops, txScratch_,
-          sizeof(txScratch_));
-      sendMeshtasticFromRadio(txScratch_, n, viaTcp);
-      ++sentPeers;
+      if (p != nullptr && p->protocol == core::MeshProtocol::Meshtastic) {
+        ++mtPeerCount;
+      }
     }
 
-    // 7. ConfigComplete
-    n = mt::encodeFromRadioConfigComplete(nextMtSeq(), parsed.wantConfigId, txScratch_,
-                                          sizeof(txScratch_));
-    sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+    Serial.printf("[COMPANION MT] WantConfig id=%lu mode=%s peers=%u (%s)\n",
+                  static_cast<unsigned long>(parsed.wantConfigId),
+                  configOnly ? "CONFIG_ONLY" : (nodesOnly ? "NODES_ONLY" : "FULL"),
+                  static_cast<unsigned>(mtPeerCount), viaTcp ? "TCP" : "BLE");
+
+    // Stage 1 (69420 CONFIG_ONLY or legacy FULL): MyNodeInfo, Own NodeInfo, Metadata, Configs, Channels 0..7
+    if (!nodesOnly) {
+      // 1. MyNodeInfo (including nodedb_count = self + remote Meshtastic peers)
+      size_t n = mt::encodeFromRadioMyInfo(nextMtSeq(), id.meshtasticNodeId, 1, txScratch_,
+                                           sizeof(txScratch_),
+                                           static_cast<uint32_t>(1U + mtPeerCount), id.x25519Pub,
+                                           "t-deck");
+      sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+
+      // 2. Own NodeInfo
+      char shortName[5]{};
+      mesh_->formatShortName(shortName);
+      const bool selfPos = (gps_ != nullptr && gps_->snapshot().hasFix);
+      n = mt::encodeFromRadioNodeInfo(
+          nextMtSeq(), id.meshtasticNodeId, bsp_->settings().nodeName, shortName, id.x25519Pub,
+          selfPos, selfPos ? gps_->snapshot().latE7 : 0, selfPos ? gps_->snapshot().lonE7 : 0,
+          selfPos ? static_cast<int32_t>(std::lround(gps_->snapshot().altitudeM)) : 0, 0.0f,
+          currentEpochSec(), 0, txScratch_, sizeof(txScratch_));
+      sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+
+      // 3. DeviceMetadata (T_DECK=50 on field 9, hasPKC on field 11)
+      n = mt::encodeFromRadioMetadata(nextMtSeq(), "2.6.4.offgrid", true, true, txScratch_,
+                                      sizeof(txScratch_));
+      sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+
+      // 4. Config sections: device(1), position(2), power(3), network(4), display(5), lora(6), bluetooth(7), security(8)
+      static constexpr uint32_t kBasicCfgFields[] = {1U, 2U, 3U, 4U, 5U};
+      for (uint32_t f : kBasicCfgFields) {
+        n = mt::encodeFromRadioConfigEmpty(nextMtSeq(), f, txScratch_, sizeof(txScratch_));
+        sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+      }
+      n = mt::encodeFromRadioLoRaConfig(
+          nextMtSeq(), rc.region, rc.sf, rc.bwHz / 1000U, rc.crDenom,
+          static_cast<float>(rc.freqKhz) / 1000.0f, rc.txPowerDbm, !radio_->metrics().listenOnly,
+          txScratch_, sizeof(txScratch_));
+      sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+
+      n = mt::encodeFromRadioConfigEmpty(nextMtSeq(), 7U, txScratch_, sizeof(txScratch_));
+      sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+
+      n = mt::encodeFromRadioSecurityConfig(nextMtSeq(), id.x25519Pub, txScratch_,
+                                            sizeof(txScratch_));
+      sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+
+      // 5. All 8 Channel slots (0..7): PRIMARY, active SECONDARY, then DISABLED slots
+      uint8_t chSlot = 0;
+      const size_t totalCh = mesh_->channelCount();
+      for (size_t i = 0; i < totalCh && chSlot < 8U; ++i) {
+        const auto* ch = mesh_->channelAt(i);
+        if (ch == nullptr || ch->protocol != core::MeshProtocol::Meshtastic) continue;
+        const uint8_t role = (chSlot == 0) ? 1U : 2U;
+        n = mt::encodeFromRadioChannel(nextMtSeq(), chSlot, role, ch->name, ch->psk, ch->pskLen,
+                                       txScratch_, sizeof(txScratch_));
+        sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+        ++chSlot;
+      }
+      while (chSlot < 8U) {
+        n = mt::encodeFromRadioChannel(nextMtSeq(), chSlot, 0U, "", nullptr, 0, txScratch_,
+                                       sizeof(txScratch_));
+        sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+        ++chSlot;
+      }
+    }
+
+    // Stage 2 (69421 NODES_ONLY or legacy FULL): Remote Meshtastic peer NodeInfos ONLY
+    if (!configOnly) {
+      size_t sentPeers = 0;
+      for (size_t i = 0; i < totalPeers && sentPeers < maxPeers; ++i) {
+        const auto* p = mesh_->peerAt(i);
+        if (p == nullptr || p->protocol != core::MeshProtocol::Meshtastic) continue;
+        const size_t n = mt::encodeFromRadioNodeInfo(
+            nextMtSeq(), p->nodeId, p->longName, p->shortName, p->hasPubKey ? p->pubKey : nullptr,
+            p->hasPosition, p->latE7, p->lonE7, p->altMeters, p->lastSnrDb,
+            p->lastHeardSec > 0 ? p->lastHeardSec : currentEpochSec(), p->lastHops, txScratch_,
+            sizeof(txScratch_));
+        sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+        ++sentPeers;
+      }
+    }
+
+    // Final ConfigComplete matching client's requested nonce
+    const size_t nDone = mt::encodeFromRadioConfigComplete(nextMtSeq(), parsed.wantConfigId,
+                                                           txScratch_, sizeof(txScratch_));
+    sendMeshtasticFromRadio(txScratch_, nDone, viaTcp);
   } else if (parsed.kind == mt::ToRadioKind::TextPacket && parsed.text[0] != '\0') {
     if (parsed.toNode == core::meshtastic::kBroadcastAddr || parsed.toNode == 0) {
       const auto* ch = findMeshtasticChannelBySlot(parsed.channelIdx);
@@ -815,6 +858,9 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
     } else {
       mesh_->sendDirectMessage(parsed.toNode, parsed.text);
     }
+    const size_t nQ = mt::encodeFromRadioQueueStatus(nextMtSeq(), 0, 16, 16, parsed.packetId,
+                                                     txScratch_, sizeof(txScratch_));
+    sendMeshtasticFromRadio(txScratch_, nQ, viaTcp);
   } else if (parsed.kind == mt::ToRadioKind::Disconnect && viaTcp) {
     if (mtTcpClient_) mtTcpClient_.stop();
     mtTcpConn_ = false;
