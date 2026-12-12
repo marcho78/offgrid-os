@@ -9,7 +9,7 @@
 
 namespace lily::core::web {
 
-inline constexpr uint16_t kWebConfigSchemaVersion = 1;
+inline constexpr uint16_t kWebConfigSchemaVersion = 2;
 inline constexpr size_t kPinMaxLen = 8;
 inline constexpr size_t kHostnameMaxLen = 24;
 inline constexpr size_t kApPassMaxLen = 24;
@@ -19,6 +19,7 @@ struct WebConsoleConfig {
   uint16_t schemaVersion = kWebConfigSchemaVersion;
   bool enabled = true;
   bool pinEnabled = false;
+  bool mirrorEnabled = true;
   char pin[kPinMaxLen] = "2468";
   char hostname[kHostnameMaxLen] = "offgrid";
   char apPass[kApPassMaxLen] = "offgrid88";
@@ -402,6 +403,54 @@ inline bool isSafeSdPath(const char* path) {
     if (path[i] == '.' && path[i + 1] == '.') return false;
   }
   return true;
+}
+
+// Fast RGB565 frame RLE encoder for Screen Mirror streaming.
+// Format:
+//   8-byte header: ['O','G','F','1' (RLE) | '0' (raw), wLo, wHi, hLo, hHi]
+//   If RLE ('1'): sequence of [runLen(1..255), pxLo, pxHi] (3 bytes per run)
+//   If raw ('0'): raw little-endian uint16_t pixels (fallback when RLE would exceed cap/raw)
+inline size_t encodeMirrorFrameRgb565(const uint16_t* pixels,
+                                      uint16_t width,
+                                      uint16_t height,
+                                      uint8_t* out,
+                                      size_t outCap) {
+  const size_t totalPx = static_cast<size_t>(width) * static_cast<size_t>(height);
+  const size_t rawBytes = totalPx * 2U;
+  if (pixels == nullptr || out == nullptr || totalPx == 0 || outCap < 8U + rawBytes) {
+    return 0;
+  }
+
+  out[0] = 'O';
+  out[1] = 'G';
+  out[2] = 'F';
+  out[3] = '1';
+  out[4] = static_cast<uint8_t>(width & 0xFFU);
+  out[5] = static_cast<uint8_t>((width >> 8) & 0xFFU);
+  out[6] = static_cast<uint8_t>(height & 0xFFU);
+  out[7] = static_cast<uint8_t>((height >> 8) & 0xFFU);
+
+  size_t w = 8U;
+  const size_t rleLimit = 8U + rawBytes;
+  size_t i = 0;
+  while (i < totalPx) {
+    const uint16_t px = pixels[i];
+    uint8_t run = 1;
+    while (i + run < totalPx && run < 255U && pixels[i + run] == px) {
+      ++run;
+    }
+    if (w + 3U >= rleLimit) {
+      // Fallback to raw uncompressed RGB565
+      out[3] = '0';
+      std::memcpy(out + 8U, pixels, rawBytes);
+      return 8U + rawBytes;
+    }
+    out[w++] = run;
+    out[w++] = static_cast<uint8_t>(px & 0xFFU);
+    out[w++] = static_cast<uint8_t>((px >> 8) & 0xFFU);
+    i += run;
+  }
+  return w;
 }
 
 }  // namespace lily::core::web

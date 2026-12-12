@@ -76,9 +76,33 @@ void test_json_escape_and_flat_parser() {
   TEST_ASSERT_FALSE(isSafeSdPath("relative/path"));
 }
 
+void test_mirror_rle_encoder() {
+  // Solid + striped 16x8 RGB565 test frame compresses well with OGF1 RLE
+  uint16_t px[16 * 8]{};
+  for (size_t i = 0; i < 64; ++i) px[i] = 0x1234U;
+  for (size_t i = 64; i < 128; ++i) px[i] = 0xF800U;
+  uint8_t out[8 + sizeof(px) + 16]{};
+  const size_t n = encodeMirrorFrameRgb565(px, 16, 8, out, sizeof(out));
+  TEST_ASSERT_EQUAL_UINT32(8U + 6U, n);
+  TEST_ASSERT_EQUAL_UINT8('O', out[0]);
+  TEST_ASSERT_EQUAL_UINT8('G', out[1]);
+  TEST_ASSERT_EQUAL_UINT8('F', out[2]);
+  TEST_ASSERT_EQUAL_UINT8('1', out[3]);
+  TEST_ASSERT_EQUAL_UINT8(64U, out[8]);
+  TEST_ASSERT_EQUAL_UINT8(0x34U, out[9]);
+  TEST_ASSERT_EQUAL_UINT8(0x12U, out[10]);
+
+  // High-entropy unique pixels cleanly fall back to OGF0 raw RGB565
+  for (size_t i = 0; i < 128; ++i) px[i] = static_cast<uint16_t>(i * 513U + 7U);
+  const size_t nRaw = encodeMirrorFrameRgb565(px, 16, 8, out, sizeof(out));
+  TEST_ASSERT_EQUAL_UINT32(8U + 256U, nRaw);
+  TEST_ASSERT_EQUAL_UINT8('0', out[3]);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_web_config_sanitization_and_pin);
   RUN_TEST(test_json_escape_and_flat_parser);
+  RUN_TEST(test_mirror_rle_encoder);
   return UNITY_END();
 }

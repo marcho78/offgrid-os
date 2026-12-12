@@ -620,6 +620,8 @@ void setup() {
       gShell.refreshStatusBar();
     };
     wh.onReplayBoot = [](void*) { gBootSplash.start(millis(), 2400U); };
+    wh.onGoHome = [](void*) { gShell.goHome(); };
+    wh.lvgl = &gBridge;
     wh.onWifiBeforeEnable = [](void*) {
       if (gBle != nullptr && gBle->isEnabled()) {
         gBle->setEnabled(false);

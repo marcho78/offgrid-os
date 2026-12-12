@@ -147,6 +147,9 @@ core::Error WebConsoleServer::applyConfig(const core::web::WebConsoleConfig& cfg
       MDNS.addService("http", "tcp", 80);
     }
   }
+  if (!config_.mirrorEnabled) {
+    releaseMirrorResources();
+  }
   ++revision_;
   return core::Error::Ok;
 }
@@ -163,6 +166,24 @@ core::Error WebConsoleServer::setPinEnabled(bool enabled) {
   auto next = config_;
   next.pinEnabled = enabled;
   return applyConfig(next, true);
+}
+
+core::Error WebConsoleServer::setMirrorEnabled(bool enabled) {
+  if (config_.mirrorEnabled == enabled) return core::Error::Ok;
+  auto next = config_;
+  next.mirrorEnabled = enabled;
+  return applyConfig(next, true);
+}
+
+void WebConsoleServer::releaseMirrorResources() {
+  mirrorSessionActive_ = false;
+  if (hooks_.lvgl != nullptr) {
+    hooks_.lvgl->setMirrorCaptureEnabled(false);
+  }
+  if (mirrorEncBuf_ != nullptr) {
+    heap_caps_free(mirrorEncBuf_);
+    mirrorEncBuf_ = nullptr;
+  }
 }
 
 void WebConsoleServer::formatUrl(char* out, size_t outCap) const {
@@ -210,6 +231,8 @@ void WebConsoleServer::registerRoutes() {
   server_.on("/api/v1/connectivity/ble", HTTP_POST, [this]() { handleBleAction(); });
   server_.on("/api/v1/web/config", HTTP_POST, [this]() { handleWebConfig(); });
   server_.on("/api/v1/system/action", HTTP_POST, [this]() { handleSystemAction(); });
+  server_.on("/api/v1/mirror/frame", HTTP_GET, [this]() { handleMirrorFrame(); });
+  server_.on("/api/v1/mirror/input", HTTP_POST, [this]() { handleMirrorInput(); });
 
   server_.onNotFound([this]() {
     if (server_.uri().startsWith("/api/")) {
@@ -241,6 +264,7 @@ void WebConsoleServer::startServer() {
 
 void WebConsoleServer::stopServer() {
   if (!running_) return;
+  releaseMirrorResources();
   if (mdnsActive_) {
     MDNS.end();
     mdnsActive_ = false;
@@ -270,6 +294,11 @@ void WebConsoleServer::tick(uint32_t nowMs) {
 
   if (running_) {
     server_.handleClient();
+  }
+
+  // Auto-release 300 KB PSRAM mirror buffers if no browser polled in 20 seconds
+  if (mirrorSessionActive_ && (nowMs - lastMirrorActivityMs_) >= 20000U) {
+    releaseMirrorResources();
   }
 }
 
@@ -566,8 +595,9 @@ void WebConsoleServer::handleStatus() {
             static_cast<unsigned long>(companion_->rxCmdCount()),
             static_cast<unsigned long>(companion_->txRespCount()));
   j.append("\"web\":{");
-  j.appendf("\"enabled\":%s,\"pinEnabled\":%s,\"hostname\":", config_.enabled ? "true" : "false",
-            config_.pinEnabled ? "true" : "false");
+  j.appendf("\"enabled\":%s,\"pinEnabled\":%s,\"mirrorEnabled\":%s,\"mirrorActive\":%s,\"hostname\":",
+            config_.enabled ? "true" : "false", config_.pinEnabled ? "true" : "false",
+            config_.mirrorEnabled ? "true" : "false", mirrorSessionActive_ ? "true" : "false");
   j.appendQuoted(config_.hostname);
   j.appendf(",\"apPassSet\":%s}},", config_.apPass[0] != '\0' ? "true" : "false");
 
@@ -1093,12 +1123,15 @@ void WebConsoleServer::handleWebConfig() {
   if (core::web::jsonGetBool(s, n, "pinEnabled", bv)) {
     next.pinEnabled = bv;
   }
+  if (core::web::jsonGetBool(s, n, "mirrorEnabled", bv)) {
+    next.mirrorEnabled = bv;
+  }
   if (core::web::jsonGetString(s, n, "pin", strBuf, sizeof(strBuf))) {
     if (!core::web::isValidPin(strBuf)) {
       sendErrJson(422, "VALIDATION_ERROR", "PIN must be 4 to 6 digits");
       return;
     }
-    snprintf(next.pin, sizeof(next.pin), "%s", strBuf);
+    snprintf(next.pin, sizeof(next.pin), "%.6s", strBuf);
   }
   if (core::web::jsonGetString(s, n, "hostname", strBuf, sizeof(strBuf))) {
     core::web::sanitizeHostname(next.hostname, strBuf);
@@ -1109,7 +1142,7 @@ void WebConsoleServer::handleWebConfig() {
       sendErrJson(422, "VALIDATION_ERROR", "Hotspot password must be blank or 8+ characters");
       return;
     }
-    snprintf(next.apPass, sizeof(next.apPass), "%s", strBuf);
+    snprintf(next.apPass, sizeof(next.apPass), "%.23s", strBuf);
   }
 
   applyConfig(next, true);
@@ -1144,6 +1177,159 @@ void WebConsoleServer::handleSystemAction() {
   } else {
     sendErrJson(422, "VALIDATION_ERROR", "Unknown system action");
   }
+}
+
+// ============================================================================
+// Live Screen Mirror (RLE RGB565 Frame Streaming + Remote Mouse/Keyboard)
+// ============================================================================
+
+void WebConsoleServer::handleMirrorFrame() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (!config_.mirrorEnabled || hooks_.lvgl == nullptr) {
+    sendErrJson(403, "MIRROR_DISABLED", "Screen mirror is disabled in settings");
+    return;
+  }
+
+  lastMirrorActivityMs_ = millis();
+  if (!hooks_.lvgl->isMirrorCaptureEnabled()) {
+    if (!hooks_.lvgl->setMirrorCaptureEnabled(true)) {
+      sendErrJson(500, "OUT_OF_MEMORY", "Could not allocate PSRAM mirror buffer");
+      return;
+    }
+    // Pump one LVGL pass immediately so the very first mirrored frame is populated!
+    lv_timer_handler();
+  }
+  mirrorSessionActive_ = true;
+
+  const uint32_t curSeq = hooks_.lvgl->mirrorFrameSeq();
+  const bool force = server_.hasArg("force") && server_.arg("force") == "1";
+  if (!force && server_.hasArg("seq")) {
+    const uint32_t clientSeq = static_cast<uint32_t>(strtoul(server_.arg("seq").c_str(), nullptr, 10));
+    if (clientSeq == curSeq) {
+      server_.sendHeader("Cache-Control", "no-store");
+      server_.sendHeader("X-Frame-Seq", String(curSeq));
+      server_.send(204, "application/octet-stream", "");
+      return;
+    }
+  }
+
+  static constexpr uint16_t kW = 320;
+  static constexpr uint16_t kH = 240;
+  static constexpr size_t kEncCap = 8U + static_cast<size_t>(kW) * kH * 2U;
+  if (mirrorEncBuf_ == nullptr) {
+    mirrorEncBuf_ = static_cast<uint8_t*>(
+        heap_caps_malloc(kEncCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (mirrorEncBuf_ == nullptr) {
+      sendErrJson(500, "OUT_OF_MEMORY", "Could not allocate PSRAM mirror encode buffer");
+      return;
+    }
+  }
+
+  const uint16_t* fb = hooks_.lvgl->mirrorFramebuffer();
+  const size_t encLen = core::web::encodeMirrorFrameRgb565(fb, kW, kH, mirrorEncBuf_, kEncCap);
+  if (encLen == 0) {
+    sendErrJson(500, "ENCODE_ERROR", "Mirror frame encode failed");
+    return;
+  }
+
+  server_.sendHeader("Cache-Control", "no-store");
+  server_.sendHeader("X-Frame-Seq", String(curSeq));
+  server_.send_P(200, "application/octet-stream", reinterpret_cast<const char*>(mirrorEncBuf_),
+                 encLen);
+}
+
+void WebConsoleServer::handleMirrorInput() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (!config_.mirrorEnabled || hooks_.lvgl == nullptr) {
+    sendErrJson(403, "MIRROR_DISABLED", "Screen mirror is disabled in settings");
+    return;
+  }
+
+  lastMirrorActivityMs_ = millis();
+  const String body = server_.arg("plain");
+  const char* s = body.c_str();
+  const size_t n = body.length();
+
+  char type[20]{};
+  if (!core::web::jsonGetString(s, n, "type", type, sizeof(type))) {
+    sendErrJson(422, "VALIDATION_ERROR", "Missing input type");
+    return;
+  }
+
+  const uint32_t now = millis();
+  if (std::strcmp(type, "touch") == 0) {
+    int64_t x = 0, y = 0;
+    bool pressed = false;
+    if (!core::web::jsonGetInt(s, n, "x", x) || !core::web::jsonGetInt(s, n, "y", y) ||
+        !core::web::jsonGetBool(s, n, "pressed", pressed)) {
+      sendErrJson(422, "VALIDATION_ERROR", "touch requires x, y, pressed");
+      return;
+    }
+    hooks_.lvgl->injectRemoteTouch(static_cast<int16_t>(x), static_cast<int16_t>(y), pressed, now);
+  } else if (std::strcmp(type, "tap") == 0) {
+    int64_t x = 0, y = 0;
+    if (!core::web::jsonGetInt(s, n, "x", x) || !core::web::jsonGetInt(s, n, "y", y)) {
+      sendErrJson(422, "VALIDATION_ERROR", "tap requires x, y");
+      return;
+    }
+    hooks_.lvgl->injectRemoteTap(static_cast<int16_t>(x), static_cast<int16_t>(y), now);
+  } else if (std::strcmp(type, "key") == 0) {
+    int64_t code = 0;
+    if (!core::web::jsonGetInt(s, n, "code", code) || code <= 0 || code > 127) {
+      sendErrJson(422, "VALIDATION_ERROR", "key requires ASCII code 1..127");
+      return;
+    }
+    hooks_.lvgl->injectRemoteKey(static_cast<uint8_t>(code), now);
+  } else if (std::strcmp(type, "text") == 0) {
+    char txt[64]{};
+    if (!core::web::jsonGetString(s, n, "text", txt, sizeof(txt))) {
+      sendErrJson(422, "VALIDATION_ERROR", "Missing text");
+      return;
+    }
+    for (size_t i = 0; txt[i] != '\0'; ++i) {
+      const uint8_t ch = static_cast<uint8_t>(txt[i]);
+      if (ch == '\n' || ch == '\r' || ch == '\b' || (ch >= 0x20 && ch <= 0x7E)) {
+        hooks_.lvgl->injectRemoteKey(ch, now);
+      }
+    }
+  } else if (std::strcmp(type, "trackball") == 0) {
+    char dir[16]{};
+    int64_t steps = 1;
+    core::web::jsonGetInt(s, n, "steps", steps);
+    if (steps < 1) steps = 1;
+    if (steps > 4) steps = 4;
+    if (!core::web::jsonGetString(s, n, "dir", dir, sizeof(dir))) {
+      sendErrJson(422, "VALIDATION_ERROR", "Missing dir");
+      return;
+    }
+    core::TrackballAction act = core::TrackballAction::Click;
+    if (std::strcmp(dir, "up") == 0) act = core::TrackballAction::Up;
+    else if (std::strcmp(dir, "down") == 0) act = core::TrackballAction::Down;
+    else if (std::strcmp(dir, "left") == 0) act = core::TrackballAction::Left;
+    else if (std::strcmp(dir, "right") == 0) act = core::TrackballAction::Right;
+    else if (std::strcmp(dir, "hold") == 0) act = core::TrackballAction::Hold;
+    else if (std::strcmp(dir, "click") == 0) act = core::TrackballAction::Click;
+    else {
+      sendErrJson(422, "VALIDATION_ERROR", "Invalid trackball dir");
+      return;
+    }
+    hooks_.lvgl->injectRemoteTrackball(act, static_cast<uint8_t>(steps));
+  } else if (std::strcmp(type, "quickControls") == 0) {
+    hooks_.lvgl->injectStatusBarPullDown();
+  } else if (std::strcmp(type, "home") == 0) {
+    if (hooks_.onGoHome != nullptr) hooks_.onGoHome(hooks_.ctx);
+  } else {
+    sendErrJson(422, "VALIDATION_ERROR", "Unknown mirror input type");
+    return;
+  }
+
+  // Pump LVGL immediately so the next mirror frame reflects the input with ultra-low latency
+  hooks_.lvgl->tick(millis());
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"ok\":true,\"seq\":%lu}", static_cast<unsigned long>(hooks_.lvgl->mirrorFrameSeq()));
+  sendJson(200, jsonBuf_);
 }
 
 }  // namespace lily::conn

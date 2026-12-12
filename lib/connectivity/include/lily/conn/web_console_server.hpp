@@ -13,6 +13,7 @@
 #include "lily/gps/gps_service.hpp"
 #include "lily/mesh/mesh_service.hpp"
 #include "lily/radio/radio_service.hpp"
+#include "lily/ui/lvgl_bridge.hpp"
 
 namespace lily::conn {
 
@@ -21,8 +22,10 @@ struct WebConsoleHooks {
   void (*onRadioConfigUpdated)(void* ctx) = nullptr;
   void (*onDeviceSettingsUpdated)(void* ctx) = nullptr;
   void (*onReplayBoot)(void* ctx) = nullptr;
+  void (*onGoHome)(void* ctx) = nullptr;
   void (*onWifiBeforeEnable)(void* ctx) = nullptr;
   void (*onBleBeforeEnable)(void* ctx) = nullptr;
+  ui::LvglBridge* lvgl = nullptr;
   void* ctx = nullptr;
 };
 
@@ -46,6 +49,8 @@ class WebConsoleServer {
   core::Error applyConfig(const core::web::WebConsoleConfig& cfg, bool saveToNvs = true);
   core::Error setEnabled(bool enabled);
   core::Error setPinEnabled(bool enabled);
+  core::Error setMirrorEnabled(bool enabled);
+  bool isMirrorActive() const { return mirrorSessionActive_; }
 
   bool isRunning() const { return running_; }
   bool isMdnsActive() const { return mdnsActive_; }
@@ -89,6 +94,9 @@ class WebConsoleServer {
   void handleBleAction();
   void handleWebConfig();
   void handleSystemAction();
+  void handleMirrorFrame();
+  void handleMirrorInput();
+  void releaseMirrorResources();
 
   bsp::Bsp* bsp_ = nullptr;
   radio::RadioService* radio_ = nullptr;
@@ -114,6 +122,11 @@ class WebConsoleServer {
   uint32_t revision_ = 1;
   bsp::StorageStats cachedStorage_{};
   uint32_t lastStorageStatMs_ = 0;
+
+  // Lazy PSRAM buffer for RLE screen mirror frames (freed automatically when idle or disabled)
+  uint8_t* mirrorEncBuf_ = nullptr;
+  bool mirrorSessionActive_ = false;
+  uint32_t lastMirrorActivityMs_ = 0;
 
   // Large JSON serialization buffer in PSRAM (zero loopTask stack usage)
   char jsonBuf_[12288]{};

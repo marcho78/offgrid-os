@@ -175,9 +175,25 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 .pkt-hex{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text-2)}
 
 /* Mobile Bottom Tab Bar (Native App Feel) */
-.tabbar{display:none;position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--glass);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);border-top:1px solid var(--border);padding:6px 8px calc(6px + var(--sab));grid-template-columns:repeat(4,1fr);gap:4px}
-.tabbar-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:0;background:transparent;color:var(--text-3);padding:4px 0;font-size:11px;font-weight:600;cursor:pointer}
-.tabbar-btn .pill-ic{display:flex;align-items:center;justify-content:center;width:54px;height:28px;border-radius:999px;transition:background .15s}
+.tabbar{display:none;position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--glass);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);border-top:1px solid var(--border);padding:6px 4px calc(6px + var(--sab));grid-template-columns:repeat(5,1fr);gap:2px}
+.tabbar-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:0;background:transparent;color:var(--text-3);padding:4px 0;font-size:10.5px;font-weight:600;cursor:pointer}
+.tabbar-btn .pill-ic{display:flex;align-items:center;justify-content:center;width:46px;height:28px;border-radius:999px;transition:background .15s}
+
+/* Screen Mirror Bezel & Stage */
+.mirror-stage{display:flex;flex-direction:column;align-items:center;gap:14px}
+.bezel{position:relative;width:100%;max-width:672px;padding:14px;border-radius:24px;background:linear-gradient(160deg,#1B2435 0%,#0B101B 100%);border:2px solid var(--border-strong);box-shadow:var(--shadow);transition:border-color .18s,box-shadow .18s}
+.bezel.kb-armed{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-bg),var(--shadow)}
+.bezel-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;padding:0 4px;font-size:12px;color:#94A3B8}
+.mirror-canvas-wrap{position:relative;width:100%;aspect-ratio:4/3;background:#05080F;border-radius:12px;overflow:hidden;border:1px solid rgba(148,163,184,.2);touch-action:none;user-select:none;-webkit-user-select:none}
+.mirror-canvas{width:100%;height:100%;display:block;cursor:pointer;image-rendering:pixelated}
+.mirror-canvas.smooth{image-rendering:auto}
+.mirror-overlay{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:rgba(9,13,22,.86);backdrop-filter:blur(8px);text-align:center;padding:20px}
+.mirror-overlay.show{display:flex}
+.mirror-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;width:100%;max-width:672px}
+.mirror-keys{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.mirror-type{display:flex;gap:8px;width:100%;max-width:672px}
+.bezel:fullscreen{max-width:none;border-radius:0;display:flex;flex-direction:column;justify-content:center;background:#05080F}
+.bezel:fullscreen .mirror-canvas-wrap{max-height:calc(100vh - 64px);max-width:calc((100vh - 64px) * 4 / 3);margin:0 auto}
 .tabbar-btn svg{width:20px;height:20px;stroke-width:1.95}
 .tabbar-btn.active{color:var(--accent)}
 .tabbar-btn.active .pill-ic{background:var(--accent-bg)}
@@ -252,6 +268,10 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
         Overview
       </button>
+      <button class="nav-btn" data-tab="mirror">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>
+        Screen Mirror
+      </button>
       <button class="nav-btn" data-tab="radio">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.4M19.1 4.9c3.9 3.9 3.9 10.3 0 14.2M16.2 7.8c2.3 2.3 2.3 6.1 0 8.4"/><circle cx="12" cy="12" r="2"/></svg>
         Radio &amp; RF
@@ -309,6 +329,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
               <div class="hero-meta" id="ovChips"></div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn btn-sm" onclick="setTab('mirror')">Mirror Screen</button>
               <button class="btn btn-primary btn-sm" onclick="sendMeshAction('announce')">Announce</button>
               <button class="btn btn-sm" onclick="sendMeshAction('ping')">LoRa Ping</button>
             </div>
@@ -392,6 +413,66 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           <div class="row">
             <div class="row-info"><div class="row-title">Reboot T-Deck Plus</div><div class="row-sub">Clean restart preserving all NVS settings</div></div>
             <button class="btn btn-sm btn-danger" onclick="confirmReboot()">Reboot</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 1.5: LIVE SCREEN MIRROR & REMOTE CONTROL -->
+      <section class="tab-pane" id="tab-mirror">
+        <div class="mirror-stage">
+          <div class="group" style="width:100%;max-width:672px">
+            <div class="row">
+              <div class="row-info">
+                <div class="row-title">Screen Mirror &amp; Remote Control</div>
+                <div class="row-sub" id="mirSub">Click or drag on the screen · Type with your keyboard · Scroll wheel navigates</div>
+              </div>
+              <div class="row-ctrl">
+                <label class="switch" title="Enable or disable Screen Mirror"><input type="checkbox" id="mirEnTop" onchange="toggleMirrorSetting(this.checked)"><span class="slider"></span></label>
+              </div>
+            </div>
+          </div>
+
+          <div class="bezel" id="mirrorBezel" tabindex="0">
+            <div class="bezel-top">
+              <div style="display:flex;align-items:center;gap:7px">
+                <span class="dot muted" id="mirDot"></span>
+                <strong style="color:#F8FAFC">LILYGO T-Deck Plus · 320×240</strong>
+                <span class="tag accent" id="mirKbTag" style="display:none">Keyboard Active</span>
+              </div>
+              <span class="num mono" id="mirStats">Idle</span>
+            </div>
+            <div class="mirror-canvas-wrap" id="mirWrap">
+              <canvas class="mirror-canvas" id="mirrorCanvas" width="320" height="240"></canvas>
+              <div class="mirror-overlay" id="mirOverlay">
+                <strong style="font-size:17px">Screen Mirror is Disabled</strong>
+                <div class="row-sub" style="max-width:300px">Turn on Screen Mirror to view your T-Deck live and control it with your mouse and keyboard.</div>
+                <button class="btn btn-primary" onclick="toggleMirrorSetting(true)">Enable Screen Mirror</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="mirror-bar">
+            <div class="mirror-keys">
+              <button class="btn btn-sm" onclick="mirInput({type:'home'})">Home</button>
+              <button class="btn btn-sm" onclick="mirInput({type:'quickControls'})">Quick Controls</button>
+              <button class="btn btn-sm" onclick="mirInput({type:'trackball',dir:'hold'})">Back</button>
+              <button class="btn btn-sm" onclick="mirInput({type:'trackball',dir:'up'})" title="Trackball Up">▲</button>
+              <button class="btn btn-sm" onclick="mirInput({type:'trackball',dir:'down'})" title="Trackball Down">▼</button>
+              <button class="btn btn-sm" onclick="mirInput({type:'trackball',dir:'left'})" title="Trackball Left">◀</button>
+              <button class="btn btn-sm" onclick="mirInput({type:'trackball',dir:'right'})" title="Trackball Right">▶</button>
+              <button class="btn btn-sm" onclick="mirInput({type:'trackball',dir:'click'})">OK</button>
+            </div>
+            <div class="mirror-keys">
+              <button class="btn btn-sm" id="mirKbBtn" onclick="toggleKbCapture()">Keyboard: Off</button>
+              <button class="btn btn-sm" onclick="toggleMirrorSmooth()" id="mirSmoothBtn">Crisp</button>
+              <button class="btn btn-sm" onclick="saveMirrorPng()">PNG</button>
+              <button class="btn btn-sm btn-primary" onclick="toggleMirrorFs()">Fullscreen</button>
+            </div>
+          </div>
+
+          <div class="mirror-type">
+            <input class="input" style="flex:1" id="mirTextIn" placeholder="Type or paste text to T-Deck (Enter sends)..." onkeydown="if(event.key==='Enter'){event.preventDefault();sendMirrorText(true);}">
+            <button class="btn btn-primary" onclick="sendMirrorText(false)">Send Text</button>
           </div>
         </div>
       </section>
@@ -574,6 +655,10 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 
         <div class="sec-label">Web Console &amp; Access Security</div>
         <div class="group">
+          <div class="row">
+            <div class="row-info"><div class="row-title">Allow Screen Mirror &amp; Remote Control</div><div class="row-sub">Stream 320×240 T-Deck screen and accept mouse/keyboard input</div></div>
+            <label class="switch"><input type="checkbox" id="webMirEn" onchange="toggleMirrorSetting(this.checked)"><span class="slider"></span></label>
+          </div>
           <div class="row">
             <div class="row-info"><div class="row-title">mDNS Hostname</div><div class="row-sub">Access at http://&lt;name&gt;.local/</div></div>
             <div class="row-ctrl">
@@ -816,7 +901,11 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 <nav class="tabbar" id="mobNav" aria-label="Mobile navigation">
   <button class="tabbar-btn active" data-tab="overview">
     <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg></span>
-    Overview
+    Home
+  </button>
+  <button class="tabbar-btn" data-tab="mirror">
+    <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg></span>
+    Mirror
   </button>
   <button class="tabbar-btn" data-tab="radio">
     <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.4M19.1 4.9c3.9 3.9 3.9 10.3 0 14.2M16.2 7.8c2.3 2.3 2.3 6.1 0 8.4"/><circle cx="12" cy="12" r="2"/></svg></span>
@@ -868,7 +957,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 <script>
 const $=id=>document.getElementById(id);
 let S=null, META=null, activeTab='overview', radioDirty=false, radioStagedProf=1, gpsMask=15, wifiTargetSsid='', pinBuf='', authTok=sessionStorage.getItem('og_tok')||'';
-const TAB_TITLES={overview:'Overview',radio:'Radio & RF',network:'Connectivity',settings:'Settings'};
+const TAB_TITLES={overview:'Overview',mirror:'Screen Mirror',radio:'Radio & RF',network:'Connectivity',settings:'Settings'};
+let mirEnabled=true, mirSeq=0, mirLoopRunning=false, mirTimer=null, mirKbArmed=false, mirFrames=0, mirFpsTs=performance.now(), mirFps=0, mirLastBytes=0;
 
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function toast(msg,tone=''){
@@ -898,6 +988,7 @@ function setTab(tab){
   document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
   if(tab==='radio')loadPackets();
   if(tab==='network')loadWifiScan();
+  if(tab==='mirror'){startMirrorLoop(true);}else{stopMirrorLoop();setKbArmed(false);}
   window.scrollTo({top:0,behavior:'instant'});
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));
@@ -1058,6 +1149,12 @@ function render(s){
   $('bleBondsSub').textContent=`${c.ble.bonds} bonded device(s)`;
   if(document.activeElement!==$('webHost'))$('webHost').value=c.web.hostname;
   $('webPinEn').checked=!!c.web.pinEnabled;
+  mirEnabled=!!c.web.mirrorEnabled;
+  $('webMirEn').checked=mirEnabled;
+  $('mirEnTop').checked=mirEnabled;
+  $('mirOverlay').classList.toggle('show',!mirEnabled);
+  if(activeTab==='mirror'&&mirEnabled&&!mirLoopRunning)startMirrorLoop(true);
+  if(!mirEnabled)stopMirrorLoop();
 
   // Settings Tab (avoid clobbering focused text inputs)
   if(document.activeElement!==$('setNodeName'))$('setNodeName').value=st.nodeName;
@@ -1279,15 +1376,226 @@ async function postBle(patch){
   catch(e){toast(e.message,'err');}
 }
 async function saveWebSec(){
-  const body={hostname:$('webHost').value,pinEnabled:$('webPinEn').checked};
+  const body={hostname:$('webHost').value,pinEnabled:$('webPinEn').checked,mirrorEnabled:$('webMirEn').checked};
   if($('webPin').value.trim())body.pin=$('webPin').value.trim();
   if($('apPass').value.trim())body.apPass=$('apPass').value.trim();
   try{
-    await api('/api/v1/web/config',body);
+    const r=await api('/api/v1/web/config',body);
+    if(r.token){authTok=r.token;sessionStorage.setItem('og_tok',authTok);}
     $('webPin').value='';
-    toast('Web console security saved','ok');
+    toast('Web console settings saved','ok');
     await pollStatus();
   }catch(e){toast(e.message,'err');}
+}
+
+// ============================================================================
+// Live Screen Mirror (OGF1 RLE RGB565 Decoder + Mouse / Touch / Keyboard)
+// ============================================================================
+const mirCtx=$('mirrorCanvas').getContext('2d',{alpha:false});
+const mirImgData=mirCtx.createImageData(320,240);
+
+function decodeMirrorFrame(buf){
+  const u8=new Uint8Array(buf);
+  if(u8.length<8||u8[0]!==79||u8[1]!==71||u8[2]!==70)return false;
+  const mode=u8[3];
+  const dst=mirImgData.data;
+  let di=0;
+  const maxD=320*240*4;
+  if(mode===49){ // '1' OGF1 RLE
+    for(let i=8;i+2<u8.length&&di<maxD;i+=3){
+      const run=u8[i];
+      const px=u8[i+1]|(u8[i+2]<<8);
+      const r=((px>>11)&31)*255/31|0;
+      const g=((px>>5)&63)*255/63|0;
+      const b=(px&31)*255/31|0;
+      for(let k=0;k<run&&di<maxD;k++){
+        dst[di++]=r;dst[di++]=g;dst[di++]=b;dst[di++]=255;
+      }
+    }
+  }else if(mode===48){ // '0' OGF0 raw RGB565
+    for(let i=8;i+1<u8.length&&di<maxD;i+=2){
+      const px=u8[i]|(u8[i+1]<<8);
+      dst[di++]=((px>>11)&31)*255/31|0;
+      dst[di++]=((px>>5)&63)*255/63|0;
+      dst[di++]=(px&31)*255/31|0;
+      dst[di++]=255;
+    }
+  }else return false;
+  mirCtx.putImageData(mirImgData,0,0);
+  return true;
+}
+
+async function fetchMirrorFrame(force=false){
+  if(!mirLoopRunning||activeTab!=='mirror'||!mirEnabled||document.hidden)return;
+  let nextDelay=160;
+  try{
+    const hdrs={};if(authTok)hdrs['X-OffGrid-Token']=authTok;
+    const url=`/api/v1/mirror/frame?seq=${mirSeq}${force?'&force=1':''}`;
+    const res=await fetch(url,{headers:hdrs,credentials:'same-origin'});
+    if(res.status===401){stopMirrorLoop();showPinGate(true);return;}
+    if(res.status===403){mirEnabled=false;$('mirOverlay').classList.add('show');stopMirrorLoop();return;}
+    const seqHdr=res.headers.get('X-Frame-Seq');
+    if(seqHdr)mirSeq=+seqHdr||mirSeq;
+    if(res.status===200){
+      const buf=await res.arrayBuffer();
+      mirLastBytes=buf.byteLength;
+      if(decodeMirrorFrame(buf)){
+        mirFrames++;
+        const now=performance.now();
+        if(now-mirFpsTs>=1000){mirFps=mirFrames;mirFrames=0;mirFpsTs=now;}
+        $('mirDot').className='dot';
+        $('mirStats').textContent=`${(mirLastBytes/1024).toFixed(1)} KB · ${mirFps} fps`;
+      }
+      nextDelay=55;
+    }else if(res.status===204){
+      $('mirDot').className='dot';
+      $('mirStats').textContent=`Live · ${(mirLastBytes/1024).toFixed(1)} KB`;
+      nextDelay=170;
+    }
+  }catch(_){
+    $('mirDot').className='dot warn';
+    $('mirStats').textContent='Retrying...';
+    nextDelay=500;
+  }
+  if(mirLoopRunning&&activeTab==='mirror'&&mirEnabled){
+    clearTimeout(mirTimer);
+    mirTimer=setTimeout(()=>fetchMirrorFrame(false),nextDelay);
+  }
+}
+
+function startMirrorLoop(force=false){
+  if(!mirEnabled){$('mirOverlay').classList.add('show');return;}
+  $('mirOverlay').classList.remove('show');
+  if(mirLoopRunning&&!force)return;
+  mirLoopRunning=true;
+  clearTimeout(mirTimer);
+  fetchMirrorFrame(force);
+}
+function stopMirrorLoop(){
+  mirLoopRunning=false;clearTimeout(mirTimer);
+  $('mirDot').className='dot muted';
+}
+function triggerMirrorRefresh(){
+  if(mirLoopRunning&&activeTab==='mirror'){clearTimeout(mirTimer);mirTimer=setTimeout(()=>fetchMirrorFrame(false),30);}
+}
+async function toggleMirrorSetting(on){
+  try{
+    const r=await api('/api/v1/web/config',{mirrorEnabled:!!on});
+    if(r.token){authTok=r.token;sessionStorage.setItem('og_tok',authTok);}
+    mirEnabled=!!on;
+    $('webMirEn').checked=mirEnabled;$('mirEnTop').checked=mirEnabled;
+    $('mirOverlay').classList.toggle('show',!mirEnabled);
+    if(mirEnabled&&activeTab==='mirror'){mirSeq=0;startMirrorLoop(true);}else{stopMirrorLoop();}
+    toast(mirEnabled?'Screen Mirror enabled':'Screen Mirror disabled','ok');
+  }catch(e){toast(e.message,'err');}
+}
+
+async function mirInput(payload){
+  if(!mirEnabled){toast('Enable Screen Mirror first','err');return;}
+  try{
+    await api('/api/v1/mirror/input',payload);
+    triggerMirrorRefresh();
+  }catch(e){if(e.message!=='PIN required')toast(e.message,'err');}
+}
+
+// Mouse & Touch Direct Control on Mirrored 320x240 Canvas
+(function(){
+  const cv=$('mirrorCanvas');
+  let down=false, downX=0, downY=0, downTs=0, moved=false, lastMoveTs=0;
+  function coords(e){
+    const r=cv.getBoundingClientRect();
+    const x=Math.max(0,Math.min(319,Math.round((e.clientX-r.left)*320/r.width)));
+    const y=Math.max(0,Math.min(239,Math.round((e.clientY-r.top)*240/r.height)));
+    return {x,y};
+  }
+  cv.addEventListener('pointerdown',e=>{
+    if(e.button===2||!mirEnabled)return;
+    e.preventDefault();cv.setPointerCapture(e.pointerId);
+    setKbArmed(true);
+    const p=coords(e);down=true;downX=p.x;downY=p.y;downTs=performance.now();moved=false;lastMoveTs=0;
+  });
+  cv.addEventListener('pointermove',e=>{
+    if(!down||!mirEnabled)return;
+    const p=coords(e);
+    if(!moved&&(Math.abs(p.x-downX)>=5||Math.abs(p.y-downY)>=5)){
+      moved=true;mirInput({type:'touch',x:downX,y:downY,pressed:true});
+    }
+    const now=performance.now();
+    if(moved&&now-lastMoveTs>=55){lastMoveTs=now;mirInput({type:'touch',x:p.x,y:p.y,pressed:true});}
+  });
+  function endPtr(e){
+    if(!down)return;down=false;
+    const p=coords(e);
+    if(!moved&&performance.now()-downTs<280){
+      mirInput({type:'tap',x:p.x,y:p.y});
+    }else{
+      if(!moved)mirInput({type:'touch',x:downX,y:downY,pressed:true});
+      mirInput({type:'touch',x:p.x,y:p.y,pressed:false});
+    }
+  }
+  cv.addEventListener('pointerup',endPtr);
+  cv.addEventListener('pointercancel',endPtr);
+  cv.addEventListener('contextmenu',e=>{e.preventDefault();mirInput({type:'trackball',dir:'hold'});});
+  let wheelTs=0;
+  cv.addEventListener('wheel',e=>{
+    if(!mirEnabled)return;e.preventDefault();
+    const now=performance.now();if(now-wheelTs<75)return;wheelTs=now;
+    mirInput({type:'trackball',dir:e.deltaY>0?'down':'up'});
+  },{passive:false});
+})();
+
+// Desktop Keyboard Control when Mirror is Armed
+function setKbArmed(on){
+  mirKbArmed=!!on;
+  $('mirrorBezel').classList.toggle('kb-armed',mirKbArmed);
+  $('mirKbTag').style.display=mirKbArmed?'inline-flex':'none';
+  $('mirKbBtn').textContent=mirKbArmed?'Keyboard: On':'Keyboard: Off';
+  $('mirKbBtn').classList.toggle('btn-primary',mirKbArmed);
+}
+function toggleKbCapture(){setKbArmed(!mirKbArmed);}
+document.addEventListener('click',e=>{
+  if(mirKbArmed&&!$('mirrorBezel').contains(e.target)&&e.target!==$('mirKbBtn'))setKbArmed(false);
+});
+window.addEventListener('keydown',e=>{
+  if(activeTab!=='mirror'||!mirKbArmed||!mirEnabled)return;
+  if($('pinGate').classList.contains('open'))return;
+  if(document.activeElement===$('mirTextIn'))return;
+  if(e.ctrlKey||e.metaKey||e.altKey){
+    if(e.key==='Escape')setKbArmed(false);
+    return;
+  }
+  if(e.key==='ArrowUp'){e.preventDefault();mirInput({type:'trackball',dir:'up'});return;}
+  if(e.key==='ArrowDown'){e.preventDefault();mirInput({type:'trackball',dir:'down'});return;}
+  if(e.key==='ArrowLeft'){e.preventDefault();mirInput({type:'trackball',dir:'left'});return;}
+  if(e.key==='ArrowRight'){e.preventDefault();mirInput({type:'trackball',dir:'right'});return;}
+  if(e.key==='Enter'){e.preventDefault();mirInput({type:'key',code:13});return;}
+  if(e.key==='Backspace'){e.preventDefault();mirInput({type:'key',code:8});return;}
+  if(e.key==='Escape'){e.preventDefault();mirInput({type:'key',code:27});return;}
+  if(e.key.length===1){
+    const code=e.key.charCodeAt(0);
+    if(code>=32&&code<=126){e.preventDefault();mirInput({type:'key',code});}
+  }
+});
+async function sendMirrorText(withEnter){
+  const el=$('mirTextIn');const v=el.value;if(!v)return;
+  el.value='';
+  await mirInput({type:'text',text:withEnter?(v+'\n'):v});
+}
+function toggleMirrorSmooth(){
+  const cv=$('mirrorCanvas');const sm=cv.classList.toggle('smooth');
+  $('mirSmoothBtn').textContent=sm?'Smooth':'Crisp';
+}
+function saveMirrorPng(){
+  const a=document.createElement('a');
+  a.download='offgrid-tdeck-screen.png';
+  a.href=$('mirrorCanvas').toDataURL('image/png');
+  a.click();
+  toast('Saved screenshot PNG','ok');
+}
+function toggleMirrorFs(){
+  const bz=$('mirrorBezel');
+  if(document.fullscreenElement)document.exitFullscreen();
+  else if(bz.requestFullscreen)bz.requestFullscreen();
 }
 async function loadPackets(){
   try{

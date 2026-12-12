@@ -1140,6 +1140,24 @@ class WebConsoleScreen final : public ui::IScreen {
     apSpec.ctx = this;
     apSw_ = ui::addListRow(ctrlCard, apSpec, group).toggle;
 
+    ui::ListRowSpec mirSpec{};
+    mirSpec.title = "Screen Mirror";
+    mirSpec.subtitle = "Live view + keyboard/mouse control";
+    mirSpec.rightKind = ui::RowRightKind::Switch;
+    mirSpec.switchState = gSysWeb != nullptr && gSysWeb->config().mirrorEnabled;
+    mirSpec.showTopDivider = true;
+    mirSpec.onToggle = [](bool on, void* c) {
+      auto* self = static_cast<WebConsoleScreen*>(c);
+      if (gSysWeb != nullptr) {
+        gSysWeb->setMirrorEnabled(on);
+        self->refreshLive();
+        self->mgr_->showToast(on ? "Screen Mirror enabled" : "Screen Mirror disabled",
+                              on ? ui::ToastTone::Success : ui::ToastTone::Info);
+      }
+    };
+    mirSpec.ctx = this;
+    mirrorSw_ = ui::addListRow(ctrlCard, mirSpec, group).toggle;
+
     refreshLive();
   }
 
@@ -1313,21 +1331,23 @@ class WebConsoleScreen final : public ui::IScreen {
     gSysWeb->formatUrl(url, sizeof(url));
     lv_label_set_text(urlLbl_, running ? url : "Connect Wi-Fi or Hotspot");
 
-    char mdns[56]{};
+    char mdns[64]{};
     if (gSysWifi != nullptr && gSysWifi->isSoftApActive()) {
-      snprintf(mdns, sizeof(mdns), "AP: %s (pass: %s)", gSysWifi->softApSsid(),
+      snprintf(mdns, sizeof(mdns), "AP: %.24s (pass: %.16s)", gSysWifi->softApSsid(),
                cfg.apPass[0] ? cfg.apPass : "open");
     } else {
-      snprintf(mdns, sizeof(mdns), "mDNS: http://%s.local/", cfg.hostname);
+      snprintf(mdns, sizeof(mdns), "mDNS: http://%.24s.local/", cfg.hostname);
     }
     lv_label_set_text(mdnsLbl_, mdns);
 
-    char pinStr[48]{};
+    char pinStr[56]{};
     if (cfg.pinEnabled) {
-      snprintf(pinStr, sizeof(pinStr), "PIN Lock: ON · Code %s · %lu reqs", cfg.pin,
+      snprintf(pinStr, sizeof(pinStr), "PIN %s · Mirror %s · %lu reqs", cfg.pin,
+               cfg.mirrorEnabled ? "ON" : "OFF",
                static_cast<unsigned long>(gSysWeb->requestCount()));
     } else {
-      snprintf(pinStr, sizeof(pinStr), "PIN Lock: OFF (LAN open) · %lu reqs",
+      snprintf(pinStr, sizeof(pinStr), "PIN Off · Mirror %s · %lu reqs",
+               cfg.mirrorEnabled ? "ON" : "OFF",
                static_cast<unsigned long>(gSysWeb->requestCount()));
     }
     lv_label_set_text(pinInfoLbl_, pinStr);
@@ -1341,6 +1361,9 @@ class WebConsoleScreen final : public ui::IScreen {
     if (apSw_ != nullptr && gSysWifi != nullptr) {
       apSw_->setChecked(gSysWifi->isSoftApActive(), false);
     }
+    if (mirrorSw_ != nullptr) {
+      mirrorSw_->setChecked(cfg.mirrorEnabled, false);
+    }
   }
 
   lv_obj_t* root_ = nullptr;
@@ -1353,6 +1376,7 @@ class WebConsoleScreen final : public ui::IScreen {
   ui::M3Switch* webSw_ = nullptr;
   ui::M3Switch* pinSw_ = nullptr;
   ui::M3Switch* apSw_ = nullptr;
+  ui::M3Switch* mirrorSw_ = nullptr;
   lv_obj_t* qrModal_ = nullptr;
   uint16_t* qrBuf_ = nullptr;
   uint32_t lastMs_ = 0;

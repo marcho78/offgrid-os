@@ -27,6 +27,19 @@ class LvglBridge {
   lv_group_t* activeGroup() const { return activeGroup_; }
   void resetInputState();
 
+  // Live Screen Mirror (PSRAM 320x240 RGB565 shadow buffer; 0 B retained when disabled)
+  bool setMirrorCaptureEnabled(bool enabled);
+  bool isMirrorCaptureEnabled() const { return mirrorEnabled_ && mirrorFb_ != nullptr; }
+  const uint16_t* mirrorFramebuffer() const { return mirrorFb_; }
+  uint32_t mirrorFrameSeq() const { return mirrorFrameSeq_; }
+
+  // Remote Web Console Mouse / Touch / Keyboard / Trackball input injection
+  void injectRemoteTouch(int16_t x, int16_t y, bool pressed, uint32_t nowMs);
+  void injectRemoteTap(int16_t x, int16_t y, uint32_t nowMs);
+  void injectRemoteKey(uint8_t ascii, uint32_t nowMs);
+  void injectRemoteTrackball(core::TrackballAction action, uint8_t steps = 1);
+  void injectStatusBarPullDown();
+
   void tick(uint32_t nowMs);
 
  private:
@@ -34,6 +47,9 @@ class LvglBridge {
   static void pointerReadCb(lv_indev_t* indev, lv_indev_data_t* data);
   static void keypadReadCb(lv_indev_t* indev, lv_indev_data_t* data);
 
+  void dispatchTrackballAction(core::TrackballAction action, uint8_t steps);
+  void dispatchRawKey(uint8_t ch, uint32_t nowMs);
+  void handleTouchPullGesture(const bsp::TouchPoint& pt, bool prevPressed);
   void enqueueKey(uint32_t lvKey);
   bool dequeueKey(uint32_t& outKey);
   bool isTextAreaFocused() const;
@@ -54,7 +70,7 @@ class LvglBridge {
   int16_t touchStartY_ = 0;
   bool pullFired_ = false;
 
-  static constexpr size_t kKeyQueueCap = 16;
+  static constexpr size_t kKeyQueueCap = 48;
   uint32_t keyQueue_[kKeyQueueCap]{};
   size_t kqHead_ = 0;
   size_t kqTail_ = 0;
@@ -63,6 +79,20 @@ class LvglBridge {
   bool sendReleaseNext_ = false;
   core::TextInputProcessor textProc_{};
   lv_obj_t* lastTextArea_ = nullptr;
+
+  // Screen Mirror shadow framebuffer (allocated in PSRAM only while enabled)
+  uint16_t* mirrorFb_ = nullptr;
+  bool mirrorEnabled_ = false;
+  uint32_t mirrorFrameSeq_ = 0;
+
+  // Remote mouse/touch state
+  bool remoteTouchActive_ = false;
+  bool remotePressPolled_ = false;
+  bool remotePendingRelease_ = false;
+  bsp::TouchPoint remoteTouch_{};
+  uint32_t remoteTouchAtMs_ = 0;
+  uint32_t remoteTapReleaseAtMs_ = 0;
+
   bool initialized_ = false;
 };
 
