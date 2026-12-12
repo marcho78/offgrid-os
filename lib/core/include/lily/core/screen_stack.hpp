@@ -33,6 +33,7 @@ enum class ScreenId : uint8_t {
   NodeIdentity,
   AboutSettings,
   LuaAppRunner,
+  WebConsole,
 };
 
 struct ScreenFrame {

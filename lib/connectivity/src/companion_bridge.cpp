@@ -191,7 +191,7 @@ void CompanionBridge::pollBleInbound() {
 void CompanionBridge::tick(uint32_t) {
   if (!initialized_) return;
 
-  const bool wifiConn = (wifi_ != nullptr && wifi_->isConnected());
+  const bool wifiConn = (wifi_ != nullptr && wifi_->hasConsoleNetwork());
   if (wifiConn && !tcpActive_) {
     startTcpServers();
   } else if (!wifiConn && tcpActive_) {

@@ -38,6 +38,15 @@ class WifiService {
   bool isConnected() const { return state_ == WifiState::Connected; }
   bool isScanning() const { return scanning_; }
 
+  // Field SoftAP hotspot mode (e.g. OffGrid-XXXX at 192.168.4.1)
+  core::Error setSoftApEnabled(bool enabled, const char* ssid = nullptr, const char* pass = nullptr);
+  bool isSoftApActive() const { return softApActive_; }
+  const char* softApSsid() const { return softApSsid_; }
+  const char* softApIp() const { return softApIp_; }
+  uint8_t softApClients() const;
+  bool hasConsoleNetwork() const { return isConnected() || softApActive_; }
+  const char* activeConsoleIp() const { return isConnected() ? ipStr_ : softApIp_; }
+
   core::Error startScan();
   core::Error connect(const char* ssid, const char* password);
   void disconnect();
@@ -91,6 +100,9 @@ class WifiService {
 
   bool ntpRequested_ = false;
   bool ntpSynced_ = false;
+  bool softApActive_ = false;
+  char softApSsid_[32] = "OffGrid-OS";
+  char softApIp_[20] = "192.168.4.1";
   uint32_t revision_ = 1;
 };
 

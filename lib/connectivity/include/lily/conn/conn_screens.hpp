@@ -4,6 +4,7 @@
 #include "lily/conn/ble_service.hpp"
 #include "lily/conn/companion_bridge.hpp"
 #include "lily/conn/map_download_service.hpp"
+#include "lily/conn/web_console_server.hpp"
 #include "lily/conn/wifi_service.hpp"
 #include "lily/gps/gps_service.hpp"
 #include "lily/mesh/mesh_service.hpp"
@@ -31,6 +32,7 @@ void registerSystemSettingsScreens(ui::ScreenManager& mgr,
                                    audio::AudioService& audio,
                                    WifiService& wifi,
                                    BleService& ble,
-                                   CompanionBridge& companion);
+                                   CompanionBridge& companion,
+                                   WebConsoleServer* webConsole = nullptr);
 
 }  // namespace lily::conn

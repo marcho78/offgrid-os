@@ -1,0 +1,1336 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#090D16">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Off Grid OS">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="apple-touch-icon" href="/icon.svg">
+<title>Off Grid OS · Web Console</title>
+<style>
+:root{
+  --bg:#090D16;--bg-elev:#0F172A;--card:#141E30;--card-2:#1A263C;
+  --glass:rgba(15,23,42,.78);--border:rgba(148,163,184,.16);--border-strong:rgba(148,163,184,.28);
+  --text:#F8FAFC;--text-2:#94A3B8;--text-3:#64748B;
+  --accent:#38BDF8;--accent-bg:rgba(56,189,248,.14);--accent-ink:#041524;
+  --ok:#10B981;--ok-bg:rgba(16,185,129,.15);
+  --warn:#F59E0B;--warn-bg:rgba(245,158,11,.16);
+  --danger:#F43F5E;--danger-bg:rgba(244,63,94,.16);
+  --shadow:0 12px 32px rgba(0,0,0,.38);
+  --r-lg:18px;--r-md:13px;--r-sm:9px;--r-pill:999px;
+  --sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+}
+[data-theme="light"]{
+  --bg:#F2F4F8;--bg-elev:#FFFFFF;--card:#FFFFFF;--card-2:#F8FAFC;
+  --glass:rgba(255,255,255,.82);--border:rgba(15,23,42,.09);--border-strong:rgba(15,23,42,.18);
+  --text:#0F172A;--text-2:#475569;--text-3:#64748B;
+  --accent:#0284C7;--accent-bg:rgba(2,132,199,.11);--accent-ink:#FFFFFF;
+  --ok:#059669;--ok-bg:rgba(5,150,105,.12);
+  --warn:#D97706;--warn-bg:rgba(217,119,6,.12);
+  --danger:#E11D48;--danger-bg:rgba(225,29,72,.11);
+  --shadow:0 8px 24px rgba(15,23,42,.08);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:var(--font);font-size:15px;line-height:1.45;-webkit-font-smoothing:antialiased;overscroll-behavior-y:none}
+button,input,select{font-family:inherit;color:inherit}
+.num{font-variant-numeric:tabular-nums}
+.mono{font-family:var(--mono);font-size:12.5px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+
+/* App Shell */
+.shell{display:flex;min-height:100dvh}
+.sidebar{width:256px;flex:0 0 256px;background:var(--bg-elev);border-right:1px solid var(--border);display:flex;flex-direction:column;position:sticky;top:0;height:100dvh;padding:18px 14px 16px}
+.brand{display:flex;align-items:center;gap:11px;padding:4px 8px 16px;border-bottom:1px solid var(--border);margin-bottom:14px}
+.brand svg{width:34px;height:34px;flex:0 0 34px;border-radius:9px}
+.brand-title{font-weight:700;font-size:16px;letter-spacing:-.02em;line-height:1.15}
+.brand-sub{font-size:11.5px;color:var(--text-2);margin-top:2px}
+.nav-list{display:flex;flex-direction:column;gap:4px;flex:1}
+.nav-btn{display:flex;align-items:center;gap:11px;width:100%;padding:10px 12px;border:0;border-radius:11px;background:transparent;color:var(--text-2);font-size:14.5px;font-weight:500;cursor:pointer;text-align:left;transition:background .15s,color .15s}
+.nav-btn:hover{background:var(--card-2);color:var(--text)}
+.nav-btn.active{background:var(--accent-bg);color:var(--accent);font-weight:600}
+.nav-btn svg{width:19px;height:19px;flex:0 0 19px;stroke-width:1.9}
+.side-foot{border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:8px}
+.conn-pill{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;background:var(--card);border:1px solid var(--border);font-size:12.5px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:0 0 8px}
+.dot.warn{background:var(--warn)}.dot.err{background:var(--danger)}.dot.muted{background:var(--text-3)}
+.side-actions{display:flex;gap:6px}
+
+/* Main Column */
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:calc(12px + var(--sat)) 22px 12px;background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-bottom:1px solid var(--border)}
+.top-left{display:flex;align-items:center;gap:10px;min-width:0}
+.mob-logo{display:none;width:28px;height:28px;border-radius:7px;flex:0 0 28px}
+.page-h1{margin:0;font-size:20px;font-weight:700;letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top-right{display:flex;align-items:center;gap:8px;flex-shrink:0}
+
+/* 1-Tap Network Switcher Segmented Control */
+.net-switch{display:inline-flex;align-items:center;background:var(--card);border:1px solid var(--border);border-radius:var(--r-pill);padding:3px;gap:2px}
+.net-seg{border:0;background:transparent;color:var(--text-2);font-size:12.5px;font-weight:600;padding:6px 11px;border-radius:var(--r-pill);cursor:pointer;transition:all .16s;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.net-seg.active{background:var(--accent);color:var(--accent-ink);box-shadow:0 2px 8px rgba(56,189,248,.28)}
+.net-seg:not(.active):hover{color:var(--text)}
+.stat-chip{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:var(--r-pill);background:var(--card);border:1px solid var(--border);font-size:12.5px;font-weight:600;color:var(--text-2)}
+
+/* Content Area */
+.content{width:100%;max-width:960px;margin:0 auto;padding:20px 22px 48px}
+.tab-pane{display:none;animation:fadeUp .18s ease-out}
+.tab-pane.active{display:block}
+@keyframes fadeUp{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+
+/* Cards & Apple Grouped Inset Lists */
+.sec-label{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3);margin:20px 0 8px 4px}
+.sec-label:first-child{margin-top:0}
+.bento{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.bento-4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--r-lg);padding:16px 18px}
+.card-hero{background:linear-gradient(135deg,var(--card) 0%,var(--card-2) 100%);border:1px solid var(--border-strong);border-radius:var(--r-lg);padding:18px 20px;margin-bottom:14px}
+.hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.hero-freq{font-size:30px;font-weight:750;letter-spacing:-.03em;line-height:1.1}
+.hero-meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.tag{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:var(--r-pill);font-size:12px;font-weight:600;background:var(--card-2);border:1px solid var(--border);color:var(--text-2)}
+.tag.ok{background:var(--ok-bg);color:var(--ok);border-color:transparent}
+.tag.accent{background:var(--accent-bg);color:var(--accent);border-color:transparent}
+.tag.warn{background:var(--warn-bg);color:var(--warn);border-color:transparent}
+.tag.danger{background:var(--danger-bg);color:var(--danger);border-color:transparent}
+
+.metric-title{font-size:12px;font-weight:600;color:var(--text-3);text-transform:uppercase;letter-spacing:.04em}
+.metric-val{font-size:22px;font-weight:700;letter-spacing:-.02em;margin-top:4px}
+.metric-sub{font-size:12.5px;color:var(--text-2);margin-top:3px}
+
+/* Sparkline */
+.spark-wrap{margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
+.spark-hdr{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--text-2);margin-bottom:6px}
+.spark-svg{width:100%;height:56px;display:block}
+
+/* Network Cards Side-by-Side */
+.net-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
+.net-card{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-radius:var(--r-md);background:var(--bg-elev);border:1.5px solid var(--border);cursor:pointer;text-align:left;transition:border-color .15s,background .15s}
+.net-card:hover{border-color:var(--border-strong)}
+.net-card.active{border-color:var(--accent);background:var(--accent-bg)}
+.net-card-name{font-size:14.5px;font-weight:700}
+.net-card-freq{font-size:12.5px;color:var(--text-2);margin-top:2px}
+
+/* Grouped List (Apple Settings Pattern) */
+.group{background:var(--card);border:1px solid var(--border);border-radius:var(--r-lg);overflow:hidden}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px;padding:10px 16px;border-top:1px solid var(--border)}
+.row:first-child{border-top:0}
+.row-info{min-width:0;flex:1}
+.row-title{font-size:15px;font-weight:500}
+.row-sub{font-size:12.5px;color:var(--text-2);margin-top:1px}
+.row-ctrl{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.row-col{flex-direction:column;align-items:stretch;gap:8px;padding:12px 16px}
+.row-col-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+
+/* Controls: Buttons, Inputs, Selects, Sliders, iOS Switches */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:38px;padding:0 14px;border-radius:10px;border:1px solid var(--border);background:var(--card-2);color:var(--text);font-size:13.5px;font-weight:600;cursor:pointer;transition:transform .08s,background .15s,border-color .15s}
+.btn:hover{border-color:var(--border-strong)}
+.btn:active{transform:scale(.98)}
+.btn-primary{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.btn-primary:hover{filter:brightness(1.06)}
+.btn-danger{background:var(--danger-bg);color:var(--danger);border-color:transparent}
+.btn-ghost{background:transparent;border-color:transparent;color:var(--text-2)}
+.btn-ghost:hover{background:var(--card-2);color:var(--text)}
+.btn-sm{min-height:32px;padding:0 11px;font-size:12.5px;border-radius:8px}
+.btn-icon{width:36px;height:36px;padding:0;border-radius:10px}
+
+.input,.select{height:38px;padding:0 11px;border-radius:10px;border:1px solid var(--border-strong);background:var(--bg-elev);color:var(--text);font-size:14px;outline:none;transition:border-color .15s}
+.input:focus,.select:focus{border-color:var(--accent)}
+.input-sm{height:34px;font-size:13.5px;width:130px}
+.select{padding-right:26px}
+
+.switch{position:relative;width:48px;height:28px;display:inline-block;flex:0 0 48px}
+.switch input{opacity:0;width:0;height:0;position:absolute}
+.slider{position:absolute;inset:0;border-radius:999px;background:var(--card-2);border:1px solid var(--border-strong);transition:.2s;cursor:pointer}
+.slider:before{content:"";position:absolute;width:22px;height:22px;left:2px;top:2px;border-radius:50%;background:#fff;box-shadow:0 2px 5px rgba(0,0,0,.28);transition:.2s cubic-bezier(.34,1.35,.64,1)}
+.switch input:checked+.slider{background:var(--ok);border-color:transparent}
+.switch input:checked+.slider:before{transform:translateX(20px)}
+.switch input:focus-visible+.slider{outline:2px solid var(--accent);outline-offset:2px}
+
+.range-wrap{display:flex;align-items:center;gap:12px;width:100%}
+input[type=range]{-webkit-appearance:none;appearance:none;flex:1;height:6px;border-radius:999px;background:var(--card-2);outline:none}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:var(--accent);cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+.range-val{min-width:54px;text-align:right;font-weight:700;font-size:13.5px;color:var(--accent)}
+
+.seg-bar{display:inline-flex;background:var(--bg-elev);border:1px solid var(--border);border-radius:11px;padding:3px;gap:2px}
+.seg-opt{border:0;background:transparent;color:var(--text-2);font-size:13px;font-weight:600;padding:6px 12px;border-radius:8px;cursor:pointer;transition:.15s}
+.seg-opt.active{background:var(--accent);color:var(--accent-ink)}
+
+.chip-row{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:var(--r-pill);border:1px solid var(--border);background:var(--bg-elev);font-size:13px;font-weight:600;cursor:pointer}
+.chip.active{background:var(--accent-bg);border-color:var(--accent);color:var(--accent)}
+
+/* Dirty Save Dock */
+.save-dock{position:sticky;bottom:14px;z-index:15;margin-top:14px;display:none;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-radius:14px;background:var(--bg-elev);border:1.5px solid var(--accent);box-shadow:var(--shadow)}
+.save-dock.show{display:flex}
+
+/* Packet Log Table */
+.pkt-list{max-height:280px;overflow:auto}
+.pkt-row{display:flex;align-items:center;gap:10px;padding:9px 14px;border-top:1px solid var(--border);font-size:12.5px}
+.pkt-row:first-child{border-top:0}
+.pkt-hex{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text-2)}
+
+/* Mobile Bottom Tab Bar (Native App Feel) */
+.tabbar{display:none;position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--glass);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);border-top:1px solid var(--border);padding:6px 8px calc(6px + var(--sab));grid-template-columns:repeat(4,1fr);gap:4px}
+.tabbar-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:0;background:transparent;color:var(--text-3);padding:4px 0;font-size:11px;font-weight:600;cursor:pointer}
+.tabbar-btn .pill-ic{display:flex;align-items:center;justify-content:center;width:54px;height:28px;border-radius:999px;transition:background .15s}
+.tabbar-btn svg{width:20px;height:20px;stroke-width:1.95}
+.tabbar-btn.active{color:var(--accent)}
+.tabbar-btn.active .pill-ic{background:var(--accent-bg)}
+
+/* Modal / Bottom Sheet */
+.modal-bg{position:fixed;inset:0;z-index:50;background:rgba(2,6,23,.62);backdrop-filter:blur(6px);display:none;align-items:center;justify-content:center;padding:16px}
+.modal-bg.open{display:flex}
+.modal{width:100%;max-width:420px;background:var(--bg-elev);border:1px solid var(--border-strong);border-radius:20px;padding:20px;box-shadow:var(--shadow)}
+.modal h3{margin:0 0 6px;font-size:18px;font-weight:700}
+.modal p{margin:0 0 14px;font-size:13.5px;color:var(--text-2)}
+.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+
+/* PIN Gate */
+.pin-gate{position:fixed;inset:0;z-index:60;background:var(--bg);display:none;align-items:center;justify-content:center;padding:24px}
+.pin-gate.open{display:flex}
+.pin-box{width:100%;max-width:340px;text-align:center}
+.pin-dots{display:flex;justify-content:center;gap:12px;margin:18px 0 22px}
+.pin-dot{width:14px;height:14px;border-radius:50%;border:2px solid var(--border-strong);transition:.15s}
+.pin-dot.filled{background:var(--accent);border-color:var(--accent)}
+.pin-pad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;max-width:264px;margin:0 auto}
+.pin-key{height:58px;border-radius:16px;border:1px solid var(--border);background:var(--card);font-size:22px;font-weight:600;cursor:pointer;transition:background .1s,transform .08s}
+.pin-key:active{transform:scale(.95);background:var(--accent-bg)}
+
+/* Toast */
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);z-index:70;padding:11px 16px;border-radius:12px;background:var(--bg-elev);border:1px solid var(--border-strong);box-shadow:var(--shadow);font-size:13.5px;font-weight:600;opacity:0;pointer-events:none;transition:all .2s;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast.ok{border-color:var(--ok);color:var(--ok)}.toast.err{border-color:var(--danger);color:var(--danger)}
+
+/* Responsive: Mobile Native App Mode */
+@media (max-width:860px){
+  .sidebar{display:none}
+  .mob-logo{display:block}
+  .topbar{padding:calc(10px + var(--sat)) 14px 10px}
+  .page-h1{font-size:17px}
+  .stat-chip.hide-mob{display:none}
+  .net-seg{padding:5px 9px;font-size:12px}
+  .content{padding:14px 14px calc(86px + var(--sab))}
+  .bento,.bento-4,.net-cards{grid-template-columns:1fr}
+  .bento-4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .hero-freq{font-size:26px}
+  .tabbar{display:grid}
+  .save-dock{bottom:calc(72px + var(--sab))}
+  .toast{bottom:calc(78px + var(--sab))}
+  .modal-bg{align-items:flex-end;padding:0}
+  .modal{max-width:100%;border-radius:22px 22px 0 0;padding:20px 18px calc(20px + var(--sab))}
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <!-- Desktop Sidebar -->
+  <aside class="sidebar" aria-label="Main navigation">
+    <div class="brand">
+      <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <rect width="64" height="64" rx="16" fill="#0B1220"/>
+        <rect x="1" y="1" width="62" height="62" rx="15" stroke="#38BDF8" stroke-opacity=".35" stroke-width="2"/>
+        <circle cx="32" cy="32" r="21" stroke="#38BDF8" stroke-opacity=".22" stroke-width="2"/>
+        <path d="M18 39c0-7.73 6.27-14 14-14s14 6.27 14 14" stroke="#38BDF8" stroke-width="3" stroke-linecap="round"/>
+        <path d="M24 39c0-4.42 3.58-8 8-8s8 3.58 8 8" stroke="#10B981" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="32" cy="39" r="3.6" fill="#F8FAFC"/>
+        <circle cx="18" cy="22" r="2.6" fill="#38BDF8"/>
+        <circle cx="46" cy="22" r="2.6" fill="#10B981"/>
+        <path d="M20.5 23.5L28 29M43.5 23.5L36 29" stroke="#94A3B8" stroke-opacity=".45" stroke-width="1.6" stroke-linecap="round"/>
+      </svg>
+      <div>
+        <div class="brand-title">Off Grid OS</div>
+        <div class="brand-sub">by Devsec AI · @devsec_ai</div>
+      </div>
+    </div>
+    <nav class="nav-list" id="sideNav">
+      <button class="nav-btn active" data-tab="overview">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+        Overview
+      </button>
+      <button class="nav-btn" data-tab="radio">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.4M19.1 4.9c3.9 3.9 3.9 10.3 0 14.2M16.2 7.8c2.3 2.3 2.3 6.1 0 8.4"/><circle cx="12" cy="12" r="2"/></svg>
+        Radio &amp; RF
+      </button>
+      <button class="nav-btn" data-tab="network">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+        Connectivity
+      </button>
+      <button class="nav-btn" data-tab="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+        Settings
+      </button>
+    </nav>
+    <div class="side-foot">
+      <div class="conn-pill"><span class="dot" id="connDot"></span><span id="connText" class="num">Connecting...</span></div>
+      <div class="side-actions">
+        <button class="btn btn-sm" style="flex:1" id="themeBtn" onclick="toggleTheme()">Light Mode</button>
+        <button class="btn btn-sm" id="lockBtn" style="display:none" onclick="logoutPin()">Lock</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main Workspace -->
+  <div class="main">
+    <header class="topbar">
+      <div class="top-left">
+        <svg class="mob-logo" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <rect width="64" height="64" rx="16" fill="#0B1220"/>
+          <path d="M18 39c0-7.73 6.27-14 14-14s14 6.27 14 14" stroke="#38BDF8" stroke-width="4" stroke-linecap="round"/>
+          <path d="M24 39c0-4.42 3.58-8 8-8s8 3.58 8 8" stroke="#10B981" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="32" cy="39" r="4" fill="#F8FAFC"/>
+        </svg>
+        <h1 class="page-h1" id="pageTitle">Overview</h1>
+      </div>
+      <div class="top-right">
+        <div class="net-switch" role="group" aria-label="Active Mesh Network">
+          <button class="net-seg" id="topMcBtn" onclick="quickSwitch(1)">MeshCore</button>
+          <button class="net-seg" id="topMtBtn" onclick="quickSwitch(0)">Meshtastic</button>
+        </div>
+        <span class="stat-chip hide-mob num" id="topBatChip">--%</span>
+        <button class="btn btn-icon btn-ghost" title="Toggle Theme" onclick="toggleTheme()" aria-label="Toggle Theme">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- TAB 1: OVERVIEW -->
+      <section class="tab-pane active" id="tab-overview">
+        <div class="card-hero">
+          <div class="hero-top">
+            <div>
+              <div class="metric-title" id="ovProtoSub">Active LoRa Transceiver</div>
+              <div class="hero-freq num" id="ovFreq">---.--- MHz</div>
+              <div class="hero-meta" id="ovChips"></div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn btn-primary btn-sm" onclick="sendMeshAction('announce')">Announce</button>
+              <button class="btn btn-sm" onclick="sendMeshAction('ping')">LoRa Ping</button>
+            </div>
+          </div>
+
+          <div class="net-cards">
+            <button class="net-card" id="cardMc" onclick="quickSwitch(1)">
+              <div>
+                <div class="net-card-name">MeshCore</div>
+                <div class="net-card-freq num" id="cardMcFreq">927.875 MHz · SF7 · BW62.5</div>
+              </div>
+              <span class="tag" id="cardMcTag">Saved</span>
+            </button>
+            <button class="net-card" id="cardMt" onclick="quickSwitch(0)">
+              <div>
+                <div class="net-card-name">Meshtastic</div>
+                <div class="net-card-freq num" id="cardMtFreq">908.750 MHz · SF11 · BW500</div>
+              </div>
+              <span class="tag" id="cardMtTag">Saved</span>
+            </button>
+          </div>
+
+          <div class="spark-wrap">
+            <div class="spark-hdr">
+              <span>Live SX1262 Channel Noise / RSSI</span>
+              <span class="num" id="ovRssiNow">-- dBm</span>
+            </div>
+            <svg class="spark-svg" id="rssiSpark" viewBox="0 0 400 56" preserveAspectRatio="none"></svg>
+          </div>
+        </div>
+
+        <div class="bento-4">
+          <div class="card">
+            <div class="metric-title">Battery</div>
+            <div class="metric-val num" id="ovBat">--%</div>
+            <div class="metric-sub num" id="ovBatSub">-.-- V</div>
+          </div>
+          <div class="card">
+            <div class="metric-title">GNSS / GPS</div>
+            <div class="metric-val num" id="ovGps">--</div>
+            <div class="metric-sub num" id="ovGpsSub">No fix</div>
+          </div>
+          <div class="card">
+            <div class="metric-title">Radio Traffic</div>
+            <div class="metric-val num" id="ovTraffic">0 / 0</div>
+            <div class="metric-sub num" id="ovTrafficSub">RX / TX pkts</div>
+          </div>
+          <div class="card">
+            <div class="metric-title">Memory</div>
+            <div class="metric-val num" id="ovMem">-- KB</div>
+            <div class="metric-sub num" id="ovMemSub">PSRAM -- KB</div>
+          </div>
+        </div>
+
+        <div class="sec-label">Companion &amp; Storage</div>
+        <div class="bento">
+          <div class="card">
+            <div class="metric-title">Mesh &amp; Companion APIs</div>
+            <div class="metric-sub" style="margin-top:8px;display:flex;flex-direction:column;gap:6px" id="ovCompList"></div>
+          </div>
+          <div class="card">
+            <div class="metric-title">Device Health</div>
+            <div class="metric-sub" style="margin-top:8px;display:flex;flex-direction:column;gap:6px" id="ovHealthList"></div>
+          </div>
+        </div>
+
+        <div class="sec-label">Quick Actions</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info"><div class="row-title">Audio Test Tone</div><div class="row-sub">Verify MAX98357A speaker output</div></div>
+            <button class="btn btn-sm" onclick="postAudio({testTone:true})">Play Tone</button>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Broadcast GPS Position</div><div class="row-sub">Send current coordinates to active mesh</div></div>
+            <button class="btn btn-sm" onclick="postGps({broadcastNow:true})">Send Fix</button>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Replay Boot Screen</div><div class="row-sub">Preview Off Grid OS splash on T-Deck</div></div>
+            <button class="btn btn-sm" onclick="sysAction('replayBoot')">Replay</button>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Reboot T-Deck Plus</div><div class="row-sub">Clean restart preserving all NVS settings</div></div>
+            <button class="btn btn-sm btn-danger" onclick="confirmReboot()">Reboot</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: RADIO & RF -->
+      <section class="tab-pane" id="tab-radio">
+        <div class="sec-label">Active Protocol Profile (Saved Independently)</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info"><div class="row-title">Mesh Protocol</div><div class="row-sub">Switching recalls each network's saved frequency &amp; modem</div></div>
+            <div class="seg-bar" id="radProtoSeg">
+              <button class="seg-opt" data-p="0" onclick="stageRadioProto(0)">Meshtastic</button>
+              <button class="seg-opt" data-p="1" onclick="stageRadioProto(1)">MeshCore</button>
+              <button class="seg-opt" data-p="2" onclick="stageRadioProto(2)">Raw</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Radio Transceiver</div><div class="row-sub">Power SX1262 RX/TX stage</div></div>
+            <label class="switch"><input type="checkbox" id="radEn" onchange="markRadioDirty()"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Listen-Only Mode</div><div class="row-sub">Block all RF transmissions (silent monitor)</div></div>
+            <label class="switch"><input type="checkbox" id="radListen" onchange="markRadioDirty()"><span class="slider"></span></label>
+          </div>
+        </div>
+
+        <div class="sec-label">Region, Preset &amp; Frequency</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info"><div class="row-title">Region Band</div><div class="row-sub" id="radRegSub">US 902–928 MHz</div></div>
+            <select class="select" id="radRegion" onchange="onRadioRegionChange()"></select>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Modem Preset</div><div class="row-sub">Sets SF, BW, CR, Sync Word &amp; default frequency</div></div>
+            <select class="select" id="radPreset" onchange="onRadioPresetChange()"></select>
+          </div>
+          <div class="row row-col">
+            <div class="row-col-top">
+              <div class="row-info"><div class="row-title">Exact Frequency (MHz)</div><div class="row-sub">Precision 1 kHz tuning (e.g. 908.750 or 927.875)</div></div>
+              <input class="input input-sm num" id="radFreq" type="number" step="0.001" min="150" max="960" oninput="markRadioDirty()">
+            </div>
+            <div class="chip-row">
+              <button class="btn btn-sm" onclick="nudgeFreq(-1000)">−1 MHz</button>
+              <button class="btn btn-sm" onclick="nudgeFreq(-125)">−125 kHz</button>
+              <button class="btn btn-sm" onclick="nudgeFreq(125)">+125 kHz</button>
+              <button class="btn btn-sm" onclick="nudgeFreq(1000)">+1 MHz</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Meshtastic Channel Slot</div><div class="row-sub">0 = auto-hash default slot</div></div>
+            <input class="input input-sm num" id="radSlot" type="number" min="0" max="104" oninput="markRadioDirty()">
+          </div>
+        </div>
+
+        <div class="sec-label">LoRa Modem Parameters</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info"><div class="row-title">Bandwidth</div></div>
+            <select class="select num" id="radBw" onchange="markRadioDirty()">
+              <option value="62500">62.5 kHz</option>
+              <option value="125000">125 kHz</option>
+              <option value="250000">250 kHz</option>
+              <option value="500000">500 kHz</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Spreading Factor</div></div>
+            <select class="select num" id="radSf" onchange="markRadioDirty()">
+              <option value="5">SF5</option><option value="6">SF6</option><option value="7">SF7</option>
+              <option value="8">SF8</option><option value="9">SF9</option><option value="10">SF10</option>
+              <option value="11">SF11</option><option value="12">SF12</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Coding Rate</div></div>
+            <select class="select num" id="radCr" onchange="markRadioDirty()">
+              <option value="5">4/5</option><option value="6">4/6</option>
+              <option value="7">4/7</option><option value="8">4/8</option>
+            </select>
+          </div>
+          <div class="row row-col">
+            <div class="row-col-top">
+              <div class="row-info"><div class="row-title">TX Power</div><div class="row-sub">Clamped to active region legal ceiling</div></div>
+              <span class="range-val num" id="radPwrVal">20 dBm</span>
+            </div>
+            <div class="range-wrap"><input type="range" id="radPwr" min="-9" max="22" oninput="$('radPwrVal').textContent=this.value+' dBm';markRadioDirty()"></div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Preamble Symbols</div></div>
+            <input class="input input-sm num" id="radPreamble" type="number" min="4" max="64" oninput="markRadioDirty()">
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Sync Word (Hex)</div><div class="row-sub">0x2B Meshtastic · 0x12 MeshCore · 0x34 LoRaWAN</div></div>
+            <input class="input input-sm mono" id="radSync" maxlength="4" oninput="markRadioDirty()">
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Hardware CRC</div></div>
+            <label class="switch"><input type="checkbox" id="radCrc" onchange="markRadioDirty()"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Boosted RX Gain</div><div class="row-sub">+3 dB LNA sensitivity (~+2 mA)</div></div>
+            <label class="switch"><input type="checkbox" id="radBoost" onchange="markRadioDirty()"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Power-Save Duty RX</div><div class="row-sub">Sleep between preambles (saves battery)</div></div>
+            <label class="switch"><input type="checkbox" id="radPs" onchange="markRadioDirty()"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Invert IQ</div><div class="row-sub">Keep off for standard Meshtastic &amp; MeshCore</div></div>
+            <label class="switch"><input type="checkbox" id="radIq" onchange="markRadioDirty()"><span class="slider"></span></label>
+          </div>
+        </div>
+
+        <div class="save-dock" id="radioDock">
+          <div><strong>Unsaved RF changes</strong><div class="row-sub">Apply to SX1262 &amp; save to protocol NVS slot</div></div>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-sm" onclick="revertRadioForm()">Revert</button>
+            <button class="btn btn-sm btn-primary" onclick="saveRadioForm()">Save &amp; Apply</button>
+          </div>
+        </div>
+
+        <div class="sec-label" style="display:flex;align-items:center;justify-content:space-between;margin-right:4px">
+          <span>Live RF Packet Log</span>
+          <button class="btn btn-sm" onclick="loadPackets()">Refresh</button>
+        </div>
+        <div class="group pkt-list" id="pktList"><div class="row"><div class="row-sub">Loading packet buffer...</div></div></div>
+      </section>
+
+      <!-- TAB 3: CONNECTIVITY -->
+      <section class="tab-pane" id="tab-network">
+        <div class="sec-label">Wi-Fi Station (LAN)</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info"><div class="row-title" id="wifiStatusTitle">Wi-Fi</div><div class="row-sub num" id="wifiStatusSub">--</div></div>
+            <div class="row-ctrl">
+              <button class="btn btn-sm" onclick="wifiAction({action:'scan'})">Scan</button>
+              <button class="btn btn-sm" onclick="wifiAction({action:'ntpSync'})">Sync Time</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Auto-Connect on Boot</div><div class="row-sub">Reconnect saved Wi-Fi network automatically</div></div>
+            <label class="switch"><input type="checkbox" id="wifiAuto" onchange="wifiAction({action:'autoConnect',autoConnect:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div id="wifiScanBox"></div>
+        </div>
+
+        <div class="sec-label">Saved Wi-Fi Networks</div>
+        <div class="group" id="wifiSavedBox"><div class="row"><div class="row-sub">No saved networks</div></div></div>
+
+        <div class="sec-label">Field Hotspot (SoftAP)</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info"><div class="row-title">Off Grid Hotspot</div><div class="row-sub num" id="apSub">Create direct Wi-Fi AP at 192.168.4.1 for field management</div></div>
+            <label class="switch"><input type="checkbox" id="apEn" onchange="toggleSoftAp(this.checked)"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Hotspot Password</div><div class="row-sub">8+ chars for WPA2, or blank for open AP</div></div>
+            <div class="row-ctrl">
+              <input class="input input-sm" id="apPass" type="password" placeholder="offgrid88">
+              <button class="btn btn-sm" onclick="saveWebSec()">Save</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec-label">Bluetooth LE (Companion &amp; HID)</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info"><div class="row-title">Bluetooth Profile</div><div class="row-sub" id="bleSub">Syncs with active mesh network (Wi-Fi pauses when BLE turns on)</div></div>
+            <div class="seg-bar" id="bleProfSeg">
+              <button class="seg-opt" data-b="0" onclick="postBle({profile:0})">MeshCore</button>
+              <button class="seg-opt" data-b="1" onclick="postBle({profile:1})">Meshtastic</button>
+              <button class="seg-opt" data-b="2" onclick="postBle({profile:2})">Keyboard</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Bonded Devices</div><div class="row-sub num" id="bleBondsSub">0 paired devices</div></div>
+            <button class="btn btn-sm btn-danger" onclick="postBle({clearBonds:true})">Unpair All</button>
+          </div>
+        </div>
+
+        <div class="sec-label">Web Console &amp; Access Security</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info"><div class="row-title">mDNS Hostname</div><div class="row-sub">Access at http://&lt;name&gt;.local/</div></div>
+            <div class="row-ctrl">
+              <input class="input input-sm mono" id="webHost" maxlength="20" placeholder="offgrid">
+              <button class="btn btn-sm" onclick="saveWebSec()">Save</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Require PIN Lock</div><div class="row-sub">Protect console &amp; API with 4–6 digit passcode</div></div>
+            <label class="switch"><input type="checkbox" id="webPinEn" onchange="saveWebSec()"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Console PIN (4–6 digits)</div><div class="row-sub">Also visible on T-Deck Settings → Web Console</div></div>
+            <div class="row-ctrl">
+              <input class="input input-sm num" id="webPin" type="password" inputmode="numeric" maxlength="6" placeholder="2468">
+              <button class="btn btn-sm btn-primary" onclick="saveWebSec()">Update PIN</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: SETTINGS (ALL DEVICE SETTINGS) -->
+      <section class="tab-pane" id="tab-settings">
+        <div class="sec-label">Node Identity</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info"><div class="row-title">Node Name</div><div class="row-sub">Advertised on MeshCore, Meshtastic &amp; Bluetooth</div></div>
+            <div class="row-ctrl">
+              <input class="input input-sm" id="setNodeName" maxlength="23">
+              <button class="btn btn-sm btn-primary" onclick="postDevice({nodeName:$('setNodeName').value})">Save</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Meshtastic Node ID</div><div class="row-sub mono" id="idMtHex">--</div></div>
+            <button class="btn btn-sm" onclick="copyText($('idMtHex').textContent)">Copy</button>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">MeshCore Ed25519 Public Key</div><div class="row-sub mono" id="idEdHex" style="word-break:break-all">--</div></div>
+            <button class="btn btn-sm" onclick="copyText($('idEdHex').textContent)">Copy</button>
+          </div>
+        </div>
+
+        <div class="sec-label">Display</div>
+        <div class="group">
+          <div class="row row-col">
+            <div class="row-col-top">
+              <div class="row-info"><div class="row-title">Screen Brightness</div></div>
+              <span class="range-val num" id="setBriVal">70%</span>
+            </div>
+            <div class="range-wrap"><input type="range" id="setBri" min="10" max="100" oninput="$('setBriVal').textContent=this.value+'%'" onchange="postDevice({displayBrightnessPct:+this.value})"></div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Screen Sleep Timeout</div></div>
+            <select class="select num" id="setDispTo" onchange="postDevice({displayTimeoutSec:+this.value})">
+              <option value="0">Never</option><option value="15">15 sec</option><option value="30">30 sec</option>
+              <option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option><option value="600">10 min</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="sec-label">Keyboard &amp; Trackball</div>
+        <div class="group">
+          <div class="row row-col">
+            <div class="row-col-top">
+              <div class="row-info"><div class="row-title">Keyboard Backlight</div></div>
+              <span class="range-val num" id="setKbBriVal">60%</span>
+            </div>
+            <div class="range-wrap"><input type="range" id="setKbBri" min="0" max="100" oninput="$('setKbBriVal').textContent=this.value+'%'" onchange="postDevice({kbBrightnessPct:+this.value})"></div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Keyboard Backlight Timeout</div></div>
+            <select class="select num" id="setKbTo" onchange="postDevice({kbTimeoutSec:+this.value})">
+              <option value="0">Never</option><option value="5">5 sec</option><option value="15">15 sec</option>
+              <option value="30">30 sec</option><option value="60">60 sec</option><option value="120">2 min</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Auto-Capitalize Sentences</div></div>
+            <label class="switch"><input type="checkbox" id="setAutoCap" onchange="postDevice({kbAutoCap:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Double-Space Period</div></div>
+            <label class="switch"><input type="checkbox" id="setDblSpc" onchange="postDevice({kbDoubleSpacePeriod:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Key Repeat Speed</div></div>
+            <select class="select" id="setKeyRep" onchange="postAudio({keyRepeat:+this.value})">
+              <option value="0">Off</option><option value="1">Fast</option><option value="2">Normal</option><option value="3">Slow</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Symbol Lock (Alt Hold)</div></div>
+            <label class="switch"><input type="checkbox" id="setSymLock" onchange="postAudio({symbolLock:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row row-col">
+            <div class="row-col-top">
+              <div class="row-info"><div class="row-title">Trackball Sensitivity</div></div>
+              <span class="range-val num" id="setTbSpdVal">3</span>
+            </div>
+            <div class="range-wrap"><input type="range" id="setTbSpd" min="1" max="5" oninput="$('setTbSpdVal').textContent=this.value" onchange="postDevice({trackballSpeed:+this.value})"></div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Trackball Acceleration</div></div>
+            <label class="switch"><input type="checkbox" id="setTbAcc" onchange="postDevice({trackballAccel:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row row-col">
+            <div class="row-col-top">
+              <div class="row-info"><div class="row-title">Long-Press Hold Threshold</div></div>
+              <span class="range-val num" id="setTbHoldVal">500 ms</span>
+            </div>
+            <div class="range-wrap"><input type="range" id="setTbHold" min="250" max="1500" step="50" oninput="$('setTbHoldVal').textContent=this.value+' ms'" onchange="postDevice({trackballHoldMs:+this.value})"></div>
+          </div>
+        </div>
+
+        <div class="sec-label">Audio &amp; Alerts</div>
+        <div class="group">
+          <div class="row row-col">
+            <div class="row-col-top">
+              <div class="row-info"><div class="row-title">Speaker Volume</div></div>
+              <span class="range-val num" id="setVolVal">60%</span>
+            </div>
+            <div class="range-wrap"><input type="range" id="setVol" min="0" max="100" oninput="$('setVolVal').textContent=this.value+'%'" onchange="postAudio({volumePct:+this.value})"></div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Silent Mode</div></div>
+            <label class="switch"><input type="checkbox" id="setSilent" onchange="postAudio({silent:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Keyboard Clicks</div></div>
+            <label class="switch"><input type="checkbox" id="setClicks" onchange="postAudio({keyClicks:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Direct Message Tone</div></div>
+            <select class="select" id="setMsgTone" onchange="postAudio({msgTone:+this.value})">
+              <option value="0">Chirp</option><option value="1">Pulse</option><option value="2">Sonar</option><option value="3">Triad</option><option value="4">Off</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Channel Message Tone</div></div>
+            <select class="select" id="setChTone" onchange="postAudio({channelTone:+this.value})">
+              <option value="0">Soft Ping</option><option value="1">Tick</option><option value="2">Drop</option><option value="3">Bell</option><option value="4">Off</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Quiet Hours</div><div class="row-sub">Mute non-priority alerts overnight</div></div>
+            <label class="switch"><input type="checkbox" id="setQuiet" onchange="postAudio({quietHours:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Quiet Window (24h)</div></div>
+            <div class="row-ctrl">
+              <input class="input num" style="width:68px" id="setQStart" type="number" min="0" max="23" onchange="postAudio({quietStartHour:+this.value})">
+              <span class="row-sub">to</span>
+              <input class="input num" style="width:68px" id="setQEnd" type="number" min="0" max="23" onchange="postAudio({quietEndHour:+this.value})">
+            </div>
+          </div>
+        </div>
+
+        <div class="sec-label">GPS / GNSS &amp; Clock</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info"><div class="row-title">GNSS Receiver</div><div class="row-sub" id="gpsChipSub">MIA-M10Q</div></div>
+            <label class="switch"><input type="checkbox" id="gpsEn" onchange="postGps({enabled:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Power Mode</div></div>
+            <select class="select" id="gpsPwr" onchange="postGps({powerMode:+this.value})">
+              <option value="0">Full</option><option value="1">Balanced</option><option value="2">Battery Saver</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Update Interval</div></div>
+            <select class="select num" id="gpsRate" onchange="postGps({updateRateSec:+this.value})">
+              <option value="1">1 sec</option><option value="2">2 sec</option><option value="5">5 sec</option>
+            </select>
+          </div>
+          <div class="row row-col">
+            <div class="row-title">Active Constellations</div>
+            <div class="chip-row" id="gpsConstRow">
+              <button class="chip" data-bit="1" onclick="toggleGpsBit(1)">GPS</button>
+              <button class="chip" data-bit="2" onclick="toggleGpsBit(2)">Galileo</button>
+              <button class="chip" data-bit="4" onclick="toggleGpsBit(4)">GLONASS</button>
+              <button class="chip" data-bit="8" onclick="toggleGpsBit(8)">BeiDou</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Periodic Mesh Position Broadcast</div></div>
+            <label class="switch"><input type="checkbox" id="gpsBcast" onchange="postGps({broadcastPosition:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Broadcast Interval</div></div>
+            <select class="select num" id="gpsBcastInt" onchange="postGps({broadcastIntervalMin:+this.value})">
+              <option value="5">5 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Precise Coordinates</div><div class="row-sub">Off = ~1 km fuzzy privacy grid</div></div>
+            <label class="switch"><input type="checkbox" id="gpsPrec" onchange="postGps({preciseLocation:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Coordinate Format</div></div>
+            <select class="select" id="gpsFmt" onchange="postGps({coordFormat:+this.value})">
+              <option value="0">Decimal (DD.DDDDD)</option><option value="1">Deg Min (DDM)</option><option value="2">Deg Min Sec (DMS)</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Imperial Units (ft / mph)</div></div>
+            <label class="switch"><input type="checkbox" id="gpsImp" onchange="postGps({imperialUnits:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Sync Clock from GPS</div></div>
+            <label class="switch"><input type="checkbox" id="gpsClk" onchange="postGps({syncClockFromGps:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Timezone Offset (UTC)</div></div>
+            <select class="select num" id="gpsTz" onchange="postGps({tzOffsetMinutes:+this.value})"></select>
+          </div>
+        </div>
+
+        <div class="sec-label">About Off Grid OS</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info"><div class="row-title">Off Grid OS v0.8.0</div><div class="row-sub">Built by Devsec AI · LILYGO T-Deck Plus (ESP32-S3)</div></div>
+            <span class="tag accent">Phase 1 Console</span>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">X · @devsec_ai</div><div class="row-sub">https://x.com/devsec_ai</div></div>
+            <a class="btn btn-sm" href="https://x.com/devsec_ai" target="_blank" rel="noopener">Open</a>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Website</div><div class="row-sub">https://offgrid.devsecai.sh</div></div>
+            <a class="btn btn-sm" href="https://offgrid.devsecai.sh" target="_blank" rel="noopener">Open</a>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- Native-App Style Mobile Bottom Tab Bar -->
+<nav class="tabbar" id="mobNav" aria-label="Mobile navigation">
+  <button class="tabbar-btn active" data-tab="overview">
+    <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg></span>
+    Overview
+  </button>
+  <button class="tabbar-btn" data-tab="radio">
+    <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.4M19.1 4.9c3.9 3.9 3.9 10.3 0 14.2M16.2 7.8c2.3 2.3 2.3 6.1 0 8.4"/><circle cx="12" cy="12" r="2"/></svg></span>
+    Radio
+  </button>
+  <button class="tabbar-btn" data-tab="network">
+    <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span>
+    Network
+  </button>
+  <button class="tabbar-btn" data-tab="settings">
+    <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg></span>
+    Settings
+  </button>
+</nav>
+
+<!-- Wi-Fi Connect Modal / Sheet -->
+<div class="modal-bg" id="wifiModal" onclick="if(event.target===this)closeModal()">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="wmTitle">
+    <h3 id="wmTitle">Connect to Wi-Fi</h3>
+    <p id="wmSub">Enter password for this network</p>
+    <input class="input" style="width:100%" id="wmPass" type="password" placeholder="Wi-Fi password (blank if open)">
+    <div class="modal-actions">
+      <button class="btn" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="submitWifiConnect()">Connect</button>
+    </div>
+  </div>
+</div>
+
+<!-- PIN Unlock Gate -->
+<div class="pin-gate" id="pinGate">
+  <div class="pin-box">
+    <svg width="54" height="54" viewBox="0 0 64 64" fill="none" style="margin-bottom:10px">
+      <rect width="64" height="64" rx="16" fill="#0B1220"/>
+      <rect x="1" y="1" width="62" height="62" rx="15" stroke="#38BDF8" stroke-opacity=".4" stroke-width="2"/>
+      <path d="M18 39c0-7.73 6.27-14 14-14s14 6.27 14 14" stroke="#38BDF8" stroke-width="3.5" stroke-linecap="round"/>
+      <path d="M24 39c0-4.42 3.58-8 8-8s8 3.58 8 8" stroke="#10B981" stroke-width="3.5" stroke-linecap="round"/>
+      <circle cx="32" cy="39" r="4" fill="#F8FAFC"/>
+    </svg>
+    <h2 style="margin:0;font-size:21px;font-weight:700">Off Grid OS</h2>
+    <div class="row-sub" style="margin-top:4px" id="pinHint">Enter console PIN shown on T-Deck</div>
+    <div class="pin-dots" id="pinDots"></div>
+    <div class="pin-pad" id="pinPad"></div>
+    <div style="margin-top:16px"><button class="btn btn-primary" style="width:264px" onclick="submitPin()">Unlock Console</button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+let S=null, META=null, activeTab='overview', radioDirty=false, radioStagedProf=1, gpsMask=15, wifiTargetSsid='', pinBuf='', authTok=sessionStorage.getItem('og_tok')||'';
+const TAB_TITLES={overview:'Overview',radio:'Radio & RF',network:'Connectivity',settings:'Settings'};
+
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function toast(msg,tone=''){
+  const t=$('toast');t.textContent=msg;t.className='toast show'+(tone?' '+tone:'');
+  clearTimeout(t._tm);t._tm=setTimeout(()=>t.className='toast',2400);
+}
+function copyText(v){
+  if(navigator.clipboard)navigator.clipboard.writeText(v).then(()=>toast('Copied to clipboard','ok')).catch(()=>toast('Copy failed','err'));
+  else toast(v);
+}
+
+// Theme
+function applyTheme(th){
+  document.documentElement.setAttribute('data-theme',th);
+  localStorage.setItem('og_theme',th);
+  $('themeBtn').textContent=th==='dark'?'Light Mode':'Dark Mode';
+  document.querySelector('meta[name=theme-color]').content=th==='dark'?'#090D16':'#F2F4F8';
+}
+function toggleTheme(){applyTheme(document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark')}
+applyTheme(localStorage.getItem('og_theme')||'dark');
+
+// Navigation
+function setTab(tab){
+  activeTab=tab;
+  $('pageTitle').textContent=TAB_TITLES[tab]||'Overview';
+  document.querySelectorAll('.tab-pane').forEach(p=>p.classList.toggle('active',p.id==='tab-'+tab));
+  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
+  if(tab==='radio')loadPackets();
+  if(tab==='network')loadWifiScan();
+  window.scrollTo({top:0,behavior:'instant'});
+}
+document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));
+
+// API Wrapper
+async function api(path,body=null){
+  const hdrs={'Accept':'application/json'};
+  if(authTok)hdrs['X-OffGrid-Token']=authTok;
+  const opt={method:body?'POST':'GET',headers:hdrs,credentials:'same-origin'};
+  if(body){hdrs['Content-Type']='application/json';opt.body=JSON.stringify(body);}
+  const r=await fetch(path,opt);
+  if(r.status===401){showPinGate(true);throw new Error('PIN required');}
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error((j.error&&j.error.message)||('HTTP '+r.status));
+  return j;
+}
+
+// Timezone dropdown init (-12..+14 in 30m steps)
+(function(){
+  const sel=$('gpsTz');
+  for(let m=-720;m<=840;m+=30){
+    const sg=m<0?'-':'+';const a=Math.abs(m);
+    const h=String(Math.floor(a/60)).padStart(2,'0'),mn=String(a%60).padStart(2,'0');
+    const o=document.createElement('option');o.value=m;o.textContent=`UTC${sg}${h}:${mn}`;sel.appendChild(o);
+  }
+})();
+
+// PIN Gate UI
+function renderPinPad(){
+  const pad=$('pinPad');pad.innerHTML='';
+  ['1','2','3','4','5','6','7','8','9','C','0','⌫'].forEach(k=>{
+    const b=document.createElement('button');b.className='pin-key num';b.textContent=k;
+    b.onclick=()=>{
+      if(k==='C')pinBuf='';
+      else if(k==='⌫')pinBuf=pinBuf.slice(0,-1);
+      else if(pinBuf.length<6)pinBuf+=k;
+      renderPinDots();
+    };
+    pad.appendChild(b);
+  });
+  renderPinDots();
+}
+function renderPinDots(){
+  const d=$('pinDots');d.innerHTML='';
+  const n=Math.max(4,pinBuf.length);
+  for(let i=0;i<n;i++){const s=document.createElement('span');s.className='pin-dot'+(i<pinBuf.length?' filled':'');d.appendChild(s);}
+}
+function showPinGate(open){$('pinGate').classList.toggle('open',open);if(open){pinBuf='';renderPinPad();}}
+async function submitPin(){
+  try{
+    const res=await fetch('/api/v1/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin:pinBuf})});
+    const j=await res.json();
+    if(!res.ok)throw new Error((j.error&&j.error.message)||'Invalid PIN');
+    authTok=j.token||'';sessionStorage.setItem('og_tok',authTok);
+    showPinGate(false);toast('Unlocked','ok');await bootLoad();
+  }catch(e){pinBuf='';renderPinDots();$('pinHint').textContent=e.message;toast(e.message,'err');}
+}
+async function logoutPin(){
+  try{await api('/api/v1/auth/logout',{});}catch(_){}
+  authTok='';sessionStorage.removeItem('og_tok');showPinGate(true);
+}
+window.addEventListener('keydown',e=>{
+  if(!$('pinGate').classList.contains('open'))return;
+  if(e.key>='0'&&e.key<='9'&&pinBuf.length<6){pinBuf+=e.key;renderPinDots();}
+  else if(e.key==='Backspace'){pinBuf=pinBuf.slice(0,-1);renderPinDots();}
+  else if(e.key==='Enter')submitPin();
+});
+
+// Sparkline Renderer
+function drawSpark(arr){
+  const svg=$('rssiSpark');if(!arr||arr.length<2){svg.innerHTML='';return;}
+  const w=400,h=56,min=-125,max=-45;
+  const pts=arr.map((v,i)=>{
+    const x=(i/(arr.length-1))*w;
+    const cl=Math.max(min,Math.min(max,v));
+    const y=h-4-((cl-min)/(max-min))*(h-8);
+    return [x.toFixed(1),y.toFixed(1)];
+  });
+  const line=pts.map((p,i)=>(i?'L':'M')+p[0]+' '+p[1]).join(' ');
+  const area=line+` L${w} ${h} L0 ${h} Z`;
+  svg.innerHTML=`<defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--accent)" stop-opacity=".35"/><stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs><path d="${area}" fill="url(#sg)"/><path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linejoin="round"/>`;
+}
+
+// Render Full State
+function render(s){
+  S=s;
+  const r=s.radio, d=s.device, g=s.gps, a=s.audio, c=s.connectivity, st=s.settings;
+  $('connDot').className='dot';
+  $('connText').textContent=(d.nodeName||'OffGrid')+' · '+(c.wifi.connected?c.wifi.ip:(c.wifi.softApActive?c.wifi.softApIp:'Online'));
+  $('topBatChip').textContent=d.battery.pct+'%'+(d.battery.charging?' ⚡':'');
+  $('lockBtn').style.display=c.web.pinEnabled?'inline-flex':'none';
+
+  // Topbar 1-tap switcher
+  $('topMcBtn').classList.toggle('active',r.profile===1);
+  $('topMtBtn').classList.toggle('active',r.profile===0);
+
+  // Overview Hero
+  $('ovProtoSub').textContent=`${r.profileName} · ${r.regionName} · ${r.presetName}`;
+  $('ovFreq').textContent=(r.freqKhz/1000).toFixed(3)+' MHz';
+  $('ovChips').innerHTML=[
+    `<span class="tag ${r.enabled?(r.listenOnly?'warn':'ok'):'danger'}">${r.enabled?(r.listenOnly?'Listen-Only':'Listening'):'Radio Off'}</span>`,
+    `<span class="tag accent">SF${r.sf}</span>`,
+    `<span class="tag num">BW ${(r.bwHz/1000).toFixed(r.bwHz%1000?1:0)} kHz</span>`,
+    `<span class="tag num">CR 4/${r.crDenom}</span>`,
+    `<span class="tag mono">Sync 0x${r.syncWord.toString(16).toUpperCase().padStart(2,'0')}</span>`,
+    `<span class="tag num">${r.txPowerDbm} dBm</span>`
+  ].join('');
+
+  // Saved Per-Network Cards
+  const mc=r.savedProfiles[1], mt=r.savedProfiles[0];
+  $('cardMc').classList.toggle('active',r.profile===1);
+  $('cardMt').classList.toggle('active',r.profile===0);
+  $('cardMcTag').textContent=r.profile===1?'Active':'Switch';
+  $('cardMcTag').className='tag '+(r.profile===1?'ok':'');
+  $('cardMtTag').textContent=r.profile===0?'Active':'Switch';
+  $('cardMtTag').className='tag '+(r.profile===0?'ok':'');
+  if(mc)$('cardMcFreq').textContent=`${(mc.freqKhz/1000).toFixed(3)} MHz · SF${mc.sf} · BW${(mc.bwHz/1000).toFixed(mc.bwHz%1000?1:0)}`;
+  if(mt)$('cardMtFreq').textContent=`${(mt.freqKhz/1000).toFixed(3)} MHz · SF${mt.sf} · BW${(mt.bwHz/1000).toFixed(mt.bwHz%1000?1:0)}`;
+  $('ovRssiNow').textContent=`${r.instantRssiDbm.toFixed(1)} dBm`+(r.rxCount?` · Last SNR ${r.lastSnrDb.toFixed(1)} dB`:'');
+  drawSpark(r.rssiHistory);
+
+  // Bento 4
+  $('ovBat').textContent=d.battery.pct+'%';
+  $('ovBatSub').textContent=`${d.battery.volts.toFixed(2)} V`+(d.battery.charging?' · Charging':'');
+  $('ovGps').textContent=g.hasFix?(g.fixMode===3?'3D Fix':'2D Fix'):(g.enabled?'Searching':'Off');
+  $('ovGpsSub').textContent=g.hasFix?`${g.lat.toFixed(4)}, ${g.lon.toFixed(4)} · ${g.satsUsed} sats`:`${g.satsInView} sats · ${g.chip}`;
+  $('ovTraffic').textContent=`${r.rxCount} / ${r.txCount}`;
+  $('ovTrafficSub').textContent=`RX / TX · ${r.crcErrCount} CRC err · ${s.mesh.peerCount} peers`;
+  $('ovMem').textContent=d.freeInternalKb+' KB';
+  $('ovMemSub').textContent=`PSRAM ${d.freePsramKb} KB · Stack ${d.stackMinFreeB} B`;
+
+  // Companion & Health
+  $('ovCompList').innerHTML=`
+    <div>MeshCore TCP (:5000): <strong>${c.companion.mcTcpConn?'Connected':'Listening'}</strong></div>
+    <div>Meshtastic TCP (:4403): <strong>${c.companion.mtTcpConn?'Connected':'Listening'}</strong></div>
+    <div>Bluetooth: <strong>${c.ble.enabled?'On · '+esc(c.ble.profileName):'Off · '+esc(c.ble.profileName)}</strong></div>
+    <div>Mesh: <strong class="num">${s.mesh.channelCount} ch · ${s.mesh.peerCount} peers · ${s.mesh.msgCount} msgs</strong></div>`;
+  $('ovHealthList').innerHTML=`
+    <div>Web Console: <strong class="mono">http://${esc(c.web.hostname)}.local/</strong></div>
+    <div>MicroSD: <strong>${d.sdReady?d.sdFreeMb+' MB free':'Not mounted'}</strong> · LittleFS <strong>${d.littlefsFreeKb} KB</strong></div>
+    <div>Uptime: <strong class="num">${Math.floor(d.uptimeSec/3600)}h ${Math.floor((d.uptimeSec%3600)/60)}m ${d.uptimeSec%60}s</strong></div>
+    <div>Audio: <strong>${a.silent?'Silent':a.volumePct+'%'}</strong> · Display <strong>${st.displayBrightnessPct}%</strong></div>`;
+
+  // Radio form (only overwrite when not editing)
+  if(!radioDirty)syncRadioFormFromState(r);
+
+  // Connectivity Tab
+  $('wifiStatusTitle').textContent=c.wifi.connected?`Connected · ${c.wifi.ssid}`:'Wi-Fi Station';
+  $('wifiStatusSub').textContent=c.wifi.connected?`${c.wifi.ip} · ${c.wifi.rssi} dBm`+(c.wifi.ntpSynced?' · NTP synced':''):c.wifi.status;
+  $('wifiAuto').checked=!!c.wifi.autoConnect;
+  $('apEn').checked=!!c.wifi.softApActive;
+  $('apSub').textContent=c.wifi.softApActive?`Active: ${c.wifi.softApSsid} · ${c.wifi.softApIp} (${c.wifi.softApClients} clients)`:'Create direct Wi-Fi AP at 192.168.4.1 for field management';
+  $('wifiSavedBox').innerHTML=(c.wifi.savedSsids&&c.wifi.savedSsids.length)?c.wifi.savedSsids.map(ss=>`
+    <div class="row"><div class="row-info"><div class="row-title">${esc(ss)}</div></div>
+    <button class="btn btn-sm btn-danger" onclick="wifiAction({action:'forget',ssid:'${esc(ss).replace(/'/g,"\\'")}'})">Forget</button></div>`).join(''):'<div class="row"><div class="row-sub">No saved Wi-Fi networks</div></div>';
+  document.querySelectorAll('#bleProfSeg .seg-opt').forEach(b=>b.classList.toggle('active',+b.dataset.b===c.ble.profile));
+  $('bleSub').textContent=`${c.ble.name} · ${c.ble.status}`;
+  $('bleBondsSub').textContent=`${c.ble.bonds} bonded device(s)`;
+  if(document.activeElement!==$('webHost'))$('webHost').value=c.web.hostname;
+  $('webPinEn').checked=!!c.web.pinEnabled;
+
+  // Settings Tab (avoid clobbering focused text inputs)
+  if(document.activeElement!==$('setNodeName'))$('setNodeName').value=st.nodeName;
+  $('idMtHex').textContent=s.mesh.meshtasticId;
+  $('idEdHex').textContent=s.mesh.ed25519PubHex;
+  $('setBri').value=st.displayBrightnessPct;$('setBriVal').textContent=st.displayBrightnessPct+'%';
+  $('setDispTo').value=String(st.displayTimeoutSec);
+  $('setKbBri').value=st.kbBrightnessPct;$('setKbBriVal').textContent=st.kbBrightnessPct+'%';
+  $('setKbTo').value=String(st.kbTimeoutSec);
+  $('setAutoCap').checked=!!st.kbAutoCap;
+  $('setDblSpc').checked=!!st.kbDoubleSpacePeriod;
+  $('setKeyRep').value=String(a.config.keyRepeat);
+  $('setSymLock').checked=!!a.config.symbolLock;
+  $('setTbSpd').value=st.trackballSpeed;$('setTbSpdVal').textContent=st.trackballSpeed;
+  $('setTbAcc').checked=!!st.trackballAccel;
+  $('setTbHold').value=st.trackballHoldMs;$('setTbHoldVal').textContent=st.trackballHoldMs+' ms';
+  $('setVol').value=a.volumePct;$('setVolVal').textContent=a.volumePct+'%';
+  $('setSilent').checked=!!a.silent;
+  $('setClicks').checked=!!a.keyClicks;
+  $('setMsgTone').value=String(a.config.msgTone);
+  $('setChTone').value=String(a.config.channelTone);
+  $('setQuiet').checked=!!a.quietHours;
+  if(document.activeElement!==$('setQStart'))$('setQStart').value=a.config.quietStartHour;
+  if(document.activeElement!==$('setQEnd'))$('setQEnd').value=a.config.quietEndHour;
+
+  // GPS
+  $('gpsChipSub').textContent=`${g.chip} · ${g.detected?'Detected':'Not detected'}`;
+  $('gpsEn').checked=!!g.config.enabled;
+  $('gpsPwr').value=String(g.config.powerMode);
+  $('gpsRate').value=String(g.config.updateRateSec);
+  gpsMask=g.config.constellationMask;
+  document.querySelectorAll('#gpsConstRow .chip').forEach(ch=>ch.classList.toggle('active',!!(gpsMask&(+ch.dataset.bit))));
+  $('gpsBcast').checked=!!g.config.broadcastPosition;
+  $('gpsBcastInt').value=String(g.config.broadcastIntervalMin);
+  $('gpsPrec').checked=!!g.config.preciseLocation;
+  $('gpsFmt').value=String(g.config.coordFormat);
+  $('gpsImp').checked=!!g.config.imperialUnits;
+  $('gpsClk').checked=!!g.config.syncClockFromGps;
+  $('gpsTz').value=String(g.config.tzOffsetMinutes);
+}
+
+// Radio Form Helpers
+function populateRadioMeta(){
+  if(!META)return;
+  const rs=$('radRegion');rs.innerHTML='';
+  META.regions.forEach(rg=>{const o=document.createElement('option');o.value=rg.id;o.textContent=`${rg.code} · ${rg.label}`;rs.appendChild(o);});
+  rebuildPresetOptions(radioStagedProf);
+}
+function rebuildPresetOptions(prof){
+  if(!META)return;
+  const ps=$('radPreset');ps.innerHTML='';
+  META.presets.forEach(pr=>{
+    if(pr.profile===prof||pr.name==='Custom'){
+      const o=document.createElement('option');o.value=pr.id;
+      o.textContent=`${pr.name} (SF${pr.sf} · BW${(pr.bwHz/1000).toFixed(pr.bwHz%1000?1:0)})`;
+      ps.appendChild(o);
+    }
+  });
+}
+function syncRadioFormFromState(r){
+  radioStagedProf=r.profile;
+  document.querySelectorAll('#radProtoSeg .seg-opt').forEach(b=>b.classList.toggle('active',+b.dataset.p===r.profile));
+  rebuildPresetOptions(r.profile);
+  $('radEn').checked=!!r.enabled;
+  $('radListen').checked=!!r.listenOnly;
+  $('radRegion').value=String(r.region);
+  $('radPreset').value=String(r.preset);
+  $('radFreq').value=(r.freqKhz/1000).toFixed(3);
+  $('radSlot').value=r.channelSlot;
+  $('radBw').value=String(r.bwHz);
+  $('radSf').value=String(r.sf);
+  $('radCr').value=String(r.crDenom);
+  $('radPwr').value=r.txPowerDbm;$('radPwrVal').textContent=r.txPowerDbm+' dBm';
+  $('radPreamble').value=r.preambleLen;
+  $('radSync').value='0x'+r.syncWord.toString(16).toUpperCase().padStart(2,'0');
+  $('radCrc').checked=!!r.crcEnabled;
+  $('radBoost').checked=!!r.boostedRxGain;
+  $('radPs').checked=!!r.powerSaveRx;
+  $('radIq').checked=!!r.invertIq;
+  $('radioDock').classList.remove('show');
+}
+function markRadioDirty(){radioDirty=true;$('radioDock').classList.add('show');}
+function revertRadioForm(){radioDirty=false;if(S)syncRadioFormFromState(S.radio);toast('Reverted');}
+function stageRadioProto(p){
+  radioStagedProf=p;
+  document.querySelectorAll('#radProtoSeg .seg-opt').forEach(b=>b.classList.toggle('active',+b.dataset.p===p));
+  rebuildPresetOptions(p);
+  if(S&&S.radio.savedProfiles&&S.radio.savedProfiles[p]){
+    const sp=S.radio.savedProfiles[p];
+    $('radRegion').value=String(sp.region);
+    $('radPreset').value=String(sp.preset);
+    $('radFreq').value=(sp.freqKhz/1000).toFixed(3);
+    $('radSlot').value=sp.channelSlot;
+    $('radBw').value=String(sp.bwHz);
+    $('radSf').value=String(sp.sf);
+    $('radCr').value=String(sp.crDenom);
+    $('radPwr').value=sp.txPowerDbm;$('radPwrVal').textContent=sp.txPowerDbm+' dBm';
+    $('radPreamble').value=sp.preambleLen;
+    $('radSync').value='0x'+sp.syncWord.toString(16).toUpperCase().padStart(2,'0');
+  }
+  markRadioDirty();
+}
+function onRadioPresetChange(){
+  if(!META)return;
+  const id=+$('radPreset').value;
+  const pr=META.presets.find(x=>x.id===id);
+  if(pr&&pr.name!=='Custom'){
+    $('radSf').value=String(pr.sf);
+    $('radBw').value=String(pr.bwHz);
+    $('radCr').value=String(pr.crDenom);
+    $('radPreamble').value=pr.preambleLen;
+    $('radSync').value='0x'+pr.syncWord.toString(16).toUpperCase().padStart(2,'0');
+    if(pr.defaultFreqKhz>0)$('radFreq').value=(pr.defaultFreqKhz/1000).toFixed(3);
+    if(pr.fixedRegion>=0)$('radRegion').value=String(pr.fixedRegion);
+  }
+  markRadioDirty();
+}
+function onRadioRegionChange(){markRadioDirty();}
+function nudgeFreq(deltaKhz){
+  const cur=Math.round((parseFloat($('radFreq').value)||906.875)*1000);
+  $('radFreq').value=((cur+deltaKhz)/1000).toFixed(3);
+  markRadioDirty();
+}
+async function saveRadioForm(){
+  const freqKhz=Math.round((parseFloat($('radFreq').value)||906.875)*1000);
+  const syncWord=parseInt($('radSync').value,16)||0x2B;
+  try{
+    await api('/api/v1/radio/config',{
+      profile:radioStagedProf,
+      enabled:$('radEn').checked,
+      listenOnly:$('radListen').checked,
+      region:+$('radRegion').value,
+      preset:+$('radPreset').value,
+      freqKhz,
+      channelSlot:+$('radSlot').value||0,
+      bwHz:+$('radBw').value,
+      sf:+$('radSf').value,
+      crDenom:+$('radCr').value,
+      txPowerDbm:+$('radPwr').value,
+      preambleLen:+$('radPreamble').value||16,
+      syncWord,
+      crcEnabled:$('radCrc').checked,
+      boostedRxGain:$('radBoost').checked,
+      powerSaveRx:$('radPs').checked,
+      invertIq:$('radIq').checked
+    });
+    radioDirty=false;
+    toast('Radio config applied & saved','ok');
+    await pollStatus();
+  }catch(e){toast(e.message,'err');}
+}
+
+// Actions
+async function quickSwitch(prof){
+  try{
+    const r=await api('/api/v1/radio/switch',{profile:prof});
+    radioDirty=false;
+    toast(`Switched → ${r.profileName} · ${(r.freqKhz/1000).toFixed(3)} MHz`,'ok');
+    await pollStatus();
+  }catch(e){toast(e.message,'err');}
+}
+async function sendMeshAction(kind){
+  try{await api('/api/v1/radio/ping',{kind});toast(kind==='announce'?'Mesh announce sent':'Test LoRa ping sent','ok');}
+  catch(e){toast(e.message,'err');}
+}
+async function postDevice(patch){
+  try{await api('/api/v1/settings/device',patch);toast('Saved','ok');await pollStatus();}
+  catch(e){toast(e.message,'err');}
+}
+async function postAudio(patch){
+  try{await api('/api/v1/settings/audio',patch);toast(patch.testTone?'Playing tone':'Audio updated','ok');await pollStatus();}
+  catch(e){toast(e.message,'err');}
+}
+async function postGps(patch){
+  try{await api('/api/v1/settings/gps',patch);toast(patch.broadcastNow?'Position broadcast sent':'GPS updated','ok');await pollStatus();}
+  catch(e){toast(e.message,'err');}
+}
+function toggleGpsBit(bit){
+  const next=gpsMask^bit;
+  if(next===0){toast('Keep at least 1 constellation','err');return;}
+  postGps({constellationMask:next});
+}
+async function wifiAction(payload){
+  try{
+    await api('/api/v1/connectivity/wifi',payload);
+    toast(payload.action==='scan'?'Scanning nearby Wi-Fi...':'Wi-Fi updated','ok');
+    if(payload.action==='scan')setTimeout(loadWifiScan,2600);
+    await pollStatus();
+  }catch(e){toast(e.message,'err');}
+}
+async function loadWifiScan(){
+  try{
+    const r=await api('/api/v1/connectivity/wifi/scan');
+    const box=$('wifiScanBox');
+    if(!r.aps||!r.aps.length){box.innerHTML='';return;}
+    box.innerHTML=r.aps.map(ap=>`
+      <div class="row">
+        <div class="row-info"><div class="row-title">${esc(ap.ssid)} ${ap.saved?'<span class="tag ok">Saved</span>':''}</div>
+        <div class="row-sub num">${ap.rssi} dBm · Ch ${ap.channel} · ${ap.encrypted?'WPA':'Open'}</div></div>
+        <button class="btn btn-sm btn-primary" onclick="openWifiModal('${esc(ap.ssid).replace(/'/g,"\\'")}',${ap.encrypted})">Connect</button>
+      </div>`).join('');
+  }catch(_){}
+}
+function openWifiModal(ssid,enc){
+  wifiTargetSsid=ssid;$('wmTitle').textContent='Connect to '+ssid;
+  $('wmSub').textContent=enc?'Enter Wi-Fi password':'Open network (leave blank)';
+  $('wmPass').value='';$('wifiModal').classList.add('open');setTimeout(()=>$('wmPass').focus(),60);
+}
+function closeModal(){$('wifiModal').classList.remove('open');}
+async function submitWifiConnect(){
+  const pass=$('wmPass').value;closeModal();
+  await wifiAction({action:'connect',ssid:wifiTargetSsid,password:pass});
+}
+async function toggleSoftAp(on){
+  await wifiAction({action:'softAp',enabled:on,pass:$('apPass').value});
+}
+async function postBle(patch){
+  try{await api('/api/v1/connectivity/ble',patch);toast('Bluetooth updated','ok');await pollStatus();}
+  catch(e){toast(e.message,'err');}
+}
+async function saveWebSec(){
+  const body={hostname:$('webHost').value,pinEnabled:$('webPinEn').checked};
+  if($('webPin').value.trim())body.pin=$('webPin').value.trim();
+  if($('apPass').value.trim())body.apPass=$('apPass').value.trim();
+  try{
+    await api('/api/v1/web/config',body);
+    $('webPin').value='';
+    toast('Web console security saved','ok');
+    await pollStatus();
+  }catch(e){toast(e.message,'err');}
+}
+async function loadPackets(){
+  try{
+    const r=await api('/api/v1/radio/packets');
+    const el=$('pktList');
+    if(!r.packets||!r.packets.length){el.innerHTML='<div class="row"><div class="row-sub">No RF packets logged yet on this boot</div></div>';return;}
+    el.innerHTML=r.packets.slice().reverse().map(p=>`
+      <div class="pkt-row">
+        <span class="tag ${p.tx?'warn':(p.crcErr?'danger':'ok')}">${p.tx?'TX':(p.crcErr?'CRC':'RX')}</span>
+        <span class="num">${p.len}B</span>
+        <span class="num">${p.tx?'--':p.rssi.toFixed(0)+' dBm'}</span>
+        <span class="num">${p.tx?'':p.snr.toFixed(1)+' dB'}</span>
+        <span class="pkt-hex mono">${esc(p.hex)}</span>
+      </div>`).join('');
+  }catch(_){}
+}
+async function sysAction(action){
+  try{await api('/api/v1/system/action',{action});toast(action==='reboot'?'Rebooting T-Deck...':'Action triggered','ok');}
+  catch(e){toast(e.message,'err');}
+}
+function confirmReboot(){if(confirm('Reboot Off Grid OS now?'))sysAction('reboot');}
+
+// Polling Loop
+async function pollStatus(){
+  try{
+    const s=await api('/api/v1/status');
+    render(s);
+  }catch(e){
+    if(e.message!=='PIN required'){
+      $('connDot').className='dot err';
+      $('connText').textContent='Reconnecting...';
+    }
+  }
+}
+async function bootLoad(){
+  const st=await fetch('/api/v1/auth/status',{credentials:'same-origin'}).then(r=>r.json()).catch(()=>null);
+  if(st&&st.pinRequired&&!st.authenticated&&!authTok){showPinGate(true);return;}
+  META=await api('/api/v1/radio/meta');
+  populateRadioMeta();
+  await pollStatus();
+  if(!window._poller)window._poller=setInterval(()=>{if(!document.hidden)pollStatus();},2500);
+}
+bootLoad();
+</script>
+</body>
+</html>

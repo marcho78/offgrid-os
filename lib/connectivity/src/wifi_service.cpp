@@ -72,7 +72,7 @@ core::Error WifiService::setEnabled(bool enabled) {
   if (enabled == enabled_) return core::Error::Ok;
 
   if (enabled) {
-    WiFi.mode(WIFI_STA);
+    WiFi.mode(softApActive_ ? WIFI_AP_STA : WIFI_STA);
     WiFi.setSleep(false);
     WiFi.setAutoReconnect(true);
     enabled_ = true;
@@ -89,7 +89,7 @@ core::Error WifiService::setEnabled(bool enabled) {
 
   WiFi.scanDelete();
   WiFi.disconnect(true, false);
-  WiFi.mode(WIFI_OFF);
+  WiFi.mode(softApActive_ ? WIFI_AP : WIFI_OFF);
   enabled_ = false;
   scanning_ = false;
   pendingConnect_ = false;
@@ -196,6 +196,49 @@ void WifiService::setAutoConnect(bool autoConnect) {
   config_.autoConnect = autoConnect;
   saveConfigToNvs();
   ++revision_;
+}
+
+core::Error WifiService::setSoftApEnabled(bool enabled, const char* ssid, const char* pass) {
+  if (!initialized_) return core::Error::NotInitialized;
+  if (enabled == softApActive_ && (ssid == nullptr || ssid[0] == '\0')) {
+    return core::Error::Ok;
+  }
+
+  if (enabled) {
+    if (ssid != nullptr && ssid[0] != '\0') {
+      snprintf(softApSsid_, sizeof(softApSsid_), "%s", ssid);
+    } else if (bsp_ != nullptr && bsp_->settings().nodeName[0] != '\0') {
+      snprintf(softApSsid_, sizeof(softApSsid_), "OffGrid-%.16s", bsp_->settings().nodeName);
+    } else {
+      snprintf(softApSsid_, sizeof(softApSsid_), "OffGrid-OS");
+    }
+
+    WiFi.mode(enabled_ ? WIFI_AP_STA : WIFI_AP);
+    WiFi.setSleep(false);
+    const bool ok = (pass != nullptr && std::strlen(pass) >= 8)
+                        ? WiFi.softAP(softApSsid_, pass, 6, 0, 4)
+                        : WiFi.softAP(softApSsid_, nullptr, 6, 0, 4);
+    if (!ok) {
+      if (!enabled_) WiFi.mode(WIFI_OFF);
+      return core::Error::HardwareFault;
+    }
+    softApActive_ = true;
+    snprintf(softApIp_, sizeof(softApIp_), "%s", WiFi.softAPIP().toString().c_str());
+    ++revision_;
+    Serial.printf("[WIFI] SoftAP ON: SSID=%s IP=%s\n", softApSsid_, softApIp_);
+    return core::Error::Ok;
+  }
+
+  WiFi.softAPdisconnect(true);
+  softApActive_ = false;
+  WiFi.mode(enabled_ ? WIFI_STA : WIFI_OFF);
+  ++revision_;
+  Serial.println("[WIFI] SoftAP OFF");
+  return core::Error::Ok;
+}
+
+uint8_t WifiService::softApClients() const {
+  return softApActive_ ? static_cast<uint8_t>(WiFi.softAPgetStationNum()) : 0U;
 }
 
 void WifiService::syncNtpNow() {

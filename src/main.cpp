@@ -15,6 +15,7 @@
 #include "lily/conn/companion_bridge.hpp"
 #include "lily/conn/conn_screens.hpp"
 #include "lily/conn/map_download_service.hpp"
+#include "lily/conn/web_console_server.hpp"
 #include "lily/conn/wifi_service.hpp"
 #include "lily/core/radio_regions.hpp"
 #include "lily/gps/gps_screens.hpp"
@@ -47,6 +48,7 @@ lily::audio::AudioService* gAudio = nullptr;
 lily::conn::WifiService* gWifi = nullptr;
 lily::conn::BleService* gBle = nullptr;
 lily::conn::CompanionBridge* gCompanion = nullptr;
+lily::conn::WebConsoleServer* gWebConsole = nullptr;
 lily::conn::MapDownloadService* gMapDl = nullptr;
 lily::lua::LuaAppManager* gLuaMgr = nullptr;
 lily::lua::LuaRuntime* gLuaRt = nullptr;
@@ -61,6 +63,7 @@ uint32_t gLastWifiRev = 0;
 uint32_t gLastBleRev = 0;
 bool gPrintedDelayedBanner = false;
 bool gHadGpsLockChime = false;
+lily::core::RadioProfile gLastSyncedRadioProfile = lily::core::RadioProfile::Meshtastic;
 lily::core::ScreenId gLastLoggedScreen = lily::core::ScreenId::Home;
 uint32_t gLastLoggedStackMinBytes = 0xFFFFFFFFU;
 
@@ -503,7 +506,15 @@ void logBootTelemetry() {
                   static_cast<unsigned long>(gCompanion->rxCmdCount()),
                   static_cast<unsigned long>(gCompanion->txRespCount()));
   }
-  Serial.println("[Off Grid OS] Shell + SX1262 + Mesh + GNSS + Audio + Wi-Fi/BLE + Lua ready");
+  if (gWebConsole != nullptr) {
+    char wUrl[48]{};
+    gWebConsole->formatUrl(wUrl, sizeof(wUrl));
+    Serial.printf("Web:      %s (%s | http://%s.local/ | pin=%d | reqs=%lu)\n",
+                  gWebConsole->isRunning() ? "LIVE" : "OFF", wUrl,
+                  gWebConsole->config().hostname, gWebConsole->config().pinEnabled ? 1 : 0,
+                  static_cast<unsigned long>(gWebConsole->requestCount()));
+  }
+  Serial.println("[Off Grid OS] Shell + SX1262 + Mesh + GNSS + Audio + Wi-Fi/BLE + Web + Lua ready");
   Serial.println("========================================");
 }
 
@@ -589,6 +600,42 @@ void setup() {
     gCompanion->init(gBsp, gRadio, *gMesh, *gGps, *gWifi, *gBle);
   }
 
+  gWebConsole = allocInPsram<lily::conn::WebConsoleServer>();
+  if (gWebConsole != nullptr && gMesh != nullptr && gGps != nullptr && gAudio != nullptr &&
+      gWifi != nullptr && gBle != nullptr && gCompanion != nullptr) {
+    lily::conn::WebConsoleHooks wh{};
+    wh.onRadioProfileSwitched = onQuickRadioProfileSwitch;
+    wh.onRadioConfigUpdated = [](void*) {
+      const auto& rc = gRadio.config();
+      gShell.state().loraProfile = static_cast<uint8_t>(rc.profile);
+      gShell.state().loraFreqKhz = rc.freqKhz;
+      gShell.state().loraSf = rc.sf;
+      gShell.state().loraOn = gRadio.metrics().enabled;
+      gShell.state().listenOnly = gRadio.metrics().listenOnly;
+      gShell.refreshStatusBar();
+    };
+    wh.onDeviceSettingsUpdated = [](void*) {
+      if (gAudio != nullptr) gShell.state().silent = gAudio->isSilent();
+      if (gGps != nullptr) gShell.state().gpsOn = gGps->config().enabled;
+      gShell.refreshStatusBar();
+    };
+    wh.onReplayBoot = [](void*) { gBootSplash.start(millis(), 2400U); };
+    wh.onWifiBeforeEnable = [](void*) {
+      if (gBle != nullptr && gBle->isEnabled()) {
+        gBle->setEnabled(false);
+      }
+    };
+    wh.onBleBeforeEnable = [](void*) {
+      if (gWifi != nullptr && gWifi->isEnabled()) {
+        gWifi->setEnabled(false);
+      }
+      if (gWifi != nullptr && gWifi->isSoftApActive()) {
+        gWifi->setSoftApEnabled(false);
+      }
+    };
+    gWebConsole->init(gBsp, gRadio, *gMesh, *gGps, *gAudio, *gWifi, *gBle, *gCompanion, wh);
+  }
+
   gMapDl = allocInPsram<lily::conn::MapDownloadService>();
   if (gMapDl != nullptr && gWifi != nullptr) {
     gMapDl->init(gBsp, *gWifi);
@@ -641,7 +688,7 @@ void setup() {
   if (gMesh != nullptr && gGps != nullptr && gAudio != nullptr && gWifi != nullptr &&
       gBle != nullptr && gCompanion != nullptr) {
     lily::conn::registerSystemSettingsScreens(gShell, gRadio, *gMesh, *gGps, *gAudio, *gWifi,
-                                              *gBle, *gCompanion);
+                                              *gBle, *gCompanion, gWebConsole);
   }
   if (gLuaMgr != nullptr && gLuaRt != nullptr) {
     lily::lua::registerLuaAppScreens(gShell, *gLuaMgr, *gLuaRt);
@@ -665,6 +712,7 @@ void setup() {
   gShell.setHooks(hooks);
 
   syncStateFromHardware();
+  gLastSyncedRadioProfile = gRadio.config().profile;
   gUsbTransfer.init(gBsp, queryUsbGps, nullptr);
   gShell.init(gBsp, gBridge);
   gBootSplash.start(millis(), 2400U);
@@ -851,6 +899,9 @@ void loop() {
   if (gCompanion != nullptr) {
     gCompanion->tick(now);
   }
+  if (gWebConsole != nullptr) {
+    gWebConsole->tick(now);
+  }
   if (gGps != nullptr) {
     gGps->tick(now);
     if ((now - gLastGpsSyncMs) >= 1000U) {
@@ -894,14 +945,17 @@ void loop() {
     gShell.state().loraFreqKhz = gRadio.config().freqKhz;
     gShell.state().loraSf = gRadio.config().sf;
     gShell.state().loraProfile = static_cast<uint8_t>(gRadio.config().profile);
-    if (gBle != nullptr && gBle->profile() != lily::conn::BleProfile::Keyboard) {
-      const auto wantBle = (gRadio.config().profile == lily::core::RadioProfile::MeshCore)
-                               ? lily::conn::BleProfile::MeshCore
-                               : lily::conn::BleProfile::Meshtastic;
-      if (gBle->profile() != wantBle) {
-        gBle->setProfile(wantBle);
-        snprintf(gShell.state().bleLabel, sizeof(gShell.state().bleLabel), "%s",
-                 lily::conn::bleProfileName(gBle->profile()));
+    if (gRadio.config().profile != gLastSyncedRadioProfile) {
+      gLastSyncedRadioProfile = gRadio.config().profile;
+      if (gBle != nullptr && gBle->profile() != lily::conn::BleProfile::Keyboard) {
+        const auto wantBle = (gRadio.config().profile == lily::core::RadioProfile::MeshCore)
+                                 ? lily::conn::BleProfile::MeshCore
+                                 : lily::conn::BleProfile::Meshtastic;
+        if (gBle->profile() != wantBle) {
+          gBle->setProfile(wantBle);
+          snprintf(gShell.state().bleLabel, sizeof(gShell.state().bleLabel), "%s",
+                   lily::conn::bleProfileName(gBle->profile()));
+        }
       }
     }
     gShell.state().loraOn = gRadio.metrics().enabled;

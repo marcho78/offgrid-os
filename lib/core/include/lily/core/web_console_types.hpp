@@ -1,0 +1,407 @@
+#pragma once
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+namespace lily::core::web {
+
+inline constexpr uint16_t kWebConfigSchemaVersion = 1;
+inline constexpr size_t kPinMaxLen = 8;
+inline constexpr size_t kHostnameMaxLen = 24;
+inline constexpr size_t kApPassMaxLen = 24;
+inline constexpr size_t kSessionTokenLen = 32;
+
+struct WebConsoleConfig {
+  uint16_t schemaVersion = kWebConfigSchemaVersion;
+  bool enabled = true;
+  bool pinEnabled = false;
+  char pin[kPinMaxLen] = "2468";
+  char hostname[kHostnameMaxLen] = "offgrid";
+  char apPass[kApPassMaxLen] = "offgrid88";
+};
+
+inline WebConsoleConfig defaultWebConsoleConfig() {
+  return WebConsoleConfig{};
+}
+
+inline bool isValidPin(const char* pin) {
+  if (pin == nullptr) return false;
+  const size_t len = std::strlen(pin);
+  if (len < 4 || len > 6) return false;
+  for (size_t i = 0; i < len; ++i) {
+    if (pin[i] < '0' || pin[i] > '9') return false;
+  }
+  return true;
+}
+
+inline void sanitizeHostname(char (&out)[kHostnameMaxLen], const char* in) {
+  char clean[kHostnameMaxLen]{};
+  size_t w = 0;
+  if (in != nullptr) {
+    for (size_t i = 0; in[i] != '\0' && w + 1 < kHostnameMaxLen; ++i) {
+      char c = in[i];
+      if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+      const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && w > 0);
+      if (ok) {
+        clean[w++] = c;
+      }
+    }
+  }
+  while (w > 0 && clean[w - 1] == '-') {
+    --w;
+  }
+  clean[w] = '\0';
+  if (w == 0) {
+    std::strncpy(out, "offgrid", kHostnameMaxLen);
+    out[kHostnameMaxLen - 1] = '\0';
+  } else {
+    std::memcpy(out, clean, kHostnameMaxLen);
+  }
+}
+
+inline void sanitizeApPass(char (&out)[kApPassMaxLen], const char* in) {
+  char clean[kApPassMaxLen]{};
+  size_t w = 0;
+  if (in != nullptr) {
+    for (size_t i = 0; in[i] != '\0' && w + 1 < kApPassMaxLen; ++i) {
+      const unsigned char c = static_cast<unsigned char>(in[i]);
+      if (c >= 0x20 && c <= 0x7E) {
+        clean[w++] = static_cast<char>(c);
+      }
+    }
+  }
+  clean[w] = '\0';
+  // WPA2-PSK requires either empty (open AP) or 8..23 ASCII characters
+  if (w > 0 && w < 8) {
+    std::strncpy(out, "offgrid88", kApPassMaxLen);
+    out[kApPassMaxLen - 1] = '\0';
+  } else {
+    std::memcpy(out, clean, kApPassMaxLen);
+  }
+}
+
+inline WebConsoleConfig sanitizeWebConsoleConfig(WebConsoleConfig in) {
+  if (in.schemaVersion != kWebConfigSchemaVersion) {
+    return defaultWebConsoleConfig();
+  }
+  WebConsoleConfig out = in;
+  out.pin[kPinMaxLen - 1] = '\0';
+  if (!isValidPin(out.pin)) {
+    std::strncpy(out.pin, "2468", kPinMaxLen);
+    out.pin[kPinMaxLen - 1] = '\0';
+  }
+  sanitizeHostname(out.hostname, in.hostname);
+  sanitizeApPass(out.apPass, in.apPass);
+  return out;
+}
+
+inline bool verifyConstantTime(const char* a, const char* b) {
+  if (a == nullptr || b == nullptr) return false;
+  const size_t la = std::strlen(a);
+  const size_t lb = std::strlen(b);
+  const size_t maxL = (la > lb) ? la : lb;
+  uint8_t diff = static_cast<uint8_t>(la ^ lb);
+  for (size_t i = 0; i < maxL; ++i) {
+    const uint8_t ca = (i < la) ? static_cast<uint8_t>(a[i]) : 0U;
+    const uint8_t cb = (i < lb) ? static_cast<uint8_t>(b[i]) : 0U;
+    diff |= static_cast<uint8_t>(ca ^ cb);
+  }
+  return diff == 0 && la > 0;
+}
+
+// Safe JSON string escaper (writes escaped contents without outer quotes; always NUL-terminates)
+inline size_t jsonEscape(const char* src, char* dst, size_t dstCap) {
+  if (dst == nullptr || dstCap == 0) return 0;
+  if (src == nullptr) {
+    dst[0] = '\0';
+    return 0;
+  }
+  size_t w = 0;
+  for (size_t i = 0; src[i] != '\0'; ++i) {
+    const unsigned char c = static_cast<unsigned char>(src[i]);
+    const char* esc = nullptr;
+    switch (c) {
+      case '"':
+        esc = "\\\"";
+        break;
+      case '\\':
+        esc = "\\\\";
+        break;
+      case '\b':
+        esc = "\\b";
+        break;
+      case '\f':
+        esc = "\\f";
+        break;
+      case '\n':
+        esc = "\\n";
+        break;
+      case '\r':
+        esc = "\\r";
+        break;
+      case '\t':
+        esc = "\\t";
+        break;
+      default:
+        break;
+    }
+    if (esc != nullptr) {
+      if (w + 2 >= dstCap) break;
+      dst[w++] = esc[0];
+      dst[w++] = esc[1];
+    } else if (c < 0x20) {
+      if (w + 6 >= dstCap) break;
+      snprintf(dst + w, dstCap - w, "\\u%04x", static_cast<unsigned>(c));
+      w += 6;
+    } else {
+      if (w + 1 >= dstCap) break;
+      dst[w++] = static_cast<char>(c);
+    }
+  }
+  dst[w] = '\0';
+  return w;
+}
+
+// ============================================================================
+// Portable Zero-Heap Flat JSON Object Parser for Validated API Boundaries
+// ============================================================================
+namespace detail {
+
+inline void skipWs(const char* s, size_t len, size_t& pos) {
+  while (pos < len && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n')) {
+    ++pos;
+  }
+}
+
+inline bool skipJsonString(const char* s, size_t len, size_t& pos) {
+  if (pos >= len || s[pos] != '"') return false;
+  ++pos;
+  while (pos < len) {
+    if (s[pos] == '\\') {
+      pos += 2;
+      continue;
+    }
+    if (s[pos] == '"') {
+      ++pos;
+      return true;
+    }
+    ++pos;
+  }
+  return false;
+}
+
+inline bool skipJsonValue(const char* s, size_t len, size_t& pos) {
+  skipWs(s, len, pos);
+  if (pos >= len) return false;
+  if (s[pos] == '"') return skipJsonString(s, len, pos);
+  if (s[pos] == '{' || s[pos] == '[') {
+    const char openC = s[pos];
+    const char closeC = (openC == '{') ? '}' : ']';
+    int depth = 1;
+    ++pos;
+    while (pos < len && depth > 0) {
+      if (s[pos] == '"') {
+        if (!skipJsonString(s, len, pos)) return false;
+      } else if (s[pos] == openC) {
+        ++depth;
+        ++pos;
+      } else if (s[pos] == closeC) {
+        --depth;
+        ++pos;
+      } else {
+        ++pos;
+      }
+    }
+    return depth == 0;
+  }
+  // Primitive (number, true, false, null)
+  const size_t start = pos;
+  while (pos < len && s[pos] != ',' && s[pos] != '}' && s[pos] != ']' && s[pos] != ' ' &&
+         s[pos] != '\t' && s[pos] != '\r' && s[pos] != '\n') {
+    ++pos;
+  }
+  return pos > start;
+}
+
+// Finds a top-level key in a JSON object and returns the start/end offset of its raw value
+inline bool findJsonKeyValue(const char* json,
+                             size_t jsonLen,
+                             const char* key,
+                             size_t& valStart,
+                             size_t& valEnd) {
+  if (json == nullptr || key == nullptr || jsonLen == 0) return false;
+  const size_t keyLen = std::strlen(key);
+  size_t pos = 0;
+  skipWs(json, jsonLen, pos);
+  if (pos >= jsonLen || json[pos] != '{') return false;
+  ++pos;
+
+  while (pos < jsonLen) {
+    skipWs(json, jsonLen, pos);
+    if (pos >= jsonLen || json[pos] == '}') return false;
+    if (json[pos] != '"') return false;
+
+    const size_t kStart = pos + 1;
+    if (!skipJsonString(json, jsonLen, pos)) return false;
+    const size_t kEnd = pos - 1;
+
+    skipWs(json, jsonLen, pos);
+    if (pos >= jsonLen || json[pos] != ':') return false;
+    ++pos;
+    skipWs(json, jsonLen, pos);
+
+    const size_t vStart = pos;
+    if (!skipJsonValue(json, jsonLen, pos)) return false;
+    const size_t vEnd = pos;
+
+    if ((kEnd - kStart) == keyLen && std::memcmp(json + kStart, key, keyLen) == 0) {
+      valStart = vStart;
+      valEnd = vEnd;
+      return true;
+    }
+
+    skipWs(json, jsonLen, pos);
+    if (pos < jsonLen && json[pos] == ',') {
+      ++pos;
+    } else {
+      break;
+    }
+  }
+  return false;
+}
+
+}  // namespace detail
+
+inline bool jsonHasKey(const char* json, size_t jsonLen, const char* key) {
+  size_t vs = 0, ve = 0;
+  return detail::findJsonKeyValue(json, jsonLen, key, vs, ve);
+}
+
+inline bool jsonGetString(const char* json,
+                          size_t jsonLen,
+                          const char* key,
+                          char* out,
+                          size_t outCap) {
+  if (out == nullptr || outCap == 0) return false;
+  size_t vs = 0, ve = 0;
+  if (!detail::findJsonKeyValue(json, jsonLen, key, vs, ve)) return false;
+  if (ve < vs + 2 || json[vs] != '"' || json[ve - 1] != '"') return false;
+
+  size_t w = 0;
+  for (size_t i = vs + 1; i + 1 < ve && w + 1 < outCap; ++i) {
+    if (json[i] == '\\' && i + 2 < ve) {
+      ++i;
+      switch (json[i]) {
+        case '"':
+          out[w++] = '"';
+          break;
+        case '\\':
+          out[w++] = '\\';
+          break;
+        case '/':
+          out[w++] = '/';
+          break;
+        case 'n':
+          out[w++] = '\n';
+          break;
+        case 'r':
+          out[w++] = '\r';
+          break;
+        case 't':
+          out[w++] = '\t';
+          break;
+        default:
+          out[w++] = json[i];
+          break;
+      }
+    } else {
+      out[w++] = json[i];
+    }
+  }
+  out[w] = '\0';
+  return true;
+}
+
+inline bool jsonGetBool(const char* json, size_t jsonLen, const char* key, bool& out) {
+  size_t vs = 0, ve = 0;
+  if (!detail::findJsonKeyValue(json, jsonLen, key, vs, ve)) return false;
+  const size_t n = ve - vs;
+  if (n == 4 && std::memcmp(json + vs, "true", 4) == 0) {
+    out = true;
+    return true;
+  }
+  if (n == 5 && std::memcmp(json + vs, "false", 5) == 0) {
+    out = false;
+    return true;
+  }
+  if (n == 1 && (json[vs] == '1' || json[vs] == '0')) {
+    out = (json[vs] == '1');
+    return true;
+  }
+  return false;
+}
+
+inline bool jsonGetInt(const char* json, size_t jsonLen, const char* key, int64_t& out) {
+  size_t vs = 0, ve = 0;
+  if (!detail::findJsonKeyValue(json, jsonLen, key, vs, ve)) return false;
+  const size_t n = ve - vs;
+  if (n == 0 || n >= 24) return false;
+  char tmp[24]{};
+  std::memcpy(tmp, json + vs, n);
+  tmp[n] = '\0';
+  char* endPtr = nullptr;
+  const long long v = std::strtoll(tmp, &endPtr, 10);
+  if (endPtr == tmp || *endPtr != '\0') return false;
+  out = static_cast<int64_t>(v);
+  return true;
+}
+
+inline bool jsonGetDouble(const char* json, size_t jsonLen, const char* key, double& out) {
+  size_t vs = 0, ve = 0;
+  if (!detail::findJsonKeyValue(json, jsonLen, key, vs, ve)) return false;
+  const size_t n = ve - vs;
+  if (n == 0 || n >= 32) return false;
+  char tmp[32]{};
+  std::memcpy(tmp, json + vs, n);
+  tmp[n] = '\0';
+  char* endPtr = nullptr;
+  const double v = std::strtod(tmp, &endPtr);
+  if (endPtr == tmp || *endPtr != '\0' || !std::isfinite(v)) return false;
+  out = v;
+  return true;
+}
+
+// Extracts session token from HTTP Cookie header ("offgrid_sid=<token>")
+inline bool extractCookieToken(const char* cookieHdr, char* out, size_t outCap) {
+  if (cookieHdr == nullptr || out == nullptr || outCap == 0) return false;
+  static constexpr const char* kName = "offgrid_sid=";
+  const size_t nameLen = 12;
+  const char* p = std::strstr(cookieHdr, kName);
+  if (p == nullptr) return false;
+  p += nameLen;
+  size_t w = 0;
+  while (p[w] != '\0' && p[w] != ';' && p[w] != ' ' && p[w] != '\r' && p[w] != '\n' &&
+         w + 1 < outCap) {
+    out[w] = p[w];
+    ++w;
+  }
+  out[w] = '\0';
+  return w > 0;
+}
+
+// Validates safe SD path (must start with '/', no "..", no control chars)
+inline bool isSafeSdPath(const char* path) {
+  if (path == nullptr || path[0] != '/') return false;
+  for (size_t i = 0; path[i] != '\0'; ++i) {
+    const unsigned char c = static_cast<unsigned char>(path[i]);
+    if (c < 0x20 || c == '\\') return false;
+    if (path[i] == '.' && path[i + 1] == '.') return false;
+  }
+  return true;
+}
+
+}  // namespace lily::core::web

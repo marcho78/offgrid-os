@@ -1,0 +1,122 @@
+#pragma once
+
+#include <WebServer.h>
+#include <cstddef>
+#include <cstdint>
+#include "lily/audio/audio_service.hpp"
+#include "lily/bsp/bsp.hpp"
+#include "lily/conn/ble_service.hpp"
+#include "lily/conn/companion_bridge.hpp"
+#include "lily/conn/wifi_service.hpp"
+#include "lily/core/result.hpp"
+#include "lily/core/web_console_types.hpp"
+#include "lily/gps/gps_service.hpp"
+#include "lily/mesh/mesh_service.hpp"
+#include "lily/radio/radio_service.hpp"
+
+namespace lily::conn {
+
+struct WebConsoleHooks {
+  void (*onRadioProfileSwitched)(uint8_t profileIdx, void* ctx) = nullptr;
+  void (*onRadioConfigUpdated)(void* ctx) = nullptr;
+  void (*onDeviceSettingsUpdated)(void* ctx) = nullptr;
+  void (*onReplayBoot)(void* ctx) = nullptr;
+  void (*onWifiBeforeEnable)(void* ctx) = nullptr;
+  void (*onBleBeforeEnable)(void* ctx) = nullptr;
+  void* ctx = nullptr;
+};
+
+// Embedded Apple/Google-style Web Console HTTP + mDNS server (port 80).
+// Allocated in PSRAM via placement new so internal DRAM footprint is near zero.
+class WebConsoleServer {
+ public:
+  core::Error init(bsp::Bsp& bsp,
+                   radio::RadioService& radio,
+                   mesh::MeshService& mesh,
+                   gps::GpsService& gps,
+                   audio::AudioService& audio,
+                   WifiService& wifi,
+                   BleService& ble,
+                   CompanionBridge& companion,
+                   const WebConsoleHooks& hooks);
+
+  void tick(uint32_t nowMs);
+
+  const core::web::WebConsoleConfig& config() const { return config_; }
+  core::Error applyConfig(const core::web::WebConsoleConfig& cfg, bool saveToNvs = true);
+  core::Error setEnabled(bool enabled);
+  core::Error setPinEnabled(bool enabled);
+
+  bool isRunning() const { return running_; }
+  bool isMdnsActive() const { return mdnsActive_; }
+  void formatUrl(char* out, size_t outCap) const;
+  void formatMdnsUrl(char* out, size_t outCap) const;
+  uint32_t requestCount() const { return reqCount_; }
+  uint32_t revision() const { return revision_; }
+
+ private:
+  void loadConfigFromNvs();
+  void saveConfigToNvs() const;
+  void rotateSessionToken();
+  void startServer();
+  void stopServer();
+  void registerRoutes();
+
+  bool isAuthenticated();
+  bool requireAuth();
+  void sendJson(int code, const char* body);
+  void sendOkJson();
+  void sendErrJson(int code, const char* errCode, const char* msg);
+
+  // Route handlers
+  void handleRoot();
+  void handleManifest();
+  void handleIcon();
+  void handleAuthStatus();
+  void handleAuthLogin();
+  void handleAuthLogout();
+  void handleStatus();
+  void handleRadioMeta();
+  void handleRadioPackets();
+  void handleRadioSwitch();
+  void handleRadioConfig();
+  void handleRadioPing();
+  void handleDeviceSettings();
+  void handleAudioSettings();
+  void handleGpsSettings();
+  void handleWifiScan();
+  void handleWifiAction();
+  void handleBleAction();
+  void handleWebConfig();
+  void handleSystemAction();
+
+  bsp::Bsp* bsp_ = nullptr;
+  radio::RadioService* radio_ = nullptr;
+  mesh::MeshService* mesh_ = nullptr;
+  gps::GpsService* gps_ = nullptr;
+  audio::AudioService* audio_ = nullptr;
+  WifiService* wifi_ = nullptr;
+  BleService* ble_ = nullptr;
+  CompanionBridge* companion_ = nullptr;
+  WebConsoleHooks hooks_{};
+
+  core::web::WebConsoleConfig config_{};
+  WebServer server_{80};
+  bool initialized_ = false;
+  bool running_ = false;
+  bool mdnsActive_ = false;
+  bool routesRegistered_ = false;
+  bool pendingReboot_ = false;
+  uint32_t rebootAtMs_ = 0;
+
+  char sessionToken_[core::web::kSessionTokenLen + 1]{};
+  uint32_t reqCount_ = 0;
+  uint32_t revision_ = 1;
+  bsp::StorageStats cachedStorage_{};
+  uint32_t lastStorageStatMs_ = 0;
+
+  // Large JSON serialization buffer in PSRAM (zero loopTask stack usage)
+  char jsonBuf_[12288]{};
+};
+
+}  // namespace lily::conn

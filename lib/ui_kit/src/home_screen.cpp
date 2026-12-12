@@ -720,6 +720,9 @@ class SettingsOverviewScreen final : public IScreen {
     }
     addNavRow(g1, "Wi-Fi", wifiVal, &lily_icon_wifi, colors::kHueMessages,
               core::ScreenId::WifiSettings, true, group, mgr);
+    addNavRow(g1, "Web Console",
+              mgr.state().wifiConnected ? "offgrid.local" : "LAN / AP", &lily_icon_settings,
+              colors::kHueApps, core::ScreenId::WebConsole, true, group, mgr);
 
     // Group 2: Sound, Keyboard & Display
     lv_obj_t* g2 = createGroupedList(body);

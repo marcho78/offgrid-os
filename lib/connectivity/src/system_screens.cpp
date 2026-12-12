@@ -25,6 +25,7 @@ audio::AudioService* gSysAudio = nullptr;
 WifiService* gSysWifi = nullptr;
 BleService* gSysBle = nullptr;
 CompanionBridge* gSysComp = nullptr;
+WebConsoleServer* gSysWeb = nullptr;
 
 void clearChrome(lv_obj_t* obj) {
   lv_obj_set_style_bg_opa(obj, LV_OPA_TRANSP, 0);
@@ -1025,6 +1026,338 @@ class LiveAboutScreen final : public ui::IScreen {
   uint32_t lastMs_ = 0;
 };
 
+// ============================================================================
+// 5. Web Console Screen (Settings -> Web Console: URL, QR Code, PIN, SoftAP)
+// ============================================================================
+class WebConsoleScreen final : public ui::IScreen {
+ public:
+  core::ScreenId id() const override { return core::ScreenId::WebConsole; }
+  const char* title() const override { return "Web Console"; }
+
+  void onCreate(lv_obj_t* root, lv_group_t* group, ui::ScreenManager& mgr) override {
+    root_ = root;
+    group_ = group;
+    mgr_ = &mgr;
+    lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(root, 0, 0);
+
+    auto hdr = ui::createAppHeader(root, "Web Console", false, goBack, &mgr, group);
+    statusBadge_ = lv_label_create(hdr.rightSlot);
+    lv_obj_set_style_text_font(statusBadge_, ui::Theme::fontLabel10(), 0);
+    lv_obj_set_style_text_color(statusBadge_, lv_color_hex(ui::colors::kRx), 0);
+
+    lv_obj_t* body = makeScrollBody(root);
+
+    // Hero URL + Scan QR card
+    lv_obj_t* hero = ui::createGroupedList(body);
+    lv_obj_set_style_pad_all(hero, 12, 0);
+    lv_obj_set_style_pad_row(hero, 4, 0);
+
+    urlLbl_ = lv_label_create(hero);
+    lv_obj_set_style_text_font(urlLbl_, ui::Theme::fontTitle15(), 0);
+    lv_obj_set_style_text_color(urlLbl_, lv_color_hex(ui::colors::kPrimary), 0);
+
+    mdnsLbl_ = lv_label_create(hero);
+    lv_obj_set_style_text_font(mdnsLbl_, ui::Theme::fontSecondary11(), 0);
+    lv_obj_set_style_text_color(mdnsLbl_, lv_color_hex(ui::colors::kTextSecondary), 0);
+
+    pinInfoLbl_ = lv_label_create(hero);
+    lv_obj_set_style_text_font(pinInfoLbl_, ui::Theme::fontLabel10(), 0);
+    lv_obj_set_style_text_color(pinInfoLbl_, lv_color_hex(ui::colors::kTextMuted), 0);
+
+    lv_obj_t* btnRow = lv_obj_create(hero);
+    clearChrome(btnRow);
+    lv_obj_set_size(btnRow, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_margin_top(btnRow, 6, 0);
+    lv_obj_set_flex_flow(btnRow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(btnRow, 8, 0);
+
+    ui::createActionPill(
+        btnRow, nullptr, "Show QR Code", "Q", ui::colors::kPrimary, ui::colors::kOnPrimary,
+        [](void* c) { static_cast<WebConsoleScreen*>(c)->openQrModal(); }, this, group);
+
+    // Controls group
+    ui::createSectionHeader(body, "ACCESS & SECURITY");
+    lv_obj_t* ctrlCard = ui::createGroupedList(body);
+
+    ui::ListRowSpec webSpec{};
+    webSpec.title = "Web Console";
+    webSpec.subtitle = "HTTP :80 + mDNS (.local)";
+    webSpec.rightKind = ui::RowRightKind::Switch;
+    webSpec.switchState = gSysWeb != nullptr && gSysWeb->config().enabled;
+    webSpec.showTopDivider = false;
+    webSpec.onToggle = [](bool on, void* c) {
+      auto* self = static_cast<WebConsoleScreen*>(c);
+      if (gSysWeb != nullptr) {
+        gSysWeb->setEnabled(on);
+        self->refreshLive();
+        self->mgr_->showToast(on ? "Web Console enabled" : "Web Console paused",
+                              on ? ui::ToastTone::Success : ui::ToastTone::Info);
+      }
+    };
+    webSpec.ctx = this;
+    webSw_ = ui::addListRow(ctrlCard, webSpec, group).toggle;
+
+    ui::ListRowSpec pinSpec{};
+    pinSpec.title = "PIN Lock";
+    pinSpec.subtitle = "Require passcode in browser";
+    pinSpec.rightKind = ui::RowRightKind::Switch;
+    pinSpec.switchState = gSysWeb != nullptr && gSysWeb->config().pinEnabled;
+    pinSpec.showTopDivider = true;
+    pinSpec.onToggle = [](bool on, void* c) {
+      auto* self = static_cast<WebConsoleScreen*>(c);
+      if (gSysWeb != nullptr) {
+        gSysWeb->setPinEnabled(on);
+        self->refreshLive();
+        char msg[40];
+        snprintf(msg, sizeof(msg), on ? "PIN Lock ON (%s)" : "PIN Lock OFF",
+                 gSysWeb->config().pin);
+        self->mgr_->showToast(msg, ui::ToastTone::Info);
+      }
+    };
+    pinSpec.ctx = this;
+    pinSw_ = ui::addListRow(ctrlCard, pinSpec, group).toggle;
+
+    ui::ListRowSpec apSpec{};
+    apSpec.title = "Field Hotspot (SoftAP)";
+    apSpec.subtitle = "Direct AP at 192.168.4.1";
+    apSpec.rightKind = ui::RowRightKind::Switch;
+    apSpec.switchState = gSysWifi != nullptr && gSysWifi->isSoftApActive();
+    apSpec.showTopDivider = true;
+    apSpec.onToggle = [](bool on, void* c) {
+      auto* self = static_cast<WebConsoleScreen*>(c);
+      if (gSysWifi != nullptr) {
+        if (on && gSysBle != nullptr && gSysBle->isEnabled()) {
+          gSysBle->setEnabled(false);
+        }
+        const char* pass = (gSysWeb != nullptr) ? gSysWeb->config().apPass : "offgrid88";
+        gSysWifi->setSoftApEnabled(on, nullptr, pass);
+        self->refreshLive();
+        self->mgr_->showToast(on ? "Hotspot active: 192.168.4.1" : "Hotspot stopped",
+                              on ? ui::ToastTone::Success : ui::ToastTone::Info);
+      }
+    };
+    apSpec.ctx = this;
+    apSw_ = ui::addListRow(ctrlCard, apSpec, group).toggle;
+
+    refreshLive();
+  }
+
+  void onShow(ui::ScreenManager&) override { refreshLive(); }
+
+  void onTick(uint32_t nowMs, ui::ScreenManager&) override {
+    if ((nowMs - lastMs_) >= 1000U) {
+      lastMs_ = nowMs;
+      refreshLive();
+    }
+  }
+
+  bool onShortcutKey(char ch, ui::ScreenManager&) override {
+    if (ch == 'q' || ch == 'Q') {
+      if (qrModal_ != nullptr) closeQrModal();
+      else openQrModal();
+      return true;
+    }
+    return false;
+  }
+
+  bool onTrackball(core::TrackballAction action, uint8_t, ui::ScreenManager&) override {
+    if (qrModal_ != nullptr &&
+        (action == core::TrackballAction::Hold || action == core::TrackballAction::Click)) {
+      closeQrModal();
+      return true;
+    }
+    return false;
+  }
+
+  void onDestroy() override { closeQrModal(); }
+
+ private:
+  void openQrModal() {
+    closeQrModal();
+    if (root_ == nullptr || gSysWeb == nullptr) return;
+    char url[48]{};
+    gSysWeb->formatUrl(url, sizeof(url));
+
+    static constexpr int32_t kCanvasSz = 108;
+    static constexpr int32_t kScale = 3;
+    qrBuf_ = static_cast<uint16_t*>(
+        heap_caps_malloc(static_cast<size_t>(kCanvasSz * kCanvasSz) * sizeof(uint16_t),
+                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (qrBuf_ == nullptr) return;
+    for (int32_t i = 0; i < kCanvasSz * kCanvasSz; ++i) qrBuf_[i] = 0xFFFFU;
+
+    QRCode qr{};
+    const uint16_t bufSz = lgfx_qrcode_getBufferSize(4);
+    uint8_t* modBuf = static_cast<uint8_t*>(std::malloc(bufSz));
+    if (modBuf != nullptr) {
+      if (lgfx_qrcode_initText(&qr, modBuf, 4, 0, url) == 0) {
+        const int32_t pad = (kCanvasSz - static_cast<int32_t>(qr.size) * kScale) / 2;
+        for (uint8_t y = 0; y < qr.size; ++y) {
+          for (uint8_t x = 0; x < qr.size; ++x) {
+            if (lgfx_qrcode_getModule(&qr, x, y)) {
+              for (int32_t dy = 0; dy < kScale; ++dy) {
+                for (int32_t dx = 0; dx < kScale; ++dx) {
+                  const int32_t px = pad + static_cast<int32_t>(x) * kScale + dx;
+                  const int32_t py = pad + static_cast<int32_t>(y) * kScale + dy;
+                  if (px >= 0 && py >= 0 && px < kCanvasSz && py < kCanvasSz) {
+                    qrBuf_[static_cast<size_t>(py) * static_cast<size_t>(kCanvasSz) +
+                           static_cast<size_t>(px)] = 0x0000U;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      std::free(modBuf);
+    }
+
+    qrModal_ = lv_obj_create(root_);
+    clearChrome(qrModal_);
+    lv_obj_set_floating(qrModal_, true);
+    lv_obj_set_size(qrModal_, 320, 220);
+    lv_obj_set_pos(qrModal_, 0, 0);
+    lv_obj_set_style_bg_color(qrModal_, lv_color_hex(ui::colors::kSheetBackdrop), 0);
+    lv_obj_set_style_bg_opa(qrModal_, LV_OPA_80, 0);
+    lv_obj_set_clickable(qrModal_, true);
+    lv_obj_add_event_cb(
+        qrModal_,
+        [](lv_event_t* e) { static_cast<WebConsoleScreen*>(lv_event_get_user_data(e))->closeQrModal(); },
+        LV_EVENT_CLICKED, this);
+
+    lv_obj_t* card = lv_obj_create(qrModal_);
+    clearChrome(card);
+    lv_obj_set_size(card, 288, 142);
+    lv_obj_center(card);
+    lv_obj_set_style_radius(card, 16, 0);
+    lv_obj_set_style_bg_color(card, lv_color_hex(ui::colors::kGroup), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(card, lv_color_hex(ui::colors::kDivider), 0);
+    lv_obj_set_style_border_width(card, 1, 0);
+    lv_obj_set_style_pad_all(card, 12, 0);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(card, 12, 0);
+
+    lv_obj_t* qrFrame = lv_obj_create(card);
+    clearChrome(qrFrame);
+    lv_obj_set_size(qrFrame, kCanvasSz, kCanvasSz);
+    lv_obj_set_style_radius(qrFrame, 8, 0);
+    lv_obj_set_style_clip_corner(qrFrame, true, 0);
+
+    lv_obj_t* canvas = lv_canvas_create(qrFrame);
+    lv_canvas_set_buffer(canvas, qrBuf_, kCanvasSz, kCanvasSz, LV_COLOR_FORMAT_RGB565);
+    lv_obj_set_size(canvas, kCanvasSz, kCanvasSz);
+
+    lv_obj_t* col = lv_obj_create(card);
+    clearChrome(col);
+    lv_obj_set_flex_grow(col, 1);
+    lv_obj_set_height(col, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 4, 0);
+
+    lv_obj_t* hLbl = lv_label_create(col);
+    lv_label_set_text(hLbl, "Open Console");
+    lv_obj_set_style_text_font(hLbl, ui::Theme::fontTitle15(), 0);
+    lv_obj_set_style_text_color(hLbl, lv_color_hex(ui::colors::kTextPrimary), 0);
+
+    lv_obj_t* uLbl = lv_label_create(col);
+    lv_label_set_text(uLbl, url);
+    lv_label_set_long_mode(uLbl, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(uLbl, 142);
+    lv_obj_set_style_text_font(uLbl, ui::Theme::fontSecondary11(), 0);
+    lv_obj_set_style_text_color(uLbl, lv_color_hex(ui::colors::kPrimary), 0);
+
+    char hint[48];
+    if (gSysWeb->config().pinEnabled) {
+      snprintf(hint, sizeof(hint), "PIN: %s", gSysWeb->config().pin);
+    } else {
+      snprintf(hint, sizeof(hint), "Scan on phone/laptop");
+    }
+    lv_obj_t* pLbl = lv_label_create(col);
+    lv_label_set_text(pLbl, hint);
+    lv_obj_set_style_text_font(pLbl, ui::Theme::fontLabel10(), 0);
+    lv_obj_set_style_text_color(pLbl, lv_color_hex(ui::colors::kTextSecondary), 0);
+
+    lv_obj_t* closeBtn = ui::createActionPill(
+        col, nullptr, "Close", "Esc", ui::colors::kTile, ui::colors::kTextPrimary,
+        [](void* c) { static_cast<WebConsoleScreen*>(c)->closeQrModal(); }, this, group_);
+    if (closeBtn != nullptr && group_ != nullptr) {
+      lv_obj_set_style_margin_top(closeBtn, 4, 0);
+      lv_group_focus_obj(closeBtn);
+    }
+  }
+
+  void closeQrModal() {
+    if (qrModal_ != nullptr) {
+      lv_obj_delete(qrModal_);
+      qrModal_ = nullptr;
+    }
+    if (qrBuf_ != nullptr) {
+      heap_caps_free(qrBuf_);
+      qrBuf_ = nullptr;
+    }
+  }
+
+  void refreshLive() {
+    if (gSysWeb == nullptr) return;
+    const auto& cfg = gSysWeb->config();
+    const bool running = gSysWeb->isRunning();
+
+    lv_label_set_text(statusBadge_, running ? "LIVE :80" : (cfg.enabled ? "WAIT WIFI" : "OFF"));
+    lv_obj_set_style_text_color(
+        statusBadge_, lv_color_hex(running ? ui::colors::kRx : ui::colors::kTextMuted), 0);
+
+    char url[48]{};
+    gSysWeb->formatUrl(url, sizeof(url));
+    lv_label_set_text(urlLbl_, running ? url : "Connect Wi-Fi or Hotspot");
+
+    char mdns[56]{};
+    if (gSysWifi != nullptr && gSysWifi->isSoftApActive()) {
+      snprintf(mdns, sizeof(mdns), "AP: %s (pass: %s)", gSysWifi->softApSsid(),
+               cfg.apPass[0] ? cfg.apPass : "open");
+    } else {
+      snprintf(mdns, sizeof(mdns), "mDNS: http://%s.local/", cfg.hostname);
+    }
+    lv_label_set_text(mdnsLbl_, mdns);
+
+    char pinStr[48]{};
+    if (cfg.pinEnabled) {
+      snprintf(pinStr, sizeof(pinStr), "PIN Lock: ON · Code %s · %lu reqs", cfg.pin,
+               static_cast<unsigned long>(gSysWeb->requestCount()));
+    } else {
+      snprintf(pinStr, sizeof(pinStr), "PIN Lock: OFF (LAN open) · %lu reqs",
+               static_cast<unsigned long>(gSysWeb->requestCount()));
+    }
+    lv_label_set_text(pinInfoLbl_, pinStr);
+
+    if (webSw_ != nullptr) {
+      webSw_->setChecked(cfg.enabled, false);
+    }
+    if (pinSw_ != nullptr) {
+      pinSw_->setChecked(cfg.pinEnabled, false);
+    }
+    if (apSw_ != nullptr && gSysWifi != nullptr) {
+      apSw_->setChecked(gSysWifi->isSoftApActive(), false);
+    }
+  }
+
+  lv_obj_t* root_ = nullptr;
+  lv_group_t* group_ = nullptr;
+  ui::ScreenManager* mgr_ = nullptr;
+  lv_obj_t* statusBadge_ = nullptr;
+  lv_obj_t* urlLbl_ = nullptr;
+  lv_obj_t* mdnsLbl_ = nullptr;
+  lv_obj_t* pinInfoLbl_ = nullptr;
+  ui::M3Switch* webSw_ = nullptr;
+  ui::M3Switch* pinSw_ = nullptr;
+  ui::M3Switch* apSw_ = nullptr;
+  lv_obj_t* qrModal_ = nullptr;
+  uint16_t* qrBuf_ = nullptr;
+  uint32_t lastMs_ = 0;
+};
+
 }  // namespace
 
 void registerSystemSettingsScreens(ui::ScreenManager& mgr,
@@ -1034,7 +1367,8 @@ void registerSystemSettingsScreens(ui::ScreenManager& mgr,
                                    audio::AudioService& audio,
                                    WifiService& wifi,
                                    BleService& ble,
-                                   CompanionBridge& companion) {
+                                   CompanionBridge& companion,
+                                   WebConsoleServer* webConsole) {
   gSysRadio = &radio;
   gSysMesh = &mesh;
   gSysGps = &gps;
@@ -1042,6 +1376,7 @@ void registerSystemSettingsScreens(ui::ScreenManager& mgr,
   gSysWifi = &wifi;
   gSysBle = &ble;
   gSysComp = &companion;
+  gSysWeb = webConsole;
   mgr.registerScreen(core::ScreenId::NodeIdentity,
                      []() -> ui::IScreen* { return new NodeIdentityScreen(); });
   mgr.registerScreen(core::ScreenId::BatterySettings,
@@ -1050,6 +1385,8 @@ void registerSystemSettingsScreens(ui::ScreenManager& mgr,
                      []() -> ui::IScreen* { return new StorageScreen(); });
   mgr.registerScreen(core::ScreenId::AboutSettings,
                      []() -> ui::IScreen* { return new LiveAboutScreen(); });
+  mgr.registerScreen(core::ScreenId::WebConsole,
+                     []() -> ui::IScreen* { return new WebConsoleScreen(); });
 }
 
 }  // namespace lily::conn
