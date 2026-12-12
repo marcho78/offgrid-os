@@ -310,10 +310,17 @@ class MessagesScreen final : public IScreen {
     }
 
     // "+ Join or Discover Channel" CTA row
-    size_t protoHints = 0;
+    size_t namedHints = 0;
+    size_t privateHints = 0;
     for (size_t i = 0; i < mesh_.heardHintCount(); ++i) {
       const auto* h = mesh_.heardHintAt(i);
-      if (h != nullptr && h->protocol == proto) ++protoHints;
+      if (h != nullptr && h->protocol == proto) {
+        if (h->suggestedName[0] != '\0') {
+          ++namedHints;
+        } else {
+          ++privateHints;
+        }
+      }
     }
 
     lv_obj_t* joinRow = lv_button_create(listBox_);
@@ -367,10 +374,13 @@ class MessagesScreen final : public IScreen {
     lv_obj_set_style_text_color(jTitle, lv_color_hex(colors::kOnContainer), 0);
     lv_obj_set_event_bubble(jTitle, true);
 
-    char jSubBuf[44];
-    if (protoHints > 0) {
-      snprintf(jSubBuf, sizeof(jSubBuf), "%u channel hash%s heard on air",
-               static_cast<unsigned>(protoHints), protoHints == 1 ? "" : "es");
+    char jSubBuf[64];
+    if (namedHints > 0) {
+      snprintf(jSubBuf, sizeof(jSubBuf), "%u public channel%s found on air",
+               static_cast<unsigned>(namedHints), namedHints == 1 ? "" : "s");
+    } else if (privateHints > 0) {
+      snprintf(jSubBuf, sizeof(jSubBuf), "%u private/unlisted active · enter name/key",
+               static_cast<unsigned>(privateHints));
     } else {
       snprintf(jSubBuf, sizeof(jSubBuf),
                proto == core::MeshProtocol::MeshCore ? "Join #hashtag or PSK channel"
@@ -380,7 +390,7 @@ class MessagesScreen final : public IScreen {
     lv_label_set_text(jSub, jSubBuf);
     lv_obj_set_style_text_font(jSub, Theme::fontLabel10(), 0);
     lv_obj_set_style_text_color(
-        jSub, lv_color_hex(protoHints > 0 ? colors::kPrimary : colors::kTextSecondary), 0);
+        jSub, lv_color_hex(namedHints > 0 ? colors::kPrimary : colors::kTextSecondary), 0);
     lv_obj_set_event_bubble(jSub, true);
 
     lv_obj_t* chev = createTintedIcon(joinRow, &lily_icon_chevron, colors::kTextMuted);
@@ -436,9 +446,51 @@ class MessagesScreen final : public IScreen {
       return;
     }
 
+    // On MeshCore, group People & Rooms first, then Repeaters & Sensors underneath
+    // so relay infrastructure (Crestline, Studio City Repeater, etc.) is clearly separated from DMs
+    auto isInfra = [](const core::MeshPeer* p) {
+      return p != nullptr && p->protocol == core::MeshProtocol::MeshCore &&
+             (p->nodeRole == static_cast<uint8_t>(core::meshcore::NodeRole::Repeater) ||
+              p->nodeRole == static_cast<uint8_t>(core::meshcore::NodeRole::Sensor));
+    };
+    if (proto == core::MeshProtocol::MeshCore) {
+      for (size_t i = 0; i < count; ++i) {
+        for (size_t j = i + 1; j < count; ++j) {
+          const auto* a = mesh_.peerAt(idxs[i]);
+          const auto* b = mesh_.peerAt(idxs[j]);
+          const bool aInfra = isInfra(a);
+          const bool bInfra = isInfra(b);
+          if ((aInfra && !bInfra) || (aInfra == bInfra && b->lastHeardSec > a->lastHeardSec)) {
+            const size_t tmp = idxs[i];
+            idxs[i] = idxs[j];
+            idxs[j] = tmp;
+          }
+        }
+      }
+    }
+
+    bool showedPeopleHdr = false;
+    bool showedInfraHdr = false;
+    size_t rowInGroup = 0;
+
     for (size_t k = 0; k < count; ++k) {
       const core::MeshPeer* p = mesh_.peerAt(idxs[k]);
       if (p == nullptr) continue;
+
+      if (proto == core::MeshProtocol::MeshCore) {
+        const bool infra = isInfra(p);
+        if (!infra && !showedPeopleHdr) {
+          showedPeopleHdr = true;
+          rowInGroup = 0;
+          lv_obj_t* hdr = createSectionHeader(listBox_, "PEOPLE & ROOMS (DM)");
+          lv_obj_set_style_margin_left(hdr, 10, 0);
+        } else if (infra && !showedInfraHdr) {
+          showedInfraHdr = true;
+          rowInGroup = 0;
+          lv_obj_t* hdr = createSectionHeader(listBox_, "REPEATERS & RELAYS (MESH INFRA)");
+          lv_obj_set_style_margin_left(hdr, 10, 0);
+        }
+      }
 
       lv_obj_t* row = lv_button_create(listBox_);
       clearChrome(row);
@@ -453,11 +505,12 @@ class MessagesScreen final : public IScreen {
       lv_obj_set_style_pad_column(row, 9, 0);
       lv_obj_add_style(row, Theme::rowFocusStyle(), LV_STATE_FOCUS_KEY);
       lv_obj_add_style(row, Theme::pressedStyle(), LV_STATE_PRESSED);
-      if (k > 0) {
+      if (rowInGroup > 0) {
         lv_obj_set_style_border_color(row, lv_color_hex(colors::kRowDivider), 0);
         lv_obj_set_style_border_width(row, 1, 0);
         lv_obj_set_style_border_side(row, LV_BORDER_SIDE_TOP, 0);
       }
+      ++rowInGroup;
       lv_obj_set_user_data(row, reinterpret_cast<void*>(static_cast<uintptr_t>(p->nodeId)));
       lv_obj_add_event_cb(row, onPeerClick, LV_EVENT_CLICKED, this);
 
@@ -541,13 +594,28 @@ class MessagesScreen final : public IScreen {
       lv_obj_set_style_pad_column(botLine, 6, 0);
       lv_obj_set_event_bubble(botLine, true);
 
-      char fallbackPrev[28];
-      if (p->lastPreview[0] == '\0') {
+      char fallbackPrev[40];
+      if (p->protocol == core::MeshProtocol::MeshCore &&
+          p->nodeRole == static_cast<uint8_t>(core::meshcore::NodeRole::Repeater)) {
+        snprintf(fallbackPrev, sizeof(fallbackPrev), "Mesh relay repeater · extends range");
+      } else if (p->protocol == core::MeshProtocol::MeshCore &&
+                 p->nodeRole == static_cast<uint8_t>(core::meshcore::NodeRole::RoomServer)) {
+        snprintf(fallbackPrev, sizeof(fallbackPrev), "Room server · group bulletin board");
+      } else if (p->protocol == core::MeshProtocol::MeshCore &&
+                 p->nodeRole == static_cast<uint8_t>(core::meshcore::NodeRole::Sensor)) {
+        snprintf(fallbackPrev, sizeof(fallbackPrev), "Telemetry sensor beacon");
+      } else {
         snprintf(fallbackPrev, sizeof(fallbackPrev), "!%08lx · Tap to DM",
                  static_cast<unsigned long>(p->nodeId));
       }
+      const bool useRoleHint =
+          (p->protocol == core::MeshProtocol::MeshCore &&
+           (p->nodeRole == static_cast<uint8_t>(core::meshcore::NodeRole::Repeater) ||
+            p->nodeRole == static_cast<uint8_t>(core::meshcore::NodeRole::Sensor)) &&
+           p->unread == 0);
       lv_obj_t* prevLbl = lv_label_create(botLine);
-      lv_label_set_text(prevLbl, p->lastPreview[0] != '\0' ? p->lastPreview : fallbackPrev);
+      lv_label_set_text(prevLbl, (!useRoleHint && p->lastPreview[0] != '\0') ? p->lastPreview
+                                                                             : fallbackPrev);
       lv_label_set_long_mode(prevLbl, LV_LABEL_LONG_DOT);
       lv_obj_set_flex_grow(prevLbl, 1);
       lv_obj_set_style_text_font(prevLbl, Theme::fontSecondary11(), 0);

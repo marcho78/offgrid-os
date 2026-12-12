@@ -395,6 +395,7 @@ core::Error MeshService::addMeshtasticChannel(const char* name,
   }
 
   channels_[channelCount_++] = ch;
+  removeHeardHint(core::MeshProtocol::Meshtastic, ch.hashByte);
   if (outId != nullptr) *outId = ch.id;
   saveChannelsToFs();
   ++revision_;
@@ -445,6 +446,7 @@ core::Error MeshService::addMeshCoreHashtagChannel(const char* name, uint8_t* ou
   ch.isHashtag = true;
 
   channels_[channelCount_++] = ch;
+  removeHeardHint(core::MeshProtocol::MeshCore, ch.hashByte);
   if (outId != nullptr) *outId = ch.id;
   saveChannelsToFs();
   ++revision_;
@@ -472,6 +474,7 @@ core::Error MeshService::addMeshCorePskChannel(const char* name,
   ch.hashByte = hdig[0];
 
   channels_[channelCount_++] = ch;
+  removeHeardHint(core::MeshProtocol::MeshCore, ch.hashByte);
   if (outId != nullptr) *outId = ch.id;
   saveChannelsToFs();
   ++revision_;
@@ -568,12 +571,18 @@ void MeshService::suggestNameForHash(core::MeshProtocol proto,
   }
 }
 
-void MeshService::recordHeardHash(core::MeshProtocol proto, uint8_t hashByte, float rssiDbm) {
+void MeshService::recordHeardHash(core::MeshProtocol proto,
+                                  uint8_t hashByte,
+                                  float rssiDbm,
+                                  const char* verifiedName) {
   for (size_t i = 0; i < hintCount_; ++i) {
     if (hints_[i].protocol == proto && hints_[i].hashByte == hashByte) {
       ++hints_[i].packetCount;
       hints_[i].lastRssiDbm = rssiDbm;
       hints_[i].lastSeenSec = currentEpochSec();
+      if (verifiedName != nullptr && verifiedName[0] != '\0') {
+        copyStr(hints_[i].suggestedName, verifiedName);
+      }
       ++revision_;
       return;
     }
@@ -582,7 +591,14 @@ void MeshService::recordHeardHash(core::MeshProtocol proto, uint8_t hashByte, fl
   if (hintCount_ < kMaxHeardHints) {
     ++hintCount_;
   } else {
+    // Prefer replacing an unnamed private hash before evicting a verified public channel
     slot = kMaxHeardHints - 1;
+    for (size_t i = 0; i < kMaxHeardHints; ++i) {
+      if (hints_[i].suggestedName[0] == '\0') {
+        slot = i;
+        break;
+      }
+    }
   }
   hints_[slot] = core::HeardChannelHint{};
   hints_[slot].protocol = proto;
@@ -590,8 +606,24 @@ void MeshService::recordHeardHash(core::MeshProtocol proto, uint8_t hashByte, fl
   hints_[slot].packetCount = 1;
   hints_[slot].lastRssiDbm = rssiDbm;
   hints_[slot].lastSeenSec = currentEpochSec();
-  suggestNameForHash(proto, hashByte, hints_[slot].suggestedName);
+  if (verifiedName != nullptr && verifiedName[0] != '\0') {
+    copyStr(hints_[slot].suggestedName, verifiedName);
+  } else if (proto == core::MeshProtocol::Meshtastic) {
+    suggestNameForHash(proto, hashByte, hints_[slot].suggestedName);
+  }
   ++revision_;
+}
+
+void MeshService::removeHeardHint(core::MeshProtocol proto, uint8_t hashByte) {
+  for (size_t i = 0; i < hintCount_; ++i) {
+    if (hints_[i].protocol == proto && hints_[i].hashByte == hashByte) {
+      for (size_t j = i + 1; j < hintCount_; ++j) {
+        hints_[j - 1] = hints_[j];
+      }
+      --hintCount_;
+      return;
+    }
+  }
 }
 
 void MeshService::clearHeardHints() {
@@ -642,13 +674,7 @@ void MeshService::scanTextForHashtagHints(const char* text, float rssiDbm) {
           uint8_t key16[16]{};
           if (core::meshcore::deriveHashtagKey(tag, key16)) {
             const uint8_t h = core::meshcore::computeChannelHash(key16);
-            recordHeardHash(core::MeshProtocol::MeshCore, h, rssiDbm);
-            for (size_t i = 0; i < hintCount_; ++i) {
-              if (hints_[i].protocol == core::MeshProtocol::MeshCore && hints_[i].hashByte == h) {
-                copyStr(hints_[i].suggestedName, tag);
-                break;
-              }
-            }
+            recordHeardHash(core::MeshProtocol::MeshCore, h, rssiDbm, tag);
           }
         }
       }
@@ -674,8 +700,13 @@ void MeshService::handleMeshCoreRx(const radio::RadioPacket& pkt) {
                                                mcDecScratch_);
   if (!ok) {
     if (mcDecScratch_.hasUnmatchedChannelHash) {
-      recordHeardHash(core::MeshProtocol::MeshCore, mcDecScratch_.rawChannelHash, pkt.rssiDbm);
-      Serial.printf("[MC HINT] unknown chHash=0x%02X rssi=%.0f\n", mcDecScratch_.rawChannelHash,
+      char verifiedTag[24]{};
+      const bool verified = core::meshcore::matchKnownHashtagPacket(
+          fv.payload, fv.payloadLen, verifiedTag, sizeof(verifiedTag));
+      recordHeardHash(core::MeshProtocol::MeshCore, mcDecScratch_.rawChannelHash, pkt.rssiDbm,
+                      verified ? verifiedTag : nullptr);
+      Serial.printf("[MC HINT] chHash=0x%02X %s rssi=%.0f\n", mcDecScratch_.rawChannelHash,
+                    verified ? verifiedTag : "(private/unlisted)",
                     static_cast<double>(pkt.rssiDbm));
     }
     return;

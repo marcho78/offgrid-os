@@ -151,20 +151,24 @@ class JoinChannelScreen final : public IScreen {
     keyTa_ = nullptr;
     lv_obj_clean(scroll_);
 
-    // 1. Detected On-Air Hints (unknown incoming channel hashes)
-    size_t matchingHints = 0;
+    // 1. Verified / Named Channels Heard On Air (only joinable named channels shown as buttons)
+    size_t namedHints = 0;
+    size_t privateHints = 0;
     for (size_t i = 0; i < mesh_.heardHintCount(); ++i) {
       const auto* h = mesh_.heardHintAt(i);
-      if (h != nullptr && h->protocol == proto) ++matchingHints;
+      if (h != nullptr && h->protocol == proto) {
+        if (h->suggestedName[0] != '\0') ++namedHints;
+        else ++privateHints;
+      }
     }
 
-    if (matchingHints > 0) {
-      createSectionHeader(scroll_, "HEARD ON AIR");
+    if (namedHints > 0) {
+      createSectionHeader(scroll_, "DISCOVERED PUBLIC CHANNELS");
       lv_obj_t* hintCard = createGroupedList(scroll_, 300);
       size_t idx = 0;
       for (size_t i = 0; i < mesh_.heardHintCount(); ++i) {
         const auto* h = mesh_.heardHintAt(i);
-        if (h == nullptr || h->protocol != proto) continue;
+        if (h == nullptr || h->protocol != proto || h->suggestedName[0] == '\0') continue;
 
         lv_obj_t* row = lv_button_create(hintCard);
         clearChrome(row);
@@ -192,28 +196,21 @@ class JoinChannelScreen final : public IScreen {
         lv_obj_set_event_bubble(col, true);
 
         char tBuf[40];
-        if (h->suggestedName[0] != '\0') {
-          snprintf(tBuf, sizeof(tBuf), "%s (0x%02X)", h->suggestedName, h->hashByte);
-        } else {
-          snprintf(tBuf, sizeof(tBuf), "Unknown Hash 0x%02X", h->hashByte);
-        }
+        snprintf(tBuf, sizeof(tBuf), "%s (0x%02X)", h->suggestedName, h->hashByte);
         lv_obj_t* tLbl = lv_label_create(col);
         lv_label_set_text(tLbl, tBuf);
         lv_obj_set_style_text_font(tLbl, Theme::fontBody12(), 0);
         lv_obj_set_style_text_color(tLbl, lv_color_hex(colors::kTextPrimary), 0);
         lv_obj_set_event_bubble(tLbl, true);
 
-        char sBuf[48];
-        snprintf(sBuf, sizeof(sBuf), "%u pkts · %d dBm · %s", static_cast<unsigned>(h->packetCount),
-                 static_cast<int>(std::lround(h->lastRssiDbm)),
-                 h->suggestedName[0] != '\0' ? "Tap to join" : "Enter name + key below");
+        char sBuf[64];
+        snprintf(sBuf, sizeof(sBuf), "%u pkts · %d dBm · Verified · Tap to join",
+                 static_cast<unsigned>(h->packetCount),
+                 static_cast<int>(std::lround(h->lastRssiDbm)));
         lv_obj_t* sLbl = lv_label_create(col);
         lv_label_set_text(sLbl, sBuf);
         lv_obj_set_style_text_font(sLbl, Theme::fontLabel10(), 0);
-        lv_obj_set_style_text_color(
-            sLbl,
-            lv_color_hex(h->suggestedName[0] != '\0' ? colors::kPrimary : colors::kTextSecondary),
-            0);
+        lv_obj_set_style_text_color(sLbl, lv_color_hex(colors::kPrimary), 0);
         lv_obj_set_event_bubble(sLbl, true);
 
         lv_group_add_obj(group_, row);
@@ -353,6 +350,50 @@ class JoinChannelScreen final : public IScreen {
         lv_group_add_obj(group_, rmBtn);
       }
       ++rowIdx;
+    }
+
+    // 5. Private / Unlisted Encrypted Traffic Summary (replaces noisy Unknown Hash rows)
+    if (privateHints > 0) {
+      createSectionHeader(scroll_, "PRIVATE / UNLISTED TRAFFIC");
+      lv_obj_t* privCard = createGroupedList(scroll_, 300);
+      lv_obj_set_style_pad_all(privCard, 10, 0);
+      lv_obj_set_style_pad_row(privCard, 4, 0);
+
+      char pHdr[48];
+      snprintf(pHdr, sizeof(pHdr), "%u private/unlisted channel%s active",
+               static_cast<unsigned>(privateHints), privateHints == 1 ? "" : "s");
+      lv_obj_t* tLbl = lv_label_create(privCard);
+      lv_label_set_text(tLbl, pHdr);
+      lv_obj_set_style_text_font(tLbl, Theme::fontBody12(), 0);
+      lv_obj_set_style_text_color(tLbl, lv_color_hex(colors::kTextPrimary), 0);
+
+      lv_obj_t* expLbl = lv_label_create(privCard);
+      lv_label_set_text(
+          expLbl,
+          "Channel names are never sent over the air. Ask the group for its #hashtag or key and enter it above.");
+      lv_label_set_long_mode(expLbl, LV_LABEL_LONG_WRAP);
+      lv_obj_set_width(expLbl, 280);
+      lv_obj_set_style_text_font(expLbl, Theme::fontLabel10(), 0);
+      lv_obj_set_style_text_color(expLbl, lv_color_hex(colors::kTextSecondary), 0);
+
+      char hexList[96] = "Hashes: ";
+      size_t pos = std::strlen(hexList);
+      bool first = true;
+      for (size_t i = 0; i < mesh_.heardHintCount(); ++i) {
+        const auto* h = mesh_.heardHintAt(i);
+        if (h == nullptr || h->protocol != proto || h->suggestedName[0] != '\0') continue;
+        const int n = snprintf(hexList + pos, sizeof(hexList) - pos, "%s0x%02X",
+                               first ? "" : ", ", h->hashByte);
+        if (n <= 0 || static_cast<size_t>(n) >= sizeof(hexList) - pos) break;
+        pos += static_cast<size_t>(n);
+        first = false;
+      }
+      lv_obj_t* hLbl = lv_label_create(privCard);
+      lv_label_set_text(hLbl, hexList);
+      lv_label_set_long_mode(hLbl, LV_LABEL_LONG_WRAP);
+      lv_obj_set_width(hLbl, 280);
+      lv_obj_set_style_text_font(hLbl, Theme::fontMono12(), 0);
+      lv_obj_set_style_text_color(hLbl, lv_color_hex(colors::kTextMuted), 0);
     }
   }
 

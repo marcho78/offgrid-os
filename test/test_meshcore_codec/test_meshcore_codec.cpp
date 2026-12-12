@@ -205,6 +205,35 @@ void test_txt_msg_x25519_dm_and_ack_roundtrip() {
   TEST_ASSERT_EQUAL_UINT32(expectedAck, ackDec.ackHash);
 }
 
+void test_mac_verified_hashtag_discovery_and_collision_rejection() {
+  // Genuine #losangeles GRP_TXT packet must be cryptographically identified via HMAC
+  MeshChannel ch{};
+  ch.protocol = MeshProtocol::MeshCore;
+  ch.pskLen = 16;
+  TEST_ASSERT_TRUE(deriveHashtagKey("#losangeles", ch.psk, ch.name, sizeof(ch.name)));
+  ch.hashByte = computeChannelHash(ch.psk);
+  uint8_t wire[255]{};
+  const size_t n =
+      encodeGrpTxtPacket(ch, 1733901111U, "Alice", "Hello LA mesh!", wire, sizeof(wire));
+  TEST_ASSERT_GREATER_THAN_UINT(20, n);
+
+  FrameView fv{};
+  TEST_ASSERT_TRUE(parseFrame(wire, n, fv));
+  char matched[24]{};
+  TEST_ASSERT_TRUE(matchKnownHashtagPacket(fv.payload, fv.payloadLen, matched, sizeof(matched)));
+  TEST_ASSERT_EQUAL_STRING("#losangeles", matched);
+
+  // Tamper 1 MAC byte (simulates a private channel colliding on the same 1-byte hash!) -> MUST reject
+  uint8_t forged[255]{};
+  std::memcpy(forged, wire, n);
+  FrameView ffv{};
+  TEST_ASSERT_TRUE(parseFrame(forged, n, ffv));
+  const size_t macOffset = static_cast<size_t>(ffv.payload - forged) + 1U;
+  forged[macOffset] ^= 0xFFU;
+  TEST_ASSERT_TRUE(parseFrame(forged, n, ffv));
+  TEST_ASSERT_FALSE(matchKnownHashtagPacket(ffv.payload, ffv.payloadLen, matched, sizeof(matched)));
+}
+
 int main(int argc, char** argv) {
   (void)argc;
   (void)argv;
@@ -214,5 +243,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_grp_txt_encrypt_decrypt_and_mac_tamper_rejection);
   RUN_TEST(test_advert_ed25519_sign_verify_roles_and_tamper_rejection);
   RUN_TEST(test_txt_msg_x25519_dm_and_ack_roundtrip);
+  RUN_TEST(test_mac_verified_hashtag_discovery_and_collision_rejection);
   return UNITY_END();
 }

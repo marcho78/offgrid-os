@@ -137,7 +137,11 @@ class MeshService {
   void handleMeshCoreRx(const radio::RadioPacket& pkt);
   void scanTextForHashtagHints(const char* text, float rssiDbm);
   bool isDuplicate(uint32_t from, uint32_t id);
-  void recordHeardHash(core::MeshProtocol proto, uint8_t hashByte, float rssiDbm);
+  void recordHeardHash(core::MeshProtocol proto,
+                       uint8_t hashByte,
+                       float rssiDbm,
+                       const char* verifiedName = nullptr);
+  void removeHeardHint(core::MeshProtocol proto, uint8_t hashByte);
   void suggestNameForHash(core::MeshProtocol proto, uint8_t hashByte, char out[24]) const;
 
   core::MeshPeer* upsertPeer(core::MeshProtocol proto, uint32_t nodeId);

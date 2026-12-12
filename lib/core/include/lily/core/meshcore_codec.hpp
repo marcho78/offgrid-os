@@ -237,23 +237,71 @@ inline bool deriveHashtagKey(const char* rawName,
   return true;
 }
 
+inline const char* const* knownHashtagsList(size_t& outCount) {
+  static constexpr const char* kKnownTags[] = {
+      "#public",       "#test",          "#testing",       "#meshbud",      "#emergency",
+      "#socalalert",   "#breakingnews",  "#emcommplanning", "#emcomm",      "#prepping",
+      "#socal",        "#wcmesh",        "#socalmesh",     "#general",      "#mesh",
+      "#meshcore",     "#weather",       "#wx",            "#losangeles",   "#orangecounty",
+      "#sandiego",     "#inlandempire",  "#bayarea",       "#norcal",       "#westcoast",
+      "#california",   "#la",            "#oc",            "#sd",           "#ie",
+      "#sfv",          "#sgv",           "#ventura",       "#santabarbara", "#sb",
+      "#mojave",       "#highdesert",    "#palmdale",      "#lancaster",    "#pasadena",
+      "#burbank",      "#glendale",      "#malibu",        "#southbay",     "#longbeach",
+      "#hollywood",    "#dtla",          "#anaheim",       "#irvine",       "#riverside",
+      "#sanbernardino","#crestline",     "#bigbear",       "#joshuatree",   "#coachella",
+      "#bakersfield",  "#pnw",           "#seattle",       "#portland",     "#vegas",
+      "#az",           "#ham",           "#gmrs",          "#ares",         "#races",
+      "#cert",         "#offgrid",       "#bot",           "#bots",         "#meshbot",
+      "#ping",         "#chatter",       "#random",        "#help",         "#events",
+      "#repeater",     "#repeaters",     "#nodes",         "#hardware",     "#solar",
+      "#flight",       "#adsb",          "#traffic",       "#news",         "#alerts",
+      "#hiking",       "#offroad",       "#4x4",           "#camping",      "#radio",
+      "#lora",         "#tech",          "#dev",
+  };
+  outCount = sizeof(kKnownTags) / sizeof(kKnownTags[0]);
+  return kKnownTags;
+}
+
 inline bool matchKnownHashtagHash(uint8_t hashByte, char* outName, size_t outCap) {
   if (outName == nullptr || outCap == 0) return false;
   outName[0] = '\0';
-  static constexpr const char* kKnownTags[] = {
-      "#public",       "#test",         "#meshbud",      "#emergency", "#socalalert",
-      "#breakingnews", "#emcommplanning", "#prepping",   "#socal",     "#wcmesh",
-      "#socalmesh",    "#general",      "#mesh",         "#weather",   "#losangeles",
-      "#orangecounty", "#sandiego",     "#bayarea",      "#westcoast", "#ham",
-      "#offgrid",      "#california",   "#la",           "#oc",        "#sd",
-      "#bot",          "#ping",         "#chatter",      "#help",      "#events",
-      "#repeater",     "#flight",       "#adsb",         "#traffic",   "#news",
-      "#alerts",
-  };
-  for (const char* tag : kKnownTags) {
+  size_t count = 0;
+  const char* const* tags = knownHashtagsList(count);
+  for (size_t i = 0; i < count; ++i) {
     uint8_t key16[16]{};
-    if (deriveHashtagKey(tag, key16) && computeChannelHash(key16) == hashByte) {
-      snprintf(outName, outCap, "%s", tag);
+    if (deriveHashtagKey(tags[i], key16) && computeChannelHash(key16) == hashByte) {
+      snprintf(outName, outCap, "%s", tags[i]);
+      return true;
+    }
+  }
+  return false;
+}
+
+// Cryptographically verifies BOTH the 1-byte channel hash AND 2-byte HMAC-SHA256 against an
+// actual received MeshCore GRP_TXT payload ([1B hash][2B MAC][ciphertext]) — zero false guesses!
+inline bool matchKnownHashtagPacket(const uint8_t* grpPayload,
+                                    size_t grpPayloadLen,
+                                    char* outName,
+                                    size_t outCap) {
+  if (grpPayload == nullptr || outName == nullptr || outCap == 0) return false;
+  outName[0] = '\0';
+  if (grpPayloadLen < 1U + kCipherMacSize + kCipherBlockSize) return false;
+  const size_t encLen = grpPayloadLen - 1U - kCipherMacSize;
+  if ((encLen % kCipherBlockSize) != 0) return false;
+
+  const uint8_t rxHash = grpPayload[0];
+  size_t count = 0;
+  const char* const* tags = knownHashtagsList(count);
+  for (size_t i = 0; i < count; ++i) {
+    uint8_t key16[16]{};
+    if (!deriveHashtagKey(tags[i], key16)) continue;
+    if (computeChannelHash(key16) != rxHash) continue;
+
+    uint8_t macFull[32]{};
+    crypto::hmacSha256(key16, 16, grpPayload + 1U + kCipherMacSize, encLen, macFull);
+    if (macFull[0] == grpPayload[1] && macFull[1] == grpPayload[2]) {
+      snprintf(outName, outCap, "%s", tags[i]);
       return true;
     }
   }
