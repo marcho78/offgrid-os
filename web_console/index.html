@@ -442,10 +442,10 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
               <div class="hero-meta" id="ovChips"></div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button class="btn btn-sm" onclick="setTab('mesh')">Messages</button>
+              <a class="btn btn-primary btn-sm" href="/chat" style="text-decoration:none">Chat App ↗</a>
               <button class="btn btn-sm" onclick="setTab('map')">Map</button>
               <button class="btn btn-sm" onclick="setTab('mirror')">Mirror</button>
-              <button class="btn btn-primary btn-sm" onclick="sendMeshAction('announce')">Announce</button>
+              <button class="btn btn-sm" onclick="sendMeshAction('announce')">Announce</button>
               <button class="btn btn-sm" onclick="sendMeshAction('ping')">LoRa Ping</button>
             </div>
           </div>
@@ -541,6 +541,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <button class="seg-opt" data-msub="nodes" onclick="setMeshSub('nodes')">Nodes <span class="num" id="meshNodeCnt"></span></button>
           </div>
           <div style="display:flex;gap:8px;align-items:center">
+            <a class="btn btn-sm" href="/chat" style="text-decoration:none">Standalone Chat ↗</a>
             <button class="btn btn-sm" onclick="loadMeshState(true)">Refresh</button>
             <button class="btn btn-primary btn-sm" onclick="meshChannelAction({action:'announce'})">Announce Node</button>
           </div>

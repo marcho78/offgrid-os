@@ -346,11 +346,21 @@ core::MeshPeer* MeshService::upsertPeer(core::MeshProtocol proto, uint32_t nodeI
   if (peerCount_ < kMaxPeers) {
     ++peerCount_;
   } else {
-    // Evict oldest heard peer with no unread messages
+    // Prefer evicting oldest Repeater/Sensor with no unread messages before evicting Chat/Room peers
+    auto isInfra = [](const core::MeshPeer& p) {
+      return p.protocol == core::MeshProtocol::MeshCore && (p.nodeRole == 2U || p.nodeRole == 4U);
+    };
     slot = 0;
+    bool foundInfra = false;
     uint32_t oldest = 0xFFFFFFFFU;
     for (size_t i = 0; i < kMaxPeers; ++i) {
-      if (peers_[i].unread == 0 && peers_[i].lastHeardSec < oldest) {
+      if (peers_[i].unread > 0) continue;
+      const bool inf = isInfra(peers_[i]);
+      if (inf && (!foundInfra || peers_[i].lastHeardSec < oldest)) {
+        foundInfra = true;
+        oldest = peers_[i].lastHeardSec;
+        slot = i;
+      } else if (!foundInfra && peers_[i].lastHeardSec < oldest) {
         oldest = peers_[i].lastHeardSec;
         slot = i;
       }

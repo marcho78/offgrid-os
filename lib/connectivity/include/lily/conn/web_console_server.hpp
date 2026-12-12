@@ -84,6 +84,9 @@ class WebConsoleServer {
   void handleRoot();
   void handleManifest();
   void handleIcon();
+  void handleChatApp();
+  void handleChatManifest();
+  void handleChatIcon();
   void handleAuthStatus();
   void handleAuthLogin();
   void handleAuthLogout();
@@ -181,7 +184,7 @@ class WebConsoleServer {
   size_t uploadBytes_ = 0;
 
   // Large JSON serialization buffer in PSRAM (zero loopTask stack usage)
-  char jsonBuf_[32768]{};
+  char jsonBuf_[49152]{};
 };
 
 }  // namespace lily::conn

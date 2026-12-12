@@ -29,7 +29,7 @@ struct MeshIdentity {
 class MeshService {
  public:
   static constexpr size_t kMaxChannels = 16;
-  static constexpr size_t kMaxPeers = 32;
+  static constexpr size_t kMaxPeers = 64;
   static constexpr size_t kMaxMessages = 96;
   static constexpr size_t kMaxHeardHints = 12;
   static constexpr size_t kDedupCap = 32;

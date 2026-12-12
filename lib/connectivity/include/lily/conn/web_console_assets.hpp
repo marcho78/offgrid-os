@@ -10,8 +10,13 @@ extern "C" {
 extern const uint8_t kWebConsoleHtmlGz[];
 extern const size_t kWebConsoleHtmlGz_len;
 
+extern const uint8_t kWebChatHtmlGz[];
+extern const size_t kWebChatHtmlGz_len;
+
 extern const char kWebConsoleManifestJson[];
 extern const char kWebConsoleIconSvg[];
+extern const char kWebChatManifestJson[];
+extern const char kWebChatIconSvg[];
 
 #ifdef __cplusplus
 }

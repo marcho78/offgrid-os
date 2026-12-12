@@ -213,6 +213,10 @@ void WebConsoleServer::registerRoutes() {
   server_.on("/index.html", HTTP_GET, [this]() { handleRoot(); });
   server_.on("/manifest.webmanifest", HTTP_GET, [this]() { handleManifest(); });
   server_.on("/icon.svg", HTTP_GET, [this]() { handleIcon(); });
+  server_.on("/chat", HTTP_GET, [this]() { handleChatApp(); });
+  server_.on("/chat/", HTTP_GET, [this]() { handleChatApp(); });
+  server_.on("/chat-manifest.webmanifest", HTTP_GET, [this]() { handleChatManifest(); });
+  server_.on("/chat-icon.svg", HTTP_GET, [this]() { handleChatIcon(); });
 
   server_.on("/api/v1/auth/status", HTTP_GET, [this]() { handleAuthStatus(); });
   server_.on("/api/v1/auth/login", HTTP_POST, [this]() { handleAuthLogin(); });
@@ -396,6 +400,26 @@ void WebConsoleServer::handleIcon() {
   ++reqCount_;
   server_.sendHeader("Cache-Control", "max-age=86400");
   server_.send(200, "image/svg+xml", kWebConsoleIconSvg);
+}
+
+void WebConsoleServer::handleChatApp() {
+  ++reqCount_;
+  server_.sendHeader("Content-Encoding", "gzip");
+  server_.sendHeader("Cache-Control", "no-cache");
+  server_.send_P(200, "text/html; charset=utf-8", reinterpret_cast<const char*>(kWebChatHtmlGz),
+                 kWebChatHtmlGz_len);
+}
+
+void WebConsoleServer::handleChatManifest() {
+  ++reqCount_;
+  server_.sendHeader("Cache-Control", "max-age=3600");
+  server_.send(200, "application/manifest+json", kWebChatManifestJson);
+}
+
+void WebConsoleServer::handleChatIcon() {
+  ++reqCount_;
+  server_.sendHeader("Cache-Control", "max-age=86400");
+  server_.send(200, "image/svg+xml", kWebChatIconSvg);
 }
 
 // ============================================================================
@@ -1495,15 +1519,13 @@ void WebConsoleServer::handleMeshState() {
 
   j.append("],\"messages\":[");
   const size_t mCount = mesh_->messageCount();
-  // Keep payload comfortably inside 32 KB PSRAM buffer (all 96 messages typically ~16-22 KB)
-  const size_t startIdx = (mCount > 80U) ? (mCount - 80U) : 0U;
-  for (size_t i = startIdx; i < mCount; ++i) {
+  for (size_t i = 0; i < mCount; ++i) {
     const auto* m = mesh_->messageAt(i);
     if (m == nullptr) continue;
     j.appendf("%s{\"seqId\":%lu,\"protocol\":%u,\"isChannel\":%s,\"channelId\":%u,"
               "\"peerNodeId\":%lu,\"outgoing\":%s,\"delivered\":%s,\"failed\":%s,\"pki\":%s,"
               "\"ts\":%lu,\"rssi\":%.1f,\"snr\":%.1f,\"hops\":%u,\"sender\":",
-              (i > startIdx) ? "," : "", static_cast<unsigned long>(m->seqId),
+              (i > 0) ? "," : "", static_cast<unsigned long>(m->seqId),
               static_cast<unsigned>(m->protocol), m->isChannel ? "true" : "false",
               static_cast<unsigned>(m->channelId), static_cast<unsigned long>(m->peerNodeId),
               m->outgoing ? "true" : "false", m->delivered ? "true" : "false",
