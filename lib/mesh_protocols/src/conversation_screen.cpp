@@ -314,7 +314,9 @@ class ConversationScreen final : public IScreen {
     } else {
       lv_textarea_set_text(composer_, "");
       updateCounter();
-      refreshHeaderAndMessages();
+      // Defer bubble rebuild to onTick() so we never destroy/re-layout LVGL trees
+      // synchronously inside LV_EVENT_READY / LV_EVENT_CLICKED callbacks.
+      lastRev_ = 0xFFFFFFFFU;
     }
   }
 
@@ -373,8 +375,11 @@ class ConversationScreen final : public IScreen {
     }
 
     lv_obj_clean(msgList_);
-    size_t shown = 0;
+    static constexpr size_t kMaxRenderedBubbles = 40;
     const size_t total = mesh_.messageCount();
+
+    // First pass: count matching messages in this thread so we render the latest 40 smoothly
+    size_t matchCount = 0;
     for (size_t i = 0; i < total; ++i) {
       const core::MeshMessage* m = mesh_.messageAt(i);
       if (m == nullptr || m->protocol != thread_.protocol) continue;
@@ -383,6 +388,34 @@ class ConversationScreen final : public IScreen {
       } else {
         if (m->isChannel || m->peerNodeId != thread_.peerNodeId) continue;
       }
+      ++matchCount;
+    }
+
+    const size_t skipMatches =
+        (matchCount > kMaxRenderedBubbles) ? (matchCount - kMaxRenderedBubbles) : 0U;
+    if (skipMatches > 0) {
+      lv_obj_t* more = lv_label_create(msgList_);
+      char moreBuf[64];
+      snprintf(moreBuf, sizeof(moreBuf), "Showing latest %u of %u messages",
+               static_cast<unsigned>(kMaxRenderedBubbles), static_cast<unsigned>(matchCount));
+      lv_label_set_text(more, moreBuf);
+      lv_obj_set_width(more, LV_PCT(100));
+      lv_obj_set_style_text_align(more, LV_TEXT_ALIGN_CENTER, 0);
+      lv_obj_set_style_text_font(more, Theme::fontKeycap9(), 0);
+      lv_obj_set_style_text_color(more, lv_color_hex(colors::kTextMuted), 0);
+    }
+
+    size_t seen = 0;
+    size_t shown = 0;
+    for (size_t i = 0; i < total; ++i) {
+      const core::MeshMessage* m = mesh_.messageAt(i);
+      if (m == nullptr || m->protocol != thread_.protocol) continue;
+      if (thread_.isChannel) {
+        if (!m->isChannel || m->channelId != thread_.channelId) continue;
+      } else {
+        if (m->isChannel || m->peerNodeId != thread_.peerNodeId) continue;
+      }
+      if (seen++ < skipMatches) continue;
 
       addBubble(*m);
       ++shown;

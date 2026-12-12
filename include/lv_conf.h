@@ -4,8 +4,8 @@
 /* Color format: 16-bit RGB565 for ST7789 SPI LCD */
 #define LV_COLOR_FORMAT_DEFAULT LV_COLOR_FORMAT_RGB565
 
-/* Memory: Use standard C allocator (ESP32-S3 heap + PSRAM available) */
-#define LV_USE_STDLIB_MALLOC    LV_STDLIB_CLIB
+/* Memory: Route LVGL widgets/styles to 8 MB Octal PSRAM (keeps internal DRAM free for Wi-Fi/BLE/lwIP) */
+#define LV_USE_STDLIB_MALLOC    LV_STDLIB_CUSTOM
 #define LV_USE_STDLIB_STRING    LV_STDLIB_CLIB
 #define LV_USE_STDLIB_SPRINTF   LV_STDLIB_CLIB
 

@@ -510,6 +510,8 @@ class MessagesScreen final : public IScreen {
     bool showedPeopleHdr = false;
     bool showedInfraHdr = false;
     size_t rowInGroup = 0;
+    size_t infraShown = 0;
+    static constexpr size_t kMaxInfraRows = 24;
 
     for (size_t k = 0; k < count; ++k) {
       const core::MeshPeer* p = mesh_.peerAt(idxs[k]);
@@ -517,6 +519,9 @@ class MessagesScreen final : public IScreen {
 
       if (proto == core::MeshProtocol::MeshCore) {
         const bool infra = isInfra(p);
+        if (infra && infraShown >= kMaxInfraRows) {
+          continue;
+        }
         if (!infra && !showedPeopleHdr) {
           showedPeopleHdr = true;
           rowInGroup = 0;
@@ -528,6 +533,7 @@ class MessagesScreen final : public IScreen {
           lv_obj_t* hdr = createSectionHeader(listBox_, "REPEATERS & RELAYS (MESH INFRA)");
           lv_obj_set_style_margin_left(hdr, 10, 0);
         }
+        if (infra) ++infraShown;
       }
 
       lv_obj_t* row = lv_button_create(listBox_);
