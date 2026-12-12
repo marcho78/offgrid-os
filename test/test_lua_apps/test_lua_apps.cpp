@@ -1,5 +1,9 @@
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <sstream>
+#include <string>
 #include <vector>
 #include <lua.hpp>
 #include <unity.h>
@@ -33,6 +37,154 @@ void openSandboxLibs(lua_State* L) {
 void watchdogHook(lua_State* L, lua_Debug* ar) {
   (void)ar;
   luaL_error(L, "watchdog: script exceeded execution budget");
+}
+
+std::string readTextFile(const char* path) {
+  std::ifstream f(path);
+  if (!f.is_open()) return "";
+  std::ostringstream ss;
+  ss << f.rdbuf();
+  return ss.str();
+}
+
+int stubReturnZero(lua_State* L) {
+  lua_pushinteger(L, 1);
+  return 1;
+}
+
+int stubReturnTrue(lua_State* L) {
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
+int stubReturnEmptyStr(lua_State* L) {
+  lua_pushstring(L, "915");
+  return 1;
+}
+
+int stubReturnTable(lua_State* L) {
+  lua_newtable(L);
+  lua_pushboolean(L, 1);
+  lua_setfield(L, -2, "enabled");
+  lua_pushboolean(L, 1);
+  lua_setfield(L, -2, "valid");
+  lua_pushnumber(L, 915.0);
+  lua_setfield(L, -2, "freq_mhz");
+  lua_pushnumber(L, -85.0);
+  lua_setfield(L, -2, "instant_rssi_dbm");
+  lua_pushnumber(L, -82.0);
+  lua_setfield(L, -2, "rssi");
+  lua_pushnumber(L, 7.5);
+  lua_setfield(L, -2, "snr");
+  lua_pushinteger(L, 11);
+  lua_setfield(L, -2, "sf");
+  lua_pushnumber(L, 250.0);
+  lua_setfield(L, -2, "bw_khz");
+  lua_pushnumber(L, 34.05);
+  lua_setfield(L, -2, "lat");
+  lua_pushnumber(L, -118.24);
+  lua_setfield(L, -2, "lon");
+  lua_pushinteger(L, 9);
+  lua_setfield(L, -2, "sats");
+  return 1;
+}
+
+int stubReturnNil(lua_State* L) {
+  lua_pushnil(L);
+  return 1;
+}
+
+int stubNoop(lua_State*) { return 0; }
+
+void installMockLilyApi(lua_State* L) {
+  lua_newtable(L);
+
+  // ui
+  lua_newtable(L);
+  static constexpr const char* kUiIds[] = {"section", "card",    "label",  "row",
+                                           "button",  "toggle",  "slider", "input",
+                                           "progress"};
+  for (const char* k : kUiIds) {
+    lua_pushcfunction(L, stubReturnZero);
+    lua_setfield(L, -2, k);
+  }
+  static constexpr const char* kUiNoops[] = {"set_title", "clear", "end_card",
+                                             "set_text",  "set_value", "toast"};
+  for (const char* k : kUiNoops) {
+    lua_pushcfunction(L, stubNoop);
+    lua_setfield(L, -2, k);
+  }
+  lua_pushcfunction(L, stubReturnEmptyStr);
+  lua_setfield(L, -2, "get_text");
+  lua_setfield(L, -2, "ui");
+
+  // gfx
+  lua_newtable(L);
+  static constexpr const char* kGfxNoops[] = {"clear", "pixel",  "line",   "rect",
+                                              "round_rect", "circle", "text", "present"};
+  for (const char* k : kGfxNoops) {
+    lua_pushcfunction(L, stubNoop);
+    lua_setfield(L, -2, k);
+  }
+  lua_pushcfunction(L, stubReturnTrue);
+  lua_setfield(L, -2, "open");
+  lua_pushcfunction(L, stubReturnZero);
+  lua_setfield(L, -2, "width");
+  lua_pushcfunction(L, stubReturnZero);
+  lua_setfield(L, -2, "height");
+  lua_setfield(L, -2, "gfx");
+
+  // sys
+  lua_newtable(L);
+  lua_pushcfunction(L, stubReturnZero);
+  lua_setfield(L, -2, "millis");
+  lua_pushcfunction(L, stubNoop);
+  lua_setfield(L, -2, "set_tick_ms");
+  lua_pushcfunction(L, stubNoop);
+  lua_setfield(L, -2, "exit");
+  lua_pushcfunction(L, stubNoop);
+  lua_setfield(L, -2, "log");
+  lua_setfield(L, -2, "sys");
+
+  // audio
+  lua_newtable(L);
+  lua_pushcfunction(L, stubReturnTrue);
+  lua_setfield(L, -2, "beep");
+  lua_pushcfunction(L, stubReturnTrue);
+  lua_setfield(L, -2, "tone");
+  lua_pushcfunction(L, stubReturnTrue);
+  lua_setfield(L, -2, "stop");
+  lua_pushcfunction(L, stubReturnNil);
+  lua_setfield(L, -2, "is_silent");
+  lua_setfield(L, -2, "audio");
+
+  // gps
+  lua_newtable(L);
+  lua_pushcfunction(L, stubReturnTable);
+  lua_setfield(L, -2, "fix");
+  lua_pushcfunction(L, stubReturnZero);
+  lua_setfield(L, -2, "distance_m");
+  lua_pushcfunction(L, stubReturnZero);
+  lua_setfield(L, -2, "bearing_deg");
+  lua_setfield(L, -2, "gps");
+
+  // radio
+  lua_newtable(L);
+  lua_pushcfunction(L, stubReturnTable);
+  lua_setfield(L, -2, "info");
+  lua_pushcfunction(L, stubReturnTable);
+  lua_setfield(L, -2, "last_rx");
+  lua_setfield(L, -2, "radio");
+
+  // fs
+  lua_newtable(L);
+  lua_pushcfunction(L, stubReturnNil);
+  lua_setfield(L, -2, "read");
+  lua_pushcfunction(L, stubReturnTrue);
+  lua_setfield(L, -2, "write");
+  lua_setfield(L, -2, "fs");
+
+  lua_setglobal(L, "lily");
 }
 
 }  // namespace
@@ -225,6 +377,80 @@ void test_lua_vm_sandbox_budget_and_watchdog() {
   TEST_ASSERT_EQUAL_UINT32(0, static_cast<uint32_t>(budget.usedBytes));
 }
 
+void test_starter_apps_manifests_and_lua_smoke() {
+  static constexpr const char* kSlugs[] = {"signal_meter", "calculator", "morse_keyer", "snake"};
+
+  for (const char* slug : kSlugs) {
+    const std::string manPath = std::string("examples/lua_apps/") + slug + "/manifest.json";
+    const std::string luaPath = std::string("examples/lua_apps/") + slug + "/main.lua";
+    const std::string manJson = readTextFile(manPath.c_str());
+    const std::string luaSrc = readTextFile(luaPath.c_str());
+
+    TEST_ASSERT_TRUE_MESSAGE(!manJson.empty(), manPath.c_str());
+    TEST_ASSERT_TRUE_MESSAGE(!luaSrc.empty(), luaPath.c_str());
+
+    LuaAppManifest m{};
+    TEST_ASSERT_TRUE_MESSAGE(parseLuaManifestJson(manJson.c_str(), slug, m), slug);
+    TEST_ASSERT_EQUAL_STRING(slug, m.id);
+
+    LuaAllocBudget budget{};
+    budget.reset(kLuaDefaultMemLimitBytes);
+    lua_State* L = lua_newstate(LuaAllocBudget::luaAllocThunk, &budget);
+    TEST_ASSERT_NOT_NULL(L);
+    openSandboxLibs(L);
+    installMockLilyApi(L);
+
+    lua_sethook(L, watchdogHook, LUA_MASKCOUNT, kLuaWatchdogInstructionSlice);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(LUA_OK, luaL_loadbuffer(L, luaSrc.data(), luaSrc.size(), slug),
+                                  lua_tostring(L, -1));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(LUA_OK, lua_pcall(L, 0, 0, 0), lua_tostring(L, -1));
+
+    // Call on_init()
+    lua_getglobal(L, "on_init");
+    TEST_ASSERT_TRUE_MESSAGE(lua_isfunction(L, -1), slug);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(LUA_OK, lua_pcall(L, 0, 0, 0), lua_tostring(L, -1));
+
+    // Call optional on_tick(50), on_draw(), on_key(" "), on_trackball("right", 1)
+    lua_getglobal(L, "on_tick");
+    if (lua_isfunction(L, -1)) {
+      lua_pushinteger(L, 50);
+      TEST_ASSERT_EQUAL_INT_MESSAGE(LUA_OK, lua_pcall(L, 1, 0, 0), lua_tostring(L, -1));
+    } else {
+      lua_pop(L, 1);
+    }
+
+    lua_getglobal(L, "on_draw");
+    if (lua_isfunction(L, -1)) {
+      TEST_ASSERT_EQUAL_INT_MESSAGE(LUA_OK, lua_pcall(L, 0, 0, 0), lua_tostring(L, -1));
+    } else {
+      lua_pop(L, 1);
+    }
+
+    lua_getglobal(L, "on_trackball");
+    if (lua_isfunction(L, -1)) {
+      lua_pushstring(L, "right");
+      lua_pushinteger(L, 1);
+      TEST_ASSERT_EQUAL_INT_MESSAGE(LUA_OK, lua_pcall(L, 2, 0, 0), lua_tostring(L, -1));
+    } else {
+      lua_pop(L, 1);
+    }
+
+    lua_getglobal(L, "on_key");
+    if (lua_isfunction(L, -1)) {
+      lua_pushstring(L, " ");
+      lua_pushinteger(L, ' ');
+      TEST_ASSERT_EQUAL_INT_MESSAGE(LUA_OK, lua_pcall(L, 2, 0, 0), lua_tostring(L, -1));
+    } else {
+      lua_pop(L, 1);
+    }
+
+    // Verify reasonable PSRAM footprint (< 64 KB) and zero leak on close
+    TEST_ASSERT_TRUE(budget.peakBytes < 64U * 1024U);
+    lua_close(L);
+    TEST_ASSERT_EQUAL_UINT32(0, static_cast<uint32_t>(budget.usedBytes));
+  }
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_manifest_json_valid_and_permissions);
@@ -233,5 +459,6 @@ int main() {
   RUN_TEST(test_canvas_rgb565_drawing_and_clipping);
   RUN_TEST(test_gps_haversine_and_bearing);
   RUN_TEST(test_lua_vm_sandbox_budget_and_watchdog);
+  RUN_TEST(test_starter_apps_manifests_and_lua_smoke);
   return UNITY_END();
 }

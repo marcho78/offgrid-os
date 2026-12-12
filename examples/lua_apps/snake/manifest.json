@@ -1,0 +1,12 @@
+{
+  "id": "snake",
+  "name": "Snake",
+  "version": "1.0.0",
+  "author": "LilyOS",
+  "description": "2D Canvas arcade Snake with trackball & high score",
+  "category": "game",
+  "icon": "apps",
+  "entry": "main.lua",
+  "api": 1,
+  "permissions": ["audio", "fs"]
+}

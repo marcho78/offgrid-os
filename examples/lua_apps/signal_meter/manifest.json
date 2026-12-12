@@ -1,0 +1,12 @@
+{
+  "id": "signal_meter",
+  "name": "Signal Meter",
+  "version": "1.0.0",
+  "author": "LilyOS",
+  "description": "Live LoRa RSSI/SNR meter, GPS range & Geiger tone",
+  "category": "radio",
+  "icon": "radio",
+  "entry": "main.lua",
+  "api": 1,
+  "permissions": ["radio", "gps", "audio"]
+}

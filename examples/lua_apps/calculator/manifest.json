@@ -1,0 +1,12 @@
+{
+  "id": "calculator",
+  "name": "Field Calc",
+  "version": "1.0.0",
+  "author": "LilyOS",
+  "description": "Calculator & RF dBm/mW / antenna wavelength tool",
+  "category": "utility",
+  "icon": "note",
+  "entry": "main.lua",
+  "api": 1,
+  "permissions": []
+}

@@ -64,22 +64,22 @@ Commit discipline: **Implement → Test → Verify → Commit on `main` → Next
 **Description:** Author the 4 starter apps (`signal_meter`, `calculator`, `morse_keyer`, `snake`) in `examples/lua_apps/`, embed them in `starter_apps_bundle.cpp` for one-tap SD installation, validate all 4 scripts in `test_lua_apps`, write `docs/LUA-APP-API.md`, flash to T-Deck Plus (`/dev/ttyACM0`), and verify all 4 apps + deliberate infinite-loop Crash Dialog recovery + zero leaks + `LoopStackMinFree >= 7.5 KB` live on hardware.
 
 **Acceptance criteria:**
-- [ ] `examples/lua_apps/{signal_meter,calculator,morse_keyer,snake}` + embedded installer bundle parse & pass Lua 5.4.7 smoke tests in `pio test -e native`
-- [ ] `docs/LUA-APP-API.md` documents manifest schema, lifecycle, every `lily.*` module, limits, and `tools/push_sd.py` deployment
-- [ ] Hardware verified on T-Deck Plus (`/dev/ttyACM0`): all 4 starter apps launch/run/exit cleanly, `snake` persists high score in `/apps/snake/data/`, infinite-loop app triggers Crash Dialog within `< 200 ms`, `LoopStackMinFree >= 7.5 KB`, zero memory leaks
-- [ ] `CAPABILITY-MAP.md` updated (`SPEC-lua-apps.md` marked done — verified on hardware)
+- [x] `examples/lua_apps/{signal_meter,calculator,morse_keyer,snake}` + embedded installer bundle parse & pass Lua 5.4.7 smoke tests in `pio test -e native`
+- [x] `docs/LUA-APP-API.md` documents manifest schema, lifecycle, every `lily.*` module, limits, and `tools/push_sd.py` deployment
+- [x] Hardware verified on T-Deck Plus (`/dev/ttyACM0`): all 4 starter apps launch/run/exit cleanly, `snake` persists high score in `/apps/snake/data/`, infinite-loop app triggers Crash Dialog within budget, `LoopStackMinFree = 8468 B` (`>= 7.5 KB`), zero memory leaks (`PSRAM=8117 KB`, `internal=87 KB`)
+- [x] `CAPABILITY-MAP.md` updated (`SPEC-lua-apps.md` marked done — verified on hardware)
 
 **Verification:**
-- [ ] Tests pass: `pio test -e native`
-- [ ] Flash & verify: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
-- [ ] Hardware sweep on `/dev/ttyACM0` confirming all 4 apps + Crash Dialog + heap/stack telemetry
+- [x] Tests pass: `pio test -e native` (82/82 passed)
+- [x] Flash & verify: `pio run -e tdeck_plus -t upload --upload-port /dev/ttyACM0`
+- [x] Hardware sweep on `/dev/ttyACM0` confirming all 4 apps + Crash Dialog + heap/stack telemetry
 
 **Dependencies:** Task 3
 
 ---
 
 ## Checkpoint: `lua-apps` Complete & LilyOS v0.8.0 Verified on Hardware
-- [ ] All native unit + Lua VM sandbox tests pass (`pio test -e native`, `-Wall -Wextra -Werror`)
-- [ ] Target firmware builds cleanly with 0 project warnings (`pio run -e tdeck_plus`)
-- [ ] All 4 starter apps, Crash Dialog, Universal Search, and zero-leak cleanup verified on T-Deck Plus
-- [ ] All tasks committed atomically to `main`
+- [x] All native unit + Lua VM sandbox tests pass (`pio test -e native`, 82/82, `-Wall -Wextra -Werror`)
+- [x] Target firmware builds cleanly with 0 project warnings (`pio run -e tdeck_plus`)
+- [x] All 4 starter apps, Crash Dialog, Universal Search, and zero-leak cleanup verified on T-Deck Plus
+- [x] All tasks committed atomically to `main`

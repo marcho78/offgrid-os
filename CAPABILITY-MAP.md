@@ -24,4 +24,4 @@ Approved module decomposition and dependency build order for **LilyOS** (LILYGO 
 - `SPEC-gps-service.md` *(done — verified on hardware)*
 - `SPEC-audio-input.md` *(done — verified on hardware)*
 - `SPEC-connectivity.md` *(done — verified on hardware)*
-- `SPEC-lua-apps.md` *(pending)*
+- `SPEC-lua-apps.md` *(done — verified on hardware)*

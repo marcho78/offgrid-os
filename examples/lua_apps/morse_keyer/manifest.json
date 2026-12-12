@@ -1,0 +1,12 @@
+{
+  "id": "morse_keyer",
+  "name": "Morse Keyer",
+  "version": "1.0.0",
+  "author": "LilyOS",
+  "description": "Text-to-Morse speaker keyer, WPM control & SOS/CQ",
+  "category": "radio",
+  "icon": "sound",
+  "entry": "main.lua",
+  "api": 1,
+  "permissions": ["audio"]
+}
