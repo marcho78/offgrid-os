@@ -631,7 +631,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
             <input class="input" style="flex:1;min-width:180px" id="nodeSearch" placeholder="Filter nodes by name, short tag, or !ID..." oninput="renderMeshNodes()">
             <select class="select" id="nodeProtoFilter" onchange="renderMeshNodes()">
-              <option value="all">All Protocols</option>
+              <option value="active">Active Network</option>
+              <option value="all">All Networks</option>
               <option value="1">MeshCore</option>
               <option value="0">Meshtastic</option>
             </select>
@@ -649,6 +650,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           <canvas class="map-canvas" id="mapCanvas"></canvas>
           <div class="map-tl">
             <div class="map-glass map-style-bar" id="mapStyleBar"></div>
+            <button class="map-glass map-pill" id="mapProtoBtn" style="cursor:pointer" onclick="toggleMapProtoFilter()" title="Toggle active network vs all networks">Active Net</button>
             <button class="map-glass map-pill" style="cursor:pointer" onclick="loadMapMeta(true)" title="Rescan SD /maps/">↻ SD</button>
           </div>
           <div class="map-tr">
@@ -1618,7 +1620,9 @@ function render(s){
   $('sideUnread').textContent=un>99?'99+':String(un);
   $('sideUnread').classList.toggle('show',un>0);
   $('mobUnread').classList.toggle('show',un>0);
-  if(s.mesh.revision&&s.mesh.revision!==meshRev){
+  const protoChanged=M&&(M.activeProtocol!==s.mesh.activeProtocol);
+  if((s.mesh.revision&&s.mesh.revision!==meshRev)||protoChanged){
+    if(protoChanged)selThread=null;
     if(activeTab==='mesh')loadMeshState(true);
     if(activeTab==='map')loadMapMeta(false);
   }else if(activeTab==='map'&&MAP.meta){
@@ -1744,8 +1748,11 @@ async function quickSwitch(prof){
   try{
     const r=await api('/api/v1/radio/switch',{profile:prof});
     radioDirty=false;
+    selThread=null;
     toast(`Switched → ${r.profileName} · ${(r.freqKhz/1000).toFixed(3)} MHz`,'ok');
     await pollStatus();
+    if(M||activeTab==='mesh')await loadMeshState(true);
+    if(activeTab==='map')mapDraw();
   }catch(e){toast(e.message,'err');}
 }
 async function sendMeshAction(kind){
@@ -2122,8 +2129,11 @@ async function loadMeshState(force=false){
 
 function renderMeshUi(){
   if(!M)return;
-  $('meshChCnt').textContent=M.channels.length?`(${M.channels.length})`:'';
-  $('meshNodeCnt').textContent=M.peers.length?`(${M.peers.length})`:'';
+  const ap=M.activeProtocol;
+  const apChs=M.channels.filter(c=>c.protocol===ap).length;
+  const apPeers=M.peers.filter(p=>p.protocol===ap).length;
+  $('meshChCnt').textContent=`(${apChs})`;
+  $('meshNodeCnt').textContent=`(${apPeers})`;
   renderChatThreads();
   renderActiveChat();
   renderMeshChannels();
@@ -2272,14 +2282,15 @@ async function sendChatMsg(){
 
 function renderMeshChannels(){
   const el=$('meshChanList');
-  if(!M.channels.length){el.innerHTML='<div class="row"><div class="row-sub">No channels configured</div></div>';}
+  const chs=M.channels.filter(c=>c.protocol===M.activeProtocol);
+  if(!chs.length){el.innerHTML=`<div class="row"><div class="row-sub">No ${protoName(M.activeProtocol)} channels configured</div></div>`;}
   else{
-    el.innerHTML=M.channels.map(c=>`
+    el.innerHTML=chs.map(c=>`
       <div class="row">
         <div class="row-info">
           <div class="row-title" style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
             <span>${esc(c.name)}</span>
-            <span class="tag ${c.protocol===M.activeProtocol?'accent':''}">${protoName(c.protocol)}</span>
+            <span class="tag accent">${protoName(c.protocol)}</span>
             ${c.isDefault?'<span class="tag ok">Default</span>':''}
             ${c.isHashtag?'<span class="tag">#hashtag</span>':''}
             ${c.unread?`<span class="tag accent num">${c.unread} unread</span>`:''}
@@ -2293,8 +2304,8 @@ function renderMeshChannels(){
       </div>`).join('');
   }
 
-  // Heard over the air hints
-  const hints=M.hints||[];
+  // Heard over the air hints (active protocol)
+  const hints=(M.hints||[]).filter(h=>h.protocol===M.activeProtocol);
   const named=hints.filter(h=>h.suggestedName);
   const priv=hints.filter(h=>!h.suggestedName);
   const hw=$('meshHintsWrap');
@@ -2361,8 +2372,10 @@ function renderMeshNodes(){
   if(!M)return;
   const q=($('nodeSearch').value||'').trim().toLowerCase();
   const pf=$('nodeProtoFilter').value;
+  const ap=M.activeProtocol;
   const filtered=M.peers.filter(p=>{
-    if(pf!=='all'&&String(p.protocol)!==pf)return false;
+    if(pf==='active'&&p.protocol!==ap)return false;
+    if(pf!=='all'&&pf!=='active'&&String(p.protocol)!==pf)return false;
     if(!q)return true;
     return (p.longName||'').toLowerCase().includes(q)||(p.shortName||'').toLowerCase().includes(q)||(p.nodeIdHex||'').toLowerCase().includes(q);
   }).sort((a,b)=>b.lastHeardSec-a.lastHeardSec);
@@ -2371,6 +2384,12 @@ function renderMeshNodes(){
   const reps=filtered.filter(p=>p.isRepeater);
   $('nodesPeopleHdr').textContent=`People & Rooms (${people.length})`;
   $('nodesRepHdr').textContent=`Repeaters & Relays (${reps.length})`;
+
+  const otherProto=ap===1?0:1;
+  const otherCnt=M.peers.filter(p=>p.protocol===otherProto).length;
+  const emptyPeopleHtml=(pf==='active'&&!filtered.length&&otherCnt>0)
+    ?`<div class="row"><div class="row-info"><div class="row-title">No ${protoName(ap)} nodes heard yet</div><div class="row-sub">${otherCnt} saved ${protoName(otherProto)} node${otherCnt===1?'':'s'} available on the other network</div></div><button class="btn btn-primary btn-sm" onclick="quickSwitch(${otherProto})">Switch to ${protoName(otherProto)}</button></div>`
+    :`<div class="row"><div class="row-sub">No ${pf==='active'?protoName(ap)+' ':''}people or room servers heard yet</div></div>`;
 
   const renderPeerRow=(p,canDm)=>`
     <div class="row">
@@ -2389,8 +2408,8 @@ function renderMeshNodes(){
       </div>
     </div>`;
 
-  $('nodesPeopleList').innerHTML=people.length?people.map(p=>renderPeerRow(p,true)).join(''):'<div class="row"><div class="row-sub">No people or room servers heard yet</div></div>';
-  $('nodesRepList').innerHTML=reps.length?reps.map(p=>renderPeerRow(p,false)).join(''):'<div class="row"><div class="row-sub">No repeaters or relays heard yet</div></div>';
+  $('nodesPeopleList').innerHTML=people.length?people.map(p=>renderPeerRow(p,true)).join(''):emptyPeopleHtml;
+  $('nodesRepList').innerHTML=reps.length?reps.map(p=>renderPeerRow(p,false)).join(''):`<div class="row"><div class="row-sub">No ${pf==='active'?protoName(ap)+' ':''}repeaters or relays heard yet</div></div>`;
 }
 
 // ============================================================================
@@ -2398,10 +2417,16 @@ function renderMeshNodes(){
 // ============================================================================
 const MAP={
   inited:false, meta:null, style:'dark', lat:34.0522, lon:-118.2437, zoom:11,
-  minZ:3, maxZ:17, centeredOnce:false, selectedPeer:null,
+  minZ:3, maxZ:17, centeredOnce:false, selectedPeer:null, showAllProtos:false,
   cache:new Map(), queue:[], inflight:0, maxInflight:3,
   pinHits:[], w:0, h:0, dpr:1
 };
+function toggleMapProtoFilter(){
+  MAP.showAllProtos=!MAP.showAllProtos;
+  $('mapProtoBtn').textContent=MAP.showAllProtos?'All Nets':'Active Net';
+  closeMapPop();
+  mapDraw();
+}
 
 function latLonToWorld(lat,lon,z){
   const clamped=Math.max(-85.05112878,Math.min(85.05112878,lat));
@@ -2698,30 +2723,30 @@ function mapDraw(){
     ctx.stroke();
   }
 
-  // Mesh Peer Pins
+  // Mesh Peer Pins (filtered to active protocol by default, matching T-Deck!)
   MAP.pinHits=[];
-  if(MAP.meta&&MAP.meta.peers){
-    MAP.meta.peers.forEach(p=>{
-      const pt=toScreen(p.lat,p.lon);
-      if(pt.x<-40||pt.x>MAP.w+40||pt.y<-40||pt.y>MAP.h+40)return;
-      MAP.pinHits.push({x:pt.x,y:pt.y,peer:p});
-      const sel=MAP.selectedPeer&&MAP.selectedPeer.nodeId===p.nodeId;
-      const col=p.isRepeater?'#F59E0B':'#10B981';
-      ctx.beginPath();ctx.arc(pt.x,pt.y,sel?13:9,0,Math.PI*2);
-      ctx.fillStyle=p.isRepeater?'rgba(245,158,11,0.22)':'rgba(16,185,129,0.24)';ctx.fill();
-      ctx.beginPath();ctx.arc(pt.x,pt.y,sel?7:5.5,0,Math.PI*2);
-      ctx.fillStyle=col;ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#090E18';ctx.stroke();
+  const curProto=(S&&S.mesh)?S.mesh.activeProtocol:(M?M.activeProtocol:0);
+  const visPeers=(MAP.meta&&MAP.meta.peers)?MAP.meta.peers.filter(p=>MAP.showAllProtos||p.protocol===curProto):[];
+  visPeers.forEach(p=>{
+    const pt=toScreen(p.lat,p.lon);
+    if(pt.x<-40||pt.x>MAP.w+40||pt.y<-40||pt.y>MAP.h+40)return;
+    MAP.pinHits.push({x:pt.x,y:pt.y,peer:p});
+    const sel=MAP.selectedPeer&&MAP.selectedPeer.nodeId===p.nodeId;
+    const col=p.isRepeater?'#F59E0B':'#10B981';
+    ctx.beginPath();ctx.arc(pt.x,pt.y,sel?13:9,0,Math.PI*2);
+    ctx.fillStyle=p.isRepeater?'rgba(245,158,11,0.22)':'rgba(16,185,129,0.24)';ctx.fill();
+    ctx.beginPath();ctx.arc(pt.x,pt.y,sel?7:5.5,0,Math.PI*2);
+    ctx.fillStyle=col;ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#090E18';ctx.stroke();
 
-      const lbl=p.shortName||p.longName||p.nodeIdHex;
-      ctx.font='600 11px -apple-system,BlinkMacSystemFont,sans-serif';
-      const tw=ctx.measureText(lbl).width;
-      const bx=pt.x-tw/2-6, by=pt.y-28;
-      ctx.fillStyle='rgba(15,23,42,0.88)';
-      ctx.beginPath();ctx.roundRect(bx,by,tw+12,18,6);ctx.fill();
-      ctx.strokeStyle=sel?'#38BDF8':'rgba(148,163,184,0.35)';ctx.lineWidth=1;ctx.stroke();
-      ctx.fillStyle='#F8FAFC';ctx.fillText(lbl,bx+6,by+12.5);
-    });
-  }
+    const lbl=p.shortName||p.longName||p.nodeIdHex;
+    ctx.font='600 11px -apple-system,BlinkMacSystemFont,sans-serif';
+    const tw=ctx.measureText(lbl).width;
+    const bx=pt.x-tw/2-6, by=pt.y-28;
+    ctx.fillStyle='rgba(15,23,42,0.88)';
+    ctx.beginPath();ctx.roundRect(bx,by,tw+12,18,6);ctx.fill();
+    ctx.strokeStyle=sel?'#38BDF8':'rgba(148,163,184,0.35)';ctx.lineWidth=1;ctx.stroke();
+    ctx.fillStyle='#F8FAFC';ctx.fillText(lbl,bx+6,by+12.5);
+  });
 
   // My GPS Location Dot
   if(MAP.meta&&MAP.meta.gps&&MAP.meta.gps.hasFix){
@@ -2732,10 +2757,10 @@ function mapDraw(){
     ctx.fillStyle='#38BDF8';ctx.fill();ctx.lineWidth=2.5;ctx.strokeStyle='#FFFFFF';ctx.stroke();
   }
 
-  const peerCnt=(MAP.meta&&MAP.meta.peers)?MAP.meta.peers.length:0;
+  const peerCnt=visPeers.length;
   const st=MAP.meta&&MAP.meta.styles?MAP.meta.styles.find(s=>s.id===MAP.style):null;
   const zInfo=st&&st.maxZ?`Z${z} (SD ${st.minZ}–${st.maxZ})`:`Z${z}`;
-  $('mapHud').textContent=`${MAP.lat.toFixed(4)}°, ${MAP.lon.toFixed(4)}° · ${zInfo} · ${peerCnt} peer${peerCnt===1?'':'s'} on map${drawnTiles===0&&hasStyles?' · Press SD to jump to tiles':''}`;
+  $('mapHud').textContent=`${MAP.lat.toFixed(4)}°, ${MAP.lon.toFixed(4)}° · ${zInfo} · ${peerCnt} ${MAP.showAllProtos?'':protoName(curProto)+' '}peer${peerCnt===1?'':'s'}${drawnTiles===0&&hasStyles?' · Press SD to jump to tiles':''}`;
 }
 
 function openMapPop(p){
