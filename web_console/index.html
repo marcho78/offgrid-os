@@ -55,6 +55,13 @@ button,input,select{font-family:inherit;color:inherit}
 .nav-btn:hover{background:var(--card-2);color:var(--text)}
 .nav-btn.active{background:var(--accent-bg);color:var(--accent);font-weight:600}
 .nav-btn svg{width:19px;height:19px;flex:0 0 19px;stroke-width:1.9}
+.nav-badge{margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--accent);color:var(--accent-ink);font-size:11px;font-weight:700;display:none;align-items:center;justify-content:center}
+.nav-badge.show{display:inline-flex}
+.mob-badge{position:absolute;top:2px;right:12px;width:8px;height:8px;border-radius:50%;background:var(--accent);display:none}
+.mob-badge.show{display:block}
+.mob-subnav{display:none;gap:6px;margin-bottom:14px;padding:4px;background:var(--card);border:1px solid var(--border);border-radius:12px;overflow-x:auto}
+.mob-subnav button{flex:1;white-space:nowrap;border:0;background:transparent;color:var(--text-2);font-size:13px;font-weight:600;padding:8px 10px;border-radius:9px;cursor:pointer}
+.mob-subnav button.active{background:var(--accent);color:var(--accent-ink)}
 .side-foot{border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:8px}
 .conn-pill{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;background:var(--card);border:1px solid var(--border);font-size:12.5px}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:0 0 8px}
@@ -194,9 +201,65 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 .mirror-type{display:flex;gap:8px;width:100%;max-width:672px}
 .bezel:fullscreen{max-width:none;border-radius:0;display:flex;flex-direction:column;justify-content:center;background:#05080F}
 .bezel:fullscreen .mirror-canvas-wrap{max-height:calc(100vh - 64px);max-width:calc((100vh - 64px) * 4 / 3);margin:0 auto}
+.tabbar-btn{position:relative}
 .tabbar-btn svg{width:20px;height:20px;stroke-width:1.95}
 .tabbar-btn.active{color:var(--accent)}
 .tabbar-btn.active .pill-ic{background:var(--accent-bg)}
+
+/* Phase 2: Mesh Chat, Channels, Nodes */
+.mesh-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.mesh-sub{display:none}
+.mesh-sub.active{display:block}
+.chat-shell{display:grid;grid-template-columns:270px minmax(0,1fr);gap:14px;height:calc(100dvh - 220px);min-height:460px}
+.chat-side{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--border);border-radius:var(--r-lg);overflow:hidden}
+.chat-side-hdr{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--border);gap:8px}
+.chat-threads{flex:1;overflow-y:auto;padding:6px}
+.thread-sec{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3);padding:8px 10px 4px}
+.thread-item{width:100%;display:flex;align-items:center;gap:10px;padding:9px 10px;border:0;border-radius:11px;background:transparent;color:var(--text);text-align:left;cursor:pointer;transition:background .12s}
+.thread-item:hover{background:var(--card-2)}
+.thread-item.active{background:var(--accent-bg)}
+.thread-av{width:34px;height:34px;border-radius:10px;flex:0 0 34px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;background:var(--card-2);color:var(--accent);border:1px solid var(--border)}
+.thread-item.active .thread-av{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.thread-body{flex:1;min-width:0}
+.thread-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.thread-name{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.thread-prev{font-size:12px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.chat-main{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--border);border-radius:var(--r-lg);overflow:hidden;min-width:0}
+.chat-hdr{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 16px;border-bottom:1px solid var(--border);background:var(--bg-elev)}
+.chat-back{display:none}
+.chat-msgs{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:10px;background:var(--bg)}
+.msg-row{display:flex;flex-direction:column;max-width:78%;gap:3px}
+.msg-row.out{align-self:flex-end;align-items:flex-end}
+.msg-row.in{align-self:flex-start;align-items:flex-start}
+.msg-sender{font-size:11.5px;font-weight:600;color:var(--text-2);padding:0 6px}
+.msg-bub{padding:9px 13px;border-radius:16px;font-size:14.5px;line-height:1.4;word-break:break-word;white-space:pre-wrap}
+.msg-row.out .msg-bub{background:var(--accent);color:var(--accent-ink);border-bottom-right-radius:5px}
+.msg-row.in .msg-bub{background:var(--card);border:1px solid var(--border);color:var(--text);border-bottom-left-radius:5px}
+.msg-meta{font-size:11px;color:var(--text-3);padding:0 6px;display:flex;gap:6px;align-items:center}
+.chat-compose{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--border);background:var(--bg-elev)}
+.chat-compose .input{flex:1;min-width:0}
+.chat-empty{margin:auto;text-align:center;color:var(--text-2);padding:24px;max-width:300px}
+
+/* Phase 2: Off-Grid Slippy Tile Map */
+.map-stage{position:relative;width:100%;height:calc(100dvh - 188px);min-height:450px;border-radius:var(--r-lg);overflow:hidden;border:1px solid var(--border-strong);background:#090E18;touch-action:none;user-select:none;-webkit-user-select:none;box-shadow:var(--shadow)}
+.map-canvas{width:100%;height:100%;display:block;cursor:grab}
+.map-canvas:active{cursor:grabbing}
+.map-tl{position:absolute;top:12px;left:12px;z-index:5;display:flex;align-items:center;gap:6px;flex-wrap:wrap;max-width:calc(100% - 140px)}
+.map-tr{position:absolute;top:12px;right:12px;z-index:5;display:flex;align-items:center;gap:6px}
+.map-ctrl{position:absolute;right:12px;top:50%;transform:translateY(-50%);z-index:5;display:flex;flex-direction:column;gap:6px}
+.map-glass{background:rgba(15,23,42,.82);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(148,163,184,.24);color:#F8FAFC;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.35)}
+.map-btn{width:38px;height:38px;display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:700;cursor:pointer;border:1px solid rgba(148,163,184,.24);background:rgba(15,23,42,.82);color:#F8FAFC;border-radius:11px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.map-btn:hover{border-color:var(--accent);color:var(--accent)}
+.map-pill{padding:5px 10px;font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:6px}
+.map-style-bar{display:inline-flex;padding:3px;gap:2px}
+.map-style-btn{border:0;background:transparent;color:#CBD5E1;font-size:12px;font-weight:600;padding:5px 10px;border-radius:9px;cursor:pointer}
+.map-style-btn.active{background:var(--accent);color:var(--accent-ink)}
+.map-bl{position:absolute;left:12px;bottom:12px;z-index:5;padding:6px 11px;font-size:12px;color:#CBD5E1;display:flex;align-items:center;gap:8px}
+.map-pop{position:absolute;left:12px;bottom:52px;z-index:6;width:min(310px,calc(100% - 24px));padding:13px 14px;display:none}
+.map-pop.show{display:block}
+.map-pop-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:6px}
+.map-pop-title{font-size:15px;font-weight:700;color:#F8FAFC}
+.map-pop-sub{font-size:12px;color:#94A3B8;margin-top:2px}
 
 /* Modal / Bottom Sheet */
 .modal-bg{position:fixed;inset:0;z-index:50;background:rgba(2,6,23,.62);backdrop-filter:blur(6px);display:none;align-items:center;justify-content:center;padding:16px}
@@ -235,6 +298,12 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
   .bento-4{grid-template-columns:repeat(2,minmax(0,1fr))}
   .hero-freq{font-size:26px}
   .tabbar{display:grid}
+  .mob-subnav.show{display:flex}
+  .chat-shell{grid-template-columns:1fr;height:calc(100dvh - 235px);min-height:420px}
+  .chat-shell.in-thread .chat-side{display:none}
+  .chat-shell:not(.in-thread) .chat-main{display:none}
+  .chat-back{display:inline-flex}
+  .map-stage{height:calc(100dvh - 178px);min-height:400px}
   .save-dock{bottom:calc(72px + var(--sab))}
   .toast{bottom:calc(78px + var(--sab))}
   .modal-bg{align-items:flex-end;padding:0}
@@ -267,6 +336,15 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
       <button class="nav-btn active" data-tab="overview">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
         Overview
+      </button>
+      <button class="nav-btn" data-tab="mesh">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        Mesh &amp; Chat
+        <span class="nav-badge num" id="sideUnread">0</span>
+      </button>
+      <button class="nav-btn" data-tab="map">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+        Off-Grid Map
       </button>
       <button class="nav-btn" data-tab="mirror">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>
@@ -319,6 +397,13 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
     </header>
 
     <main class="content">
+      <!-- Mobile-only sub-navigation for Device tabs (Radio / Network / Settings) -->
+      <div class="mob-subnav" id="mobDeviceSub" role="tablist" aria-label="Device configuration sections">
+        <button data-devtab="radio" onclick="setTab('radio')">Radio &amp; RF</button>
+        <button data-devtab="network" onclick="setTab('network')">Connectivity</button>
+        <button data-devtab="settings" onclick="setTab('settings')">Settings</button>
+      </div>
+
       <!-- TAB 1: OVERVIEW -->
       <section class="tab-pane active" id="tab-overview">
         <div class="card-hero">
@@ -329,7 +414,9 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
               <div class="hero-meta" id="ovChips"></div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button class="btn btn-sm" onclick="setTab('mirror')">Mirror Screen</button>
+              <button class="btn btn-sm" onclick="setTab('mesh')">Messages</button>
+              <button class="btn btn-sm" onclick="setTab('map')">Map</button>
+              <button class="btn btn-sm" onclick="setTab('mirror')">Mirror</button>
               <button class="btn btn-primary btn-sm" onclick="sendMeshAction('announce')">Announce</button>
               <button class="btn btn-sm" onclick="sendMeshAction('ping')">LoRa Ping</button>
             </div>
@@ -414,6 +501,150 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <div class="row-info"><div class="row-title">Reboot T-Deck Plus</div><div class="row-sub">Clean restart preserving all NVS settings</div></div>
             <button class="btn btn-sm btn-danger" onclick="confirmReboot()">Reboot</button>
           </div>
+        </div>
+      </section>
+
+      <!-- TAB 1.2: MESH MESSAGES, CHANNELS & NODES -->
+      <section class="tab-pane" id="tab-mesh">
+        <div class="mesh-bar">
+          <div class="seg-bar" id="meshSubSeg" role="tablist">
+            <button class="seg-opt active" data-msub="chat" onclick="setMeshSub('chat')">Messages</button>
+            <button class="seg-opt" data-msub="channels" onclick="setMeshSub('channels')">Channels <span class="num" id="meshChCnt"></span></button>
+            <button class="seg-opt" data-msub="nodes" onclick="setMeshSub('nodes')">Nodes <span class="num" id="meshNodeCnt"></span></button>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button class="btn btn-sm" onclick="loadMeshState(true)">Refresh</button>
+            <button class="btn btn-primary btn-sm" onclick="meshChannelAction({action:'announce'})">Announce Node</button>
+          </div>
+        </div>
+
+        <!-- Sub-tab: Messages -->
+        <div class="mesh-sub active" id="msub-chat">
+          <div class="chat-shell" id="chatShell">
+            <div class="chat-side">
+              <div class="chat-side-hdr">
+                <span style="font-size:13px;font-weight:700">Conversations</span>
+                <select class="select" id="chatProtoFilter" style="height:30px;font-size:12px" onchange="renderMeshUi()">
+                  <option value="active">Active Network</option>
+                  <option value="all">All Networks</option>
+                </select>
+              </div>
+              <div class="chat-threads" id="chatThreads"></div>
+            </div>
+            <div class="chat-main">
+              <div class="chat-hdr">
+                <div style="display:flex;align-items:center;gap:8px;min-width:0">
+                  <button class="btn btn-sm chat-back" onclick="$('chatShell').classList.remove('in-thread')">← Back</button>
+                  <div style="min-width:0">
+                    <div class="row-title" id="chatTitle" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Select a conversation</div>
+                    <div class="row-sub num" id="chatSub">Choose a channel or node to begin messaging</div>
+                  </div>
+                </div>
+                <span class="tag accent" id="chatProtoTag" style="display:none">MeshCore</span>
+              </div>
+              <div class="chat-msgs" id="chatMsgs">
+                <div class="chat-empty">Select a channel or peer on the left to read and send off-grid LoRa messages.</div>
+              </div>
+              <div class="chat-compose">
+                <input class="input" id="chatInput" maxlength="170" placeholder="Type LoRa message..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChatMsg();}">
+                <span class="row-sub num" id="chatCharCnt" style="min-width:32px;text-align:right">0</span>
+                <button class="btn btn-primary" id="chatSendBtn" onclick="sendChatMsg()">Send</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub-tab: Channels -->
+        <div class="mesh-sub" id="msub-channels">
+          <div class="sec-label">Active Channels</div>
+          <div class="group" id="meshChanList"></div>
+
+          <div id="meshHintsWrap" style="display:none">
+            <div class="sec-label" style="display:flex;justify-content:space-between;align-items:center">
+              <span>Heard Over the Air</span>
+              <button class="btn btn-sm btn-ghost" onclick="meshChannelAction({action:'clearHints'})">Clear</button>
+            </div>
+            <div class="group" id="meshHintsList"></div>
+          </div>
+
+          <div class="sec-label">Join or Add Channel</div>
+          <div class="group">
+            <div class="row">
+              <div class="row-info"><div class="row-title">Network Protocol</div><div class="row-sub">Select MeshCore or Meshtastic</div></div>
+              <div class="seg-bar" id="addChProtoSeg">
+                <button class="seg-opt active" data-cp="1" onclick="setAddChProto(1)">MeshCore</button>
+                <button class="seg-opt" data-cp="0" onclick="setAddChProto(0)">Meshtastic</button>
+              </div>
+            </div>
+            <div class="row" id="addChMcModeRow">
+              <div class="row-info"><div class="row-title">MeshCore Channel Type</div><div class="row-sub">#hashtag derives a shared room key automatically</div></div>
+              <div class="seg-bar" id="addChModeSeg">
+                <button class="seg-opt active" data-cm="1" onclick="setAddChMode(true)">#hashtag Room</button>
+                <button class="seg-opt" data-cm="0" onclick="setAddChMode(false)">Custom PSK</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-info"><div class="row-title">Channel Name</div><div class="row-sub" id="addChNameSub">e.g. #socal, #emergency, #mesh</div></div>
+              <input class="input" style="width:210px" id="addChName" maxlength="23" placeholder="#socal">
+            </div>
+            <div class="row" id="addChKeyRow" style="display:none">
+              <div class="row-info"><div class="row-title">Pre-Shared Key (PSK)</div><div class="row-sub" id="addChKeySub">Base64 or Hex key (blank = default AQ==)</div></div>
+              <input class="input mono" style="width:240px" id="addChKey" maxlength="88" placeholder="Base64 or 32/64-char Hex">
+            </div>
+            <div class="row">
+              <div class="row-info"><div class="row-sub">Saved persistently in LittleFS and synced to T-Deck &amp; companion apps</div></div>
+              <button class="btn btn-primary" onclick="submitAddChannel()">Join Channel</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub-tab: Nodes -->
+        <div class="mesh-sub" id="msub-nodes">
+          <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+            <input class="input" style="flex:1;min-width:180px" id="nodeSearch" placeholder="Filter nodes by name, short tag, or !ID..." oninput="renderMeshNodes()">
+            <select class="select" id="nodeProtoFilter" onchange="renderMeshNodes()">
+              <option value="all">All Protocols</option>
+              <option value="1">MeshCore</option>
+              <option value="0">Meshtastic</option>
+            </select>
+          </div>
+          <div class="sec-label" id="nodesPeopleHdr">People &amp; Rooms (DM)</div>
+          <div class="group" id="nodesPeopleList"></div>
+          <div class="sec-label" id="nodesRepHdr">Repeaters &amp; Relays</div>
+          <div class="group" id="nodesRepList"></div>
+        </div>
+      </section>
+
+      <!-- TAB 1.3: OFF-GRID INTERACTIVE SD TILE MAP -->
+      <section class="tab-pane" id="tab-map">
+        <div class="map-stage" id="mapStage">
+          <canvas class="map-canvas" id="mapCanvas"></canvas>
+          <div class="map-tl">
+            <div class="map-glass map-style-bar" id="mapStyleBar"></div>
+            <button class="map-glass map-pill" style="cursor:pointer" onclick="loadMapMeta(true)" title="Rescan SD /maps/">↻ SD</button>
+          </div>
+          <div class="map-tr">
+            <div class="map-glass map-pill" id="mapGpsPill"><span class="dot warn" id="mapGpsDot"></span><span id="mapGpsTxt" class="num">Searching GPS</span></div>
+            <button class="map-glass map-pill" style="cursor:pointer" onclick="broadcastMapPos()">Send Fix</button>
+          </div>
+          <div class="map-ctrl">
+            <button class="map-btn" onclick="mapZoomBy(1)" title="Zoom in">+</button>
+            <button class="map-btn" onclick="mapZoomBy(-1)" title="Zoom out">−</button>
+            <button class="map-btn" onclick="mapCenterGps()" title="Center on GPS fix" style="font-size:15px">◎</button>
+            <button class="map-btn" onclick="mapFitTiles()" title="Jump to SD map region" style="font-size:13px">SD</button>
+          </div>
+          <div class="map-glass map-pop" id="mapPop">
+            <div class="map-pop-top">
+              <div>
+                <div class="map-pop-title" id="mpTitle">Node</div>
+                <div class="map-pop-sub num" id="mpSub">Details</div>
+              </div>
+              <button class="btn btn-sm btn-ghost" style="min-height:26px;padding:0 8px;color:#CBD5E1" onclick="closeMapPop()">✕</button>
+            </div>
+            <div class="map-pop-sub num" id="mpStats" style="margin-bottom:10px"></div>
+            <div style="display:flex;gap:8px" id="mpActions"></div>
+          </div>
+          <div class="map-glass map-bl num" id="mapHud">Loading offline SD map...</div>
         </div>
       </section>
 
@@ -881,7 +1112,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
         <div class="group">
           <div class="row">
             <div class="row-info"><div class="row-title">Off Grid OS v0.8.0</div><div class="row-sub">Built by Devsec AI · LILYGO T-Deck Plus (ESP32-S3)</div></div>
-            <span class="tag accent">Phase 1 Console</span>
+            <span class="tag accent">Phase 2 Console</span>
           </div>
           <div class="row">
             <div class="row-info"><div class="row-title">X · @devsec_ai</div><div class="row-sub">https://x.com/devsec_ai</div></div>
@@ -897,27 +1128,28 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
   </div>
 </div>
 
-<!-- Native-App Style Mobile Bottom Tab Bar -->
+<!-- Native-App Style Mobile Bottom Tab Bar (5 crisp native slots) -->
 <nav class="tabbar" id="mobNav" aria-label="Mobile navigation">
   <button class="tabbar-btn active" data-tab="overview">
     <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg></span>
     Home
   </button>
+  <button class="tabbar-btn" data-tab="mesh">
+    <span class="mob-badge" id="mobUnread"></span>
+    <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
+    Mesh
+  </button>
+  <button class="tabbar-btn" data-tab="map">
+    <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg></span>
+    Map
+  </button>
   <button class="tabbar-btn" data-tab="mirror">
     <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg></span>
     Mirror
   </button>
-  <button class="tabbar-btn" data-tab="radio">
-    <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.4M19.1 4.9c3.9 3.9 3.9 10.3 0 14.2M16.2 7.8c2.3 2.3 2.3 6.1 0 8.4"/><circle cx="12" cy="12" r="2"/></svg></span>
-    Radio
-  </button>
-  <button class="tabbar-btn" data-tab="network">
-    <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span>
-    Network
-  </button>
-  <button class="tabbar-btn" data-tab="settings">
+  <button class="tabbar-btn" data-tab="device">
     <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg></span>
-    Settings
+    Device
   </button>
 </nav>
 
@@ -956,8 +1188,9 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 
 <script>
 const $=id=>document.getElementById(id);
-let S=null, META=null, activeTab='overview', radioDirty=false, radioStagedProf=1, gpsMask=15, wifiTargetSsid='', pinBuf='', authTok=sessionStorage.getItem('og_tok')||'';
-const TAB_TITLES={overview:'Overview',mirror:'Screen Mirror',radio:'Radio & RF',network:'Connectivity',settings:'Settings'};
+let S=null, META=null, M=null, meshRev=0, meshSub='chat', selThread=null, addChProto=1, addChHashtag=true, lastDeviceTab='settings', activeTab='overview', radioDirty=false, radioStagedProf=1, gpsMask=15, wifiTargetSsid='', pinBuf='', authTok=sessionStorage.getItem('og_tok')||'';
+const TAB_TITLES={overview:'Overview',mesh:'Mesh & Chat',map:'Off-Grid Map',mirror:'Screen Mirror',radio:'Radio & RF',network:'Connectivity',settings:'Settings'};
+const DEV_TABS=['radio','network','settings'];
 let mirEnabled=true, mirSeq=0, mirLoopRunning=false, mirTimer=null, mirKbArmed=false, mirFrames=0, mirFpsTs=performance.now(), mirFps=0, mirLastBytes=0;
 
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -982,10 +1215,18 @@ applyTheme(localStorage.getItem('og_theme')||'dark');
 
 // Navigation
 function setTab(tab){
+  if(tab==='device')tab=lastDeviceTab||'settings';
+  if(DEV_TABS.includes(tab))lastDeviceTab=tab;
   activeTab=tab;
   $('pageTitle').textContent=TAB_TITLES[tab]||'Overview';
   document.querySelectorAll('.tab-pane').forEach(p=>p.classList.toggle('active',p.id==='tab-'+tab));
-  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
+  document.querySelectorAll('#sideNav [data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
+  const isDev=DEV_TABS.includes(tab);
+  document.querySelectorAll('#mobNav [data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===(isDev?'device':tab)));
+  $('mobDeviceSub').classList.toggle('show',isDev);
+  document.querySelectorAll('#mobDeviceSub [data-devtab]').forEach(b=>b.classList.toggle('active',b.dataset.devtab===tab));
+  if(tab==='mesh')loadMeshState(false);
+  if(tab==='map'){initMapView();loadMapMeta(false);}
   if(tab==='radio')loadPackets();
   if(tab==='network')loadWifiScan();
   if(tab==='mirror'){startMirrorLoop(true);}else{stopMirrorLoop();setKbArmed(false);}
@@ -1194,6 +1435,20 @@ function render(s){
   $('gpsImp').checked=!!g.config.imperialUnits;
   $('gpsClk').checked=!!g.config.syncClockFromGps;
   $('gpsTz').value=String(g.config.tzOffsetMinutes);
+
+  // Live Unread Badges + Change-Driven Mesh / Map Sync
+  const un=s.mesh.unread||0;
+  $('sideUnread').textContent=un>99?'99+':String(un);
+  $('sideUnread').classList.toggle('show',un>0);
+  $('mobUnread').classList.toggle('show',un>0);
+  if(s.mesh.revision&&s.mesh.revision!==meshRev){
+    if(activeTab==='mesh')loadMeshState(true);
+    if(activeTab==='map')loadMapMeta(false);
+  }else if(activeTab==='map'&&MAP.meta){
+    MAP.meta.gps=Object.assign({},MAP.meta.gps,{hasFix:g.hasFix,lat:g.lat,lon:g.lon,altM:g.altM,satsUsed:g.satsUsed,satCount:g.satsInView,fixMode:g.fixMode,enabled:g.enabled});
+    updateMapGpsPill();
+    mapDraw();
+  }
 }
 
 // Radio Form Helpers
@@ -1617,6 +1872,725 @@ async function sysAction(action){
   catch(e){toast(e.message,'err');}
 }
 function confirmReboot(){if(confirm('Reboot Off Grid OS now?'))sysAction('reboot');}
+
+// ============================================================================
+// Phase 2: Mesh Messages, Channels & Nodes
+// ============================================================================
+function fmtTs(sec){
+  if(!sec)return '';
+  if(sec>1700000000){
+    const d=new Date(sec*1000);
+    return d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+  }
+  const up=(S&&S.device)?S.device.uptimeSec:0;
+  const age=Math.max(0,up-sec);
+  if(age<60)return age+'s ago';
+  if(age<3600)return Math.floor(age/60)+'m ago';
+  return Math.floor(age/3600)+'h ago';
+}
+function fmtAgo(sec){
+  if(!sec)return 'Never';
+  const nowSec=(sec>1700000000)?Math.floor(Date.now()/1000):((S&&S.device)?S.device.uptimeSec:0);
+  const age=Math.max(0,nowSec-sec);
+  if(age<60)return age+'s ago';
+  if(age<3600)return Math.floor(age/60)+'m ago';
+  if(age<86400)return Math.floor(age/3600)+'h ago';
+  return Math.floor(age/86400)+'d ago';
+}
+function protoName(p){return p===1?'MeshCore':'Meshtastic';}
+
+function setMeshSub(sub){
+  meshSub=sub;
+  document.querySelectorAll('#meshSubSeg .seg-opt').forEach(b=>b.classList.toggle('active',b.dataset.msub===sub));
+  document.querySelectorAll('.mesh-sub').forEach(el=>el.classList.toggle('active',el.id==='msub-'+sub));
+  if(!M)loadMeshState(true);
+}
+function setAddChProto(p){
+  addChProto=p;
+  document.querySelectorAll('#addChProtoSeg .seg-opt').forEach(b=>b.classList.toggle('active',+b.dataset.cp===p));
+  $('addChMcModeRow').style.display=(p===1)?'flex':'none';
+  if(p===1){
+    $('addChKeyRow').style.display=addChHashtag?'none':'flex';
+    $('addChNameSub').textContent=addChHashtag?'e.g. #socal, #emergency, #mesh':'Custom MeshCore channel name';
+    $('addChName').placeholder=addChHashtag?'#socal':'MyPrivateRoom';
+    $('addChKeySub').textContent='16-byte PSK (Base64 or 32-char Hex)';
+  }else{
+    $('addChKeyRow').style.display='flex';
+    $('addChNameSub').textContent='Meshtastic channel name (e.g. LongTurbo, TeamAlpha)';
+    $('addChName').placeholder='TeamAlpha';
+    $('addChKeySub').textContent='Base64 or Hex PSK (leave blank for default public AQ==)';
+  }
+}
+function setAddChMode(isTag){
+  addChHashtag=!!isTag;
+  document.querySelectorAll('#addChModeSeg .seg-opt').forEach(b=>b.classList.toggle('active',(b.dataset.cm==='1')===addChHashtag));
+  setAddChProto(1);
+}
+
+$('chatInput').addEventListener('input',()=>{$('chatCharCnt').textContent=String($('chatInput').value.length);});
+
+async function loadMeshState(force=false){
+  if(!force&&M&&S&&S.mesh.revision===meshRev){renderMeshUi();return;}
+  try{
+    M=await api('/api/v1/mesh/state');
+    meshRev=M.revision||0;
+    if(!selThread&&M.channels&&M.channels.length){
+      const def=M.channels.find(c=>c.protocol===M.activeProtocol)||M.channels[0];
+      selThread={protocol:def.protocol,isChannel:true,channelId:def.id,peerNodeId:0};
+    }
+    setAddChProto(M.activeProtocol);
+    renderMeshUi();
+  }catch(e){if(e.message!=='PIN required')toast(e.message,'err');}
+}
+
+function renderMeshUi(){
+  if(!M)return;
+  $('meshChCnt').textContent=M.channels.length?`(${M.channels.length})`:'';
+  $('meshNodeCnt').textContent=M.peers.length?`(${M.peers.length})`:'';
+  renderChatThreads();
+  renderActiveChat();
+  renderMeshChannels();
+  renderMeshNodes();
+}
+
+function renderChatThreads(){
+  const filter=$('chatProtoFilter').value;
+  const ap=M.activeProtocol;
+  const chs=M.channels.filter(c=>filter==='all'||c.protocol===ap);
+  const dms=M.peers.filter(p=>(filter==='all'||p.protocol===ap)&&(!p.isRepeater||p.unread>0||p.lastPreview))
+    .sort((a,b)=>(b.unread-a.unread)||(b.lastHeardSec-a.lastHeardSec));
+
+  let html='<div class="thread-sec">Channels</div>';
+  if(!chs.length)html+='<div class="row-sub" style="padding:8px 12px">No channels for this network</div>';
+  chs.forEach(c=>{
+    const act=selThread&&selThread.isChannel&&selThread.channelId===c.id&&selThread.protocol===c.protocol;
+    const av=(c.name||'#').replace(/^#/,'').slice(0,2).toUpperCase();
+    html+=`<button class="thread-item ${act?'active':''}" onclick="selectThread(${c.protocol},true,${c.id},0,true)">
+      <div class="thread-av">#${esc(av.slice(0,1))}</div>
+      <div class="thread-body">
+        <div class="thread-top">
+          <span class="thread-name">${esc(c.name)}</span>
+          ${c.unread?`<span class="tag accent num">${c.unread}</span>`:`<span class="row-sub">${c.protocol===1?'MC':'MT'}</span>`}
+        </div>
+        <div class="thread-prev">${esc(c.lastPreview||('Hash 0x'+c.hash.toString(16).toUpperCase().padStart(2,'0')))}</div>
+      </div>
+    </button>`;
+  });
+
+  html+='<div class="thread-sec">Direct Messages</div>';
+  if(!dms.length)html+='<div class="row-sub" style="padding:8px 12px">No people heard yet</div>';
+  dms.forEach(p=>{
+    const act=selThread&&!selThread.isChannel&&selThread.peerNodeId===p.nodeId&&selThread.protocol===p.protocol;
+    const nm=p.longName||p.shortName||p.nodeIdHex;
+    const av=(p.shortName||nm).slice(0,2).toUpperCase();
+    html+=`<button class="thread-item ${act?'active':''}" onclick="selectThread(${p.protocol},false,0,${p.nodeId},true)">
+      <div class="thread-av">${esc(av)}</div>
+      <div class="thread-body">
+        <div class="thread-top">
+          <span class="thread-name">${esc(nm)}</span>
+          ${p.unread?`<span class="tag accent num">${p.unread}</span>`:`<span class="row-sub">${fmtAgo(p.lastHeardSec)}</span>`}
+        </div>
+        <div class="thread-prev">${esc(p.lastPreview||(p.roleLabel+' · '+p.rssi.toFixed(0)+' dBm'))}</div>
+      </div>
+    </button>`;
+  });
+  $('chatThreads').innerHTML=html;
+}
+
+async function selectThread(protocol,isChannel,channelId,peerNodeId,openMobile=false){
+  selThread={protocol,isChannel,channelId,peerNodeId};
+  if(openMobile)$('chatShell').classList.add('in-thread');
+  renderChatThreads();
+  renderActiveChat();
+  // Mark unread read on device
+  let hasUnread=false;
+  if(M){
+    if(isChannel){const c=M.channels.find(x=>x.id===channelId&&x.protocol===protocol);if(c&&c.unread){c.unread=0;hasUnread=true;}}
+    else{const p=M.peers.find(x=>x.nodeId===peerNodeId&&x.protocol===protocol);if(p&&p.unread){p.unread=0;hasUnread=true;}}
+  }
+  if(hasUnread){
+    renderChatThreads();
+    try{await api('/api/v1/mesh/read',{protocol,isChannel,channelId,peerNodeId});pollStatus();}catch(_){}
+  }
+}
+
+function renderActiveChat(){
+  const box=$('chatMsgs');
+  if(!selThread||!M){
+    $('chatTitle').textContent='Select a conversation';
+    $('chatSub').textContent='Choose a channel or node to begin messaging';
+    $('chatProtoTag').style.display='none';
+    box.innerHTML='<div class="chat-empty">Select a channel or peer on the left to read and send off-grid LoRa messages.</div>';
+    return;
+  }
+  let title='', sub='';
+  if(selThread.isChannel){
+    const ch=M.channels.find(c=>c.id===selThread.channelId&&c.protocol===selThread.protocol);
+    title=ch?ch.name:('Channel '+selThread.channelId);
+    sub=ch?`Hash 0x${ch.hash.toString(16).toUpperCase().padStart(2,'0')}${ch.isDefault?' · Default':''}${ch.isHashtag?' · #hashtag':''}`:'Channel';
+  }else{
+    const p=M.peers.find(x=>x.nodeId===selThread.peerNodeId&&x.protocol===selThread.protocol);
+    title=p?(p.longName||p.shortName||p.nodeIdHex):('!'+selThread.peerNodeId.toString(16).padStart(8,'0'));
+    sub=p?`${p.nodeIdHex} · ${p.roleLabel} · ${p.rssi.toFixed(0)} dBm · SNR ${p.snr.toFixed(1)} dB`:'Direct Message';
+  }
+  const wrongProto=(selThread.protocol!==M.activeProtocol);
+  $('chatTitle').textContent=title;
+  $('chatSub').textContent=wrongProto?`${sub} · Inactive network (switch to ${protoName(selThread.protocol)} to send)`:sub;
+  $('chatProtoTag').style.display='inline-flex';
+  $('chatProtoTag').textContent=protoName(selThread.protocol);
+  $('chatProtoTag').className='tag '+(wrongProto?'warn':'accent');
+
+  const msgs=M.messages.filter(m=>{
+    if(m.protocol!==selThread.protocol||m.isChannel!==selThread.isChannel)return false;
+    return selThread.isChannel?(m.channelId===selThread.channelId):(m.peerNodeId===selThread.peerNodeId);
+  });
+  if(!msgs.length){
+    box.innerHTML=`<div class="chat-empty">No messages in <strong>${esc(title)}</strong> yet.<br>Send the first message below!</div>`;
+    return;
+  }
+  const atBottom=(box.scrollHeight-box.scrollTop-box.clientHeight)<80;
+  box.innerHTML=msgs.map(m=>{
+    const meta=[];
+    if(m.ts)meta.push(fmtTs(m.ts));
+    if(m.outgoing){
+      meta.push(m.failed?'✕ Failed':(m.delivered?'✓ Delivered':'• Sent'));
+    }else{
+      meta.push(`${m.rssi.toFixed(0)} dBm`);
+      meta.push(`SNR ${m.snr.toFixed(1)}`);
+      if(m.hops)meta.push(`${m.hops}h`);
+    }
+    if(m.pki)meta.push('🔒');
+    return `<div class="msg-row ${m.outgoing?'out':'in'}">
+      ${!m.outgoing&&selThread.isChannel?`<div class="msg-sender">${esc(m.sender||'Unknown')}</div>`:''}
+      <div class="msg-bub">${esc(m.text)}</div>
+      <div class="msg-meta num">${esc(meta.join(' · '))}</div>
+    </div>`;
+  }).join('');
+  if(atBottom||box.dataset.lastThread!==JSON.stringify(selThread)){
+    box.scrollTop=box.scrollHeight;
+    box.dataset.lastThread=JSON.stringify(selThread);
+  }
+}
+
+async function sendChatMsg(){
+  if(!selThread||!M){toast('Select a channel or peer first','err');return;}
+  const inp=$('chatInput');
+  const text=inp.value.trim();
+  if(!text)return;
+  if(selThread.protocol!==M.activeProtocol){
+    if(confirm(`This conversation is on ${protoName(selThread.protocol)}. Switch radio to ${protoName(selThread.protocol)} and send?`)){
+      await quickSwitch(selThread.protocol);
+      await loadMeshState(true);
+    }else return;
+  }
+  $('chatSendBtn').disabled=true;
+  try{
+    await api('/api/v1/mesh/send',{isChannel:selThread.isChannel,channelId:selThread.channelId,peerNodeId:selThread.peerNodeId,text});
+    inp.value='';$('chatCharCnt').textContent='0';
+    await loadMeshState(true);
+    $('chatMsgs').scrollTop=$('chatMsgs').scrollHeight;
+  }catch(e){toast(e.message,'err');}
+  finally{$('chatSendBtn').disabled=false;}
+}
+
+function renderMeshChannels(){
+  const el=$('meshChanList');
+  if(!M.channels.length){el.innerHTML='<div class="row"><div class="row-sub">No channels configured</div></div>';}
+  else{
+    el.innerHTML=M.channels.map(c=>`
+      <div class="row">
+        <div class="row-info">
+          <div class="row-title" style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+            <span>${esc(c.name)}</span>
+            <span class="tag ${c.protocol===M.activeProtocol?'accent':''}">${protoName(c.protocol)}</span>
+            ${c.isDefault?'<span class="tag ok">Default</span>':''}
+            ${c.isHashtag?'<span class="tag">#hashtag</span>':''}
+            ${c.unread?`<span class="tag accent num">${c.unread} unread</span>`:''}
+          </div>
+          <div class="row-sub num">Hash 0x${c.hash.toString(16).toUpperCase().padStart(2,'0')}${c.lastPreview?' · '+esc(c.lastPreview):''}</div>
+        </div>
+        <div class="row-ctrl">
+          <button class="btn btn-sm" onclick="openChannelChat(${c.protocol},${c.id})">Chat</button>
+          ${!c.isDefault?`<button class="btn btn-sm btn-danger" onclick="removeMeshChannel(${c.id},'${esc(c.name).replace(/'/g,"\\'")}')">Remove</button>`:''}
+        </div>
+      </div>`).join('');
+  }
+
+  // Heard over the air hints
+  const hints=M.hints||[];
+  const named=hints.filter(h=>h.suggestedName);
+  const priv=hints.filter(h=>!h.suggestedName);
+  const hw=$('meshHintsWrap');
+  if(!hints.length){hw.style.display='none';return;}
+  hw.style.display='block';
+  let hHtml=named.map(h=>`
+    <div class="row">
+      <div class="row-info">
+        <div class="row-title">${esc(h.suggestedName)} <span class="tag">${protoName(h.protocol)}</span></div>
+        <div class="row-sub num">Hash 0x${h.hash.toString(16).toUpperCase().padStart(2,'0')} · ${h.count} pkts · ${h.rssi.toFixed(0)} dBm</div>
+      </div>
+      <button class="btn btn-primary btn-sm" onclick="joinHint(${h.protocol},'${esc(h.suggestedName).replace(/'/g,"\\'")}')">Join</button>
+    </div>`).join('');
+  if(priv.length){
+    hHtml+=`<div class="row"><div class="row-info">
+      <div class="row-title">${priv.length} Encrypted / Private Channel Hash${priv.length>1?'es':''}</div>
+      <div class="row-sub num">${priv.map(h=>'0x'+h.hash.toString(16).toUpperCase().padStart(2,'0')).join(', ')} · Need channel name &amp; PSK to decrypt</div>
+    </div></div>`;
+  }
+  $('meshHintsList').innerHTML=hHtml;
+}
+
+function openChannelChat(proto,chId){
+  setMeshSub('chat');
+  selectThread(proto,true,chId,0,true);
+}
+function openDmWithPeer(proto,nodeId){
+  setTab('mesh');
+  setMeshSub('chat');
+  selectThread(proto,false,0,nodeId,true);
+}
+async function submitAddChannel(){
+  const name=$('addChName').value.trim();
+  const key=$('addChKey').value.trim();
+  if(!name){toast('Enter a channel name','err');return;}
+  try{
+    const r=await api('/api/v1/mesh/channels',{action:'add',protocol:addChProto,name,key,isHashtag:(addChProto===1&&addChHashtag)});
+    $('addChName').value='';$('addChKey').value='';
+    toast('Joined '+name,'ok');
+    await loadMeshState(true);
+    if(r.channelId!==undefined)openChannelChat(addChProto,r.channelId);
+  }catch(e){toast(e.message,'err');}
+}
+async function joinHint(proto,name){
+  try{
+    await api('/api/v1/mesh/channels',{action:'add',protocol:proto,name,key:'',isHashtag:(proto===1)});
+    toast('Joined '+name,'ok');
+    await loadMeshState(true);
+  }catch(e){toast(e.message,'err');}
+}
+async function removeMeshChannel(chId,name){
+  if(!confirm('Remove channel '+name+'?'))return;
+  await meshChannelAction({action:'remove',channelId:chId});
+}
+async function meshChannelAction(payload){
+  try{
+    await api('/api/v1/mesh/channels',payload);
+    toast(payload.action==='announce'?'Node announce sent':'Updated','ok');
+    await loadMeshState(true);
+  }catch(e){toast(e.message,'err');}
+}
+
+function renderMeshNodes(){
+  if(!M)return;
+  const q=($('nodeSearch').value||'').trim().toLowerCase();
+  const pf=$('nodeProtoFilter').value;
+  const filtered=M.peers.filter(p=>{
+    if(pf!=='all'&&String(p.protocol)!==pf)return false;
+    if(!q)return true;
+    return (p.longName||'').toLowerCase().includes(q)||(p.shortName||'').toLowerCase().includes(q)||(p.nodeIdHex||'').toLowerCase().includes(q);
+  }).sort((a,b)=>b.lastHeardSec-a.lastHeardSec);
+
+  const people=filtered.filter(p=>!p.isRepeater);
+  const reps=filtered.filter(p=>p.isRepeater);
+  $('nodesPeopleHdr').textContent=`People & Rooms (${people.length})`;
+  $('nodesRepHdr').textContent=`Repeaters & Relays (${reps.length})`;
+
+  const renderPeerRow=(p,canDm)=>`
+    <div class="row">
+      <div class="row-info">
+        <div class="row-title" style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+          <span>${esc(p.longName||p.shortName||p.nodeIdHex)}</span>
+          ${p.shortName?`<span class="tag mono">${esc(p.shortName)}</span>`:''}
+          <span class="tag ${p.isRepeater?'warn':'ok'}">${esc(p.roleLabel)}</span>
+          <span class="tag">${protoName(p.protocol)}</span>
+        </div>
+        <div class="row-sub num">${esc(p.nodeIdHex)} · ${p.rssi.toFixed(0)} dBm · SNR ${p.snr.toFixed(1)} dB · ${p.hops} hop${p.hops===1?'':'s'} · ${fmtAgo(p.lastHeardSec)}${p.hasPosition?` · ${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}`:''}</div>
+      </div>
+      <div class="row-ctrl">
+        ${p.hasPosition?`<button class="btn btn-sm" onclick="locatePeerOnMap(${p.lat},${p.lon},${p.nodeId})">Map</button>`:''}
+        ${canDm?`<button class="btn btn-primary btn-sm" onclick="openDmWithPeer(${p.protocol},${p.nodeId})">Message</button>`:''}
+      </div>
+    </div>`;
+
+  $('nodesPeopleList').innerHTML=people.length?people.map(p=>renderPeerRow(p,true)).join(''):'<div class="row"><div class="row-sub">No people or room servers heard yet</div></div>';
+  $('nodesRepList').innerHTML=reps.length?reps.map(p=>renderPeerRow(p,false)).join(''):'<div class="row"><div class="row-sub">No repeaters or relays heard yet</div></div>';
+}
+
+// ============================================================================
+// Phase 2: Off-Grid Interactive Slippy Tile Map (Zero-CDN HTML5 Canvas)
+// ============================================================================
+const MAP={
+  inited:false, meta:null, style:'dark', lat:34.0522, lon:-118.2437, zoom:11,
+  minZ:3, maxZ:17, centeredOnce:false, selectedPeer:null,
+  cache:new Map(), queue:[], inflight:0, maxInflight:3,
+  pinHits:[], w:0, h:0, dpr:1
+};
+
+function latLonToWorld(lat,lon,z){
+  const clamped=Math.max(-85.05112878,Math.min(85.05112878,lat));
+  const rad=clamped*Math.PI/180;
+  const n=Math.pow(2,z)*256;
+  return {
+    x:((lon+180)/360)*n,
+    y:(1-Math.log(Math.tan(rad)+1/Math.cos(rad))/Math.PI)/2*n
+  };
+}
+function worldToLatLon(wx,wy,z){
+  const n=Math.pow(2,z)*256;
+  const lon=(wx/n)*360-180;
+  const latRad=Math.atan(Math.sinh(Math.PI*(1-2*wy/n)));
+  return {lat:latRad*180/Math.PI,lon:((lon+540)%360)-180};
+}
+function haversineKm(lat1,lon1,lat2,lon2){
+  const R=6371, dLat=(lat2-lat1)*Math.PI/180, dLon=(lon2-lon1)*Math.PI/180;
+  const a=Math.sin(dLat/2)**2+Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)**2;
+  return 2*R*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+}
+function bearingStr(lat1,lon1,lat2,lon2){
+  const y=Math.sin((lon2-lon1)*Math.PI/180)*Math.cos(lat2*Math.PI/180);
+  const x=Math.cos(lat1*Math.PI/180)*Math.sin(lat2*Math.PI/180)-Math.sin(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.cos((lon2-lon1)*Math.PI/180);
+  const deg=(Math.atan2(y,x)*180/Math.PI+360)%360;
+  return ['N','NE','E','SE','S','SW','W','NW'][Math.round(deg/45)%8];
+}
+
+function mapResize(){
+  const st=$('mapStage'), cv=$('mapCanvas');
+  if(!st||!cv)return;
+  const r=st.getBoundingClientRect();
+  if(r.width<10||r.height<10)return;
+  MAP.dpr=Math.min(window.devicePixelRatio||1,2);
+  MAP.w=r.width;MAP.h=r.height;
+  cv.width=Math.round(r.width*MAP.dpr);
+  cv.height=Math.round(r.height*MAP.dpr);
+  mapDraw();
+}
+
+function initMapView(){
+  if(MAP.inited){setTimeout(mapResize,20);return;}
+  MAP.inited=true;
+  const cv=$('mapCanvas');
+  let drag=false, sx=0, sy=0, moved=false, startW=null, pinchD=0;
+  const ptrs=new Map();
+
+  cv.addEventListener('pointerdown',e=>{
+    cv.setPointerCapture(e.pointerId);
+    ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(ptrs.size===1){
+      drag=true;moved=false;sx=e.clientX;sy=e.clientY;
+      startW=latLonToWorld(MAP.lat,MAP.lon,MAP.zoom);
+    }else if(ptrs.size===2){
+      drag=false;
+      const [a,b]=[...ptrs.values()];
+      pinchD=Math.hypot(a.x-b.x,a.y-b.y);
+    }
+  });
+  cv.addEventListener('pointermove',e=>{
+    if(!ptrs.has(e.pointerId))return;
+    ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(ptrs.size===2){
+      const [a,b]=[...ptrs.values()];
+      const d=Math.hypot(a.x-b.x,a.y-b.y);
+      if(pinchD>10){
+        if(d/pinchD>1.25){mapZoomBy(1);pinchD=d;}
+        else if(d/pinchD<0.8){mapZoomBy(-1);pinchD=d;}
+      }
+      return;
+    }
+    if(!drag)return;
+    const dx=e.clientX-sx, dy=e.clientY-sy;
+    if(Math.abs(dx)>4||Math.abs(dy)>4)moved=true;
+    const ll=worldToLatLon(startW.x-dx,startW.y-dy,MAP.zoom);
+    MAP.lat=Math.max(-85,Math.min(85,ll.lat));MAP.lon=ll.lon;
+    mapDraw();
+  });
+  function endMapPtr(e){
+    ptrs.delete(e.pointerId);
+    if(drag&&!moved&&ptrs.size===0){
+      const r=cv.getBoundingClientRect();
+      const px=e.clientX-r.left, py=e.clientY-r.top;
+      let hit=null;
+      for(const h of MAP.pinHits){
+        if(Math.hypot(px-h.x,py-h.y)<=18){hit=h.peer;break;}
+      }
+      if(hit)openMapPop(hit);else closeMapPop();
+    }
+    if(ptrs.size===0)drag=false;
+  }
+  cv.addEventListener('pointerup',endMapPtr);
+  cv.addEventListener('pointercancel',endMapPtr);
+  cv.addEventListener('dblclick',e=>{
+    const r=cv.getBoundingClientRect();
+    mapZoomAt(1,e.clientX-r.left,e.clientY-r.top);
+  });
+  let wTs=0;
+  cv.addEventListener('wheel',e=>{
+    e.preventDefault();
+    const now=performance.now();if(now-wTs<90)return;wTs=now;
+    const r=cv.getBoundingClientRect();
+    mapZoomAt(e.deltaY<0?1:-1,e.clientX-r.left,e.clientY-r.top);
+  },{passive:false});
+  window.addEventListener('resize',()=>{if(activeTab==='map')mapResize();});
+  setTimeout(mapResize,20);
+}
+
+function mapZoomAt(delta,px,py){
+  const nz=Math.max(MAP.minZ,Math.min(MAP.maxZ,MAP.zoom+delta));
+  if(nz===MAP.zoom)return;
+  const cW=latLonToWorld(MAP.lat,MAP.lon,MAP.zoom);
+  const cursorLL=worldToLatLon(cW.x+(px-MAP.w/2),cW.y+(py-MAP.h/2),MAP.zoom);
+  MAP.zoom=nz;
+  const cursorNewW=latLonToWorld(cursorLL.lat,cursorLL.lon,MAP.zoom);
+  const newCenter=worldToLatLon(cursorNewW.x-(px-MAP.w/2),cursorNewW.y-(py-MAP.h/2),MAP.zoom);
+  MAP.lat=Math.max(-85,Math.min(85,newCenter.lat));MAP.lon=newCenter.lon;
+  MAP.queue.length=0;
+  mapDraw();
+}
+function mapZoomBy(delta){mapZoomAt(delta,MAP.w/2,MAP.h/2);}
+function mapCenterGps(){
+  if(MAP.meta&&MAP.meta.gps&&MAP.meta.gps.hasFix){
+    MAP.lat=MAP.meta.gps.lat;MAP.lon=MAP.meta.gps.lon;
+    const st=MAP.meta.styles.find(x=>x.id===MAP.style);
+    if(st&&st.maxZ)MAP.zoom=Math.min(Math.max(MAP.zoom,12),st.maxZ);
+    mapDraw();
+  }else{toast('Waiting for GPS fix','err');}
+}
+function mapFitTiles(){
+  if(!MAP.meta||!MAP.meta.styles.length){toast('No SD tile packs found in /maps/','err');return;}
+  const st=MAP.meta.styles.find(x=>x.id===MAP.style)||MAP.meta.styles[0];
+  if(st.hasCenter){
+    MAP.lat=st.centerLat;MAP.lon=st.centerLon;
+    MAP.zoom=st.minZ?Math.min(Math.max(st.minZ+1,11),st.maxZ||14):11;
+    mapDraw();toast(`Centered on ${st.label} tiles (Z${st.minZ}–${st.maxZ})`,'ok');
+  }
+}
+function setMapStyle(id){
+  MAP.style=id;MAP.queue.length=0;
+  document.querySelectorAll('.map-style-btn').forEach(b=>b.classList.toggle('active',b.dataset.ms===id));
+  mapDraw();
+}
+function updateMapGpsPill(){
+  if(!MAP.meta||!MAP.meta.gps)return;
+  const g=MAP.meta.gps;
+  $('mapGpsDot').className='dot '+(g.hasFix?'':(g.enabled?'warn':'muted'));
+  $('mapGpsTxt').textContent=g.hasFix?`${g.fixMode===3?'3D':'2D'} · ${g.satsUsed} sats`:(g.enabled?`No fix (${g.satCount} sats)`:'GPS Off');
+}
+async function loadMapMeta(rescan=false){
+  try{
+    MAP.meta=await api('/api/v1/map/meta'+(rescan?'?rescan=1':''));
+    const bar=$('mapStyleBar');
+    if(MAP.meta.styles&&MAP.meta.styles.length){
+      if(!MAP.meta.styles.some(s=>s.id===MAP.style))MAP.style=MAP.meta.styles[0].id;
+      bar.innerHTML=MAP.meta.styles.map(s=>`<button class="map-style-btn ${s.id===MAP.style?'active':''}" data-ms="${esc(s.id)}" onclick="setMapStyle('${esc(s.id)}')">${esc(s.label)}</button>`).join('');
+      if(!MAP.centeredOnce){
+        MAP.centeredOnce=true;
+        if(MAP.meta.gps&&MAP.meta.gps.hasFix){
+          MAP.lat=MAP.meta.gps.lat;MAP.lon=MAP.meta.gps.lon;
+          const st=MAP.meta.styles[0];
+          MAP.zoom=st.maxZ?Math.min(13,st.maxZ):12;
+        }else{
+          const st=MAP.meta.styles.find(x=>x.id===MAP.style)||MAP.meta.styles[0];
+          if(st.hasCenter){
+            MAP.lat=st.centerLat;MAP.lon=st.centerLon;
+            MAP.zoom=st.minZ?Math.min(Math.max(Math.round((st.minZ+st.maxZ)/2),st.minZ),st.maxZ):11;
+          }
+        }
+      }
+    }else{
+      bar.innerHTML='<span class="map-pill" style="color:#F59E0B">No SD /maps/ tiles</span>';
+    }
+    updateMapGpsPill();
+    mapResize();
+  }catch(e){if(e.message!=='PIN required')toast(e.message,'err');}
+}
+async function broadcastMapPos(){
+  try{await api('/api/v1/map/broadcast',{});toast('GPS position broadcast sent','ok');}
+  catch(e){toast(e.message,'err');}
+}
+
+function mapQueueTile(style,z,x,y){
+  const key=`${style}/${z}/${x}/${y}`;
+  if(MAP.cache.has(key))return MAP.cache.get(key);
+  const entry={status:'loading',img:null,darkFilter:false};
+  MAP.cache.set(key,entry);
+  // Keep LRU bounded
+  if(MAP.cache.size>220){
+    const fk=MAP.cache.keys().next().value;
+    const old=MAP.cache.get(fk);
+    if(old&&old.img&&old.img.close)old.img.close();
+    MAP.cache.delete(fk);
+  }
+  MAP.queue.push({key,style,z,x,y,entry});
+  pumpMapQueue();
+  return entry;
+}
+function pumpMapQueue(){
+  while(MAP.inflight<MAP.maxInflight&&MAP.queue.length>0){
+    const job=MAP.queue.pop(); // LIFO: prioritize newest visible viewport!
+    if(job.style!==MAP.style||Math.abs(job.z-MAP.zoom)>2){MAP.cache.delete(job.key);continue;}
+    MAP.inflight++;
+    const hdrs={};if(authTok)hdrs['X-OffGrid-Token']=authTok;
+    fetch(`/api/v1/map/tile?style=${encodeURIComponent(job.style)}&z=${job.z}&x=${job.x}&y=${job.y}`,{headers:hdrs,credentials:'same-origin'})
+      .then(async r=>{
+        if(!r.ok)throw new Error('miss');
+        job.entry.darkFilter=(r.headers.get('X-Tile-Fallback')==='street-dark');
+        const blob=await r.blob();
+        if(window.createImageBitmap)return createImageBitmap(blob);
+        return await new Promise((res,rej)=>{
+          const im=new Image();const u=URL.createObjectURL(blob);
+          im.onload=()=>{URL.revokeObjectURL(u);res(im);};
+          im.onerror=()=>{URL.revokeObjectURL(u);rej(new Error('img'));};
+          im.src=u;
+        });
+      })
+      .then(img=>{job.entry.img=img;job.entry.status='ok';if(activeTab==='map')mapDraw();})
+      .catch(()=>{job.entry.status='miss';})
+      .finally(()=>{MAP.inflight--;pumpMapQueue();});
+  }
+}
+
+function drawTileOrParent(ctx,style,z,tx,ty,dx,dy){
+  const key=`${style}/${z}/${tx}/${ty}`;
+  const entry=MAP.cache.get(key)||mapQueueTile(style,z,tx,ty);
+  if(entry.status==='ok'&&entry.img){
+    if(entry.darkFilter)ctx.filter='invert(1) hue-rotate(180deg) brightness(0.86) contrast(0.95)';
+    ctx.drawImage(entry.img,dx,dy,256,256);
+    if(entry.darkFilter)ctx.filter='none';
+    return true;
+  }
+  // Smooth parent-tile upscale fallback when zooming past downloaded SD levels
+  for(let dz=1;dz<=3&&z-dz>=0;dz++){
+    const pz=z-dz, scale=1<<dz;
+    const ptx=tx>>dz, pty=ty>>dz;
+    const pEntry=MAP.cache.get(`${style}/${pz}/${ptx}/${pty}`);
+    if(pEntry&&pEntry.status==='ok'&&pEntry.img){
+      const sx=(tx-(ptx<<dz))*(256/scale);
+      const sy=(ty-(pty<<dz))*(256/scale);
+      const sw=256/scale;
+      if(pEntry.darkFilter)ctx.filter='invert(1) hue-rotate(180deg) brightness(0.86) contrast(0.95)';
+      ctx.drawImage(pEntry.img,sx,sy,sw,sw,dx,dy,256,256);
+      if(pEntry.darkFilter)ctx.filter='none';
+      return true;
+    }
+  }
+  return false;
+}
+
+function mapDraw(){
+  const cv=$('mapCanvas');
+  if(!cv||!MAP.w||!MAP.h)return;
+  const ctx=cv.getContext('2d');
+  ctx.setTransform(MAP.dpr,0,0,MAP.dpr,0,0);
+  ctx.fillStyle='#090E18';
+  ctx.fillRect(0,0,MAP.w,MAP.h);
+
+  const z=MAP.zoom, maxT=1<<z;
+  const cW=latLonToWorld(MAP.lat,MAP.lon,z);
+  const topLeftX=cW.x-MAP.w/2, topLeftY=cW.y-MAP.h/2;
+  const minTx=Math.floor(topLeftX/256), maxTx=Math.floor((topLeftX+MAP.w)/256);
+  const minTy=Math.floor(topLeftY/256), maxTy=Math.floor((topLeftY+MAP.h)/256);
+
+  const hasStyles=MAP.meta&&MAP.meta.styles&&MAP.meta.styles.length>0;
+  let drawnTiles=0;
+  for(let ty=minTy;ty<=maxTy;ty++){
+    if(ty<0||ty>=maxT)continue;
+    for(let tx=minTx;tx<=maxTx;tx++){
+      const wtx=((tx%maxT)+maxT)%maxT;
+      const dx=Math.round(tx*256-topLeftX), dy=Math.round(ty*256-topLeftY);
+      const ok=hasStyles&&drawTileOrParent(ctx,MAP.style,z,wtx,ty,dx,dy);
+      if(ok){drawnTiles++;}
+      else{
+        ctx.strokeStyle='rgba(148,163,184,0.09)';ctx.lineWidth=1;
+        ctx.strokeRect(dx+0.5,dy+0.5,256,256);
+      }
+    }
+  }
+
+  const toScreen=(lat,lon)=>{
+    const w=latLonToWorld(lat,lon,z);
+    return {x:w.x-topLeftX,y:w.y-topLeftY};
+  };
+
+  // GPS Track Polyline
+  if(MAP.meta&&MAP.meta.track&&MAP.meta.track.length>1){
+    ctx.beginPath();
+    MAP.meta.track.forEach((pt,i)=>{
+      const p=toScreen(pt[0],pt[1]);
+      if(i===0)ctx.moveTo(p.x,p.y);else ctx.lineTo(p.x,p.y);
+    });
+    ctx.strokeStyle='rgba(56,189,248,0.85)';ctx.lineWidth=3;ctx.lineCap='round';ctx.lineJoin='round';
+    ctx.stroke();
+  }
+
+  // Mesh Peer Pins
+  MAP.pinHits=[];
+  if(MAP.meta&&MAP.meta.peers){
+    MAP.meta.peers.forEach(p=>{
+      const pt=toScreen(p.lat,p.lon);
+      if(pt.x<-40||pt.x>MAP.w+40||pt.y<-40||pt.y>MAP.h+40)return;
+      MAP.pinHits.push({x:pt.x,y:pt.y,peer:p});
+      const sel=MAP.selectedPeer&&MAP.selectedPeer.nodeId===p.nodeId;
+      const col=p.isRepeater?'#F59E0B':'#10B981';
+      ctx.beginPath();ctx.arc(pt.x,pt.y,sel?13:9,0,Math.PI*2);
+      ctx.fillStyle=p.isRepeater?'rgba(245,158,11,0.22)':'rgba(16,185,129,0.24)';ctx.fill();
+      ctx.beginPath();ctx.arc(pt.x,pt.y,sel?7:5.5,0,Math.PI*2);
+      ctx.fillStyle=col;ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#090E18';ctx.stroke();
+
+      const lbl=p.shortName||p.longName||p.nodeIdHex;
+      ctx.font='600 11px -apple-system,BlinkMacSystemFont,sans-serif';
+      const tw=ctx.measureText(lbl).width;
+      const bx=pt.x-tw/2-6, by=pt.y-28;
+      ctx.fillStyle='rgba(15,23,42,0.88)';
+      ctx.beginPath();ctx.roundRect(bx,by,tw+12,18,6);ctx.fill();
+      ctx.strokeStyle=sel?'#38BDF8':'rgba(148,163,184,0.35)';ctx.lineWidth=1;ctx.stroke();
+      ctx.fillStyle='#F8FAFC';ctx.fillText(lbl,bx+6,by+12.5);
+    });
+  }
+
+  // My GPS Location Dot
+  if(MAP.meta&&MAP.meta.gps&&MAP.meta.gps.hasFix){
+    const me=toScreen(MAP.meta.gps.lat,MAP.meta.gps.lon);
+    ctx.beginPath();ctx.arc(me.x,me.y,18,0,Math.PI*2);
+    ctx.fillStyle='rgba(56,189,248,0.22)';ctx.fill();
+    ctx.beginPath();ctx.arc(me.x,me.y,7.5,0,Math.PI*2);
+    ctx.fillStyle='#38BDF8';ctx.fill();ctx.lineWidth=2.5;ctx.strokeStyle='#FFFFFF';ctx.stroke();
+  }
+
+  const peerCnt=(MAP.meta&&MAP.meta.peers)?MAP.meta.peers.length:0;
+  const st=MAP.meta&&MAP.meta.styles?MAP.meta.styles.find(s=>s.id===MAP.style):null;
+  const zInfo=st&&st.maxZ?`Z${z} (SD ${st.minZ}–${st.maxZ})`:`Z${z}`;
+  $('mapHud').textContent=`${MAP.lat.toFixed(4)}°, ${MAP.lon.toFixed(4)}° · ${zInfo} · ${peerCnt} peer${peerCnt===1?'':'s'} on map${drawnTiles===0&&hasStyles?' · Press SD to jump to tiles':''}`;
+}
+
+function openMapPop(p){
+  MAP.selectedPeer=p;
+  $('mpTitle').textContent=p.longName||p.shortName||p.nodeIdHex;
+  $('mpSub').textContent=`${p.nodeIdHex} · ${p.isRepeater?'Repeater':'Node'} · ${protoName(p.protocol)}`;
+  let dist='';
+  if(MAP.meta&&MAP.meta.gps&&MAP.meta.gps.hasFix){
+    const km=haversineKm(MAP.meta.gps.lat,MAP.meta.gps.lon,p.lat,p.lon);
+    const imp=S&&S.gps&&S.gps.config&&S.gps.config.imperialUnits;
+    const dStr=imp?`${(km*0.621371).toFixed(1)} mi`:`${km.toFixed(1)} km`;
+    dist=` · ${dStr} ${bearingStr(MAP.meta.gps.lat,MAP.meta.gps.lon,p.lat,p.lon)}`;
+  }
+  $('mpStats').textContent=`${p.lat.toFixed(5)}, ${p.lon.toFixed(5)} · ${p.altM}m · ${p.rssi.toFixed(0)} dBm · SNR ${p.snr.toFixed(1)} · ${p.hops}h${dist}`;
+  $('mpActions').innerHTML=(!p.isRepeater?`<button class="btn btn-primary btn-sm" onclick="openDmWithPeer(${p.protocol},${p.nodeId})">Message</button>`:'')+
+    `<button class="btn btn-sm" onclick="copyText('${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}')">Copy Coords</button>`;
+  $('mapPop').classList.add('show');
+  mapDraw();
+}
+function closeMapPop(){MAP.selectedPeer=null;$('mapPop').classList.remove('show');mapDraw();}
+function locatePeerOnMap(lat,lon,nodeId){
+  setTab('map');
+  MAP.lat=lat;MAP.lon=lon;MAP.centeredOnce=true;
+  if(MAP.zoom<12)MAP.zoom=13;
+  setTimeout(()=>{
+    mapDraw();
+    if(MAP.meta&&MAP.meta.peers){
+      const p=MAP.meta.peers.find(x=>x.nodeId===nodeId);
+      if(p)openMapPop(p);
+    }
+  },80);
+}
 
 // Polling Loop
 async function pollStatus(){

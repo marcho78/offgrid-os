@@ -96,7 +96,27 @@ class WebConsoleServer {
   void handleSystemAction();
   void handleMirrorFrame();
   void handleMirrorInput();
+  void handleMeshState();
+  void handleMeshSend();
+  void handleMeshRead();
+  void handleMeshChannels();
+  void handleMapMeta();
+  void handleMapTile();
+  void handleMapBroadcast();
+  void scanMapStyles(bool force);
   void releaseMirrorResources();
+
+  struct MapStyleEntry {
+    char id[24]{};
+    char label[24]{};
+    char basePath[40]{};
+    char fallbackPath[40]{};
+    uint8_t minZ = 0;
+    uint8_t maxZ = 0;
+    bool hasCenter = false;
+    double centerLat = 34.0522;
+    double centerLon = -118.2437;
+  };
 
   bsp::Bsp* bsp_ = nullptr;
   radio::RadioService* radio_ = nullptr;
@@ -123,13 +143,19 @@ class WebConsoleServer {
   bsp::StorageStats cachedStorage_{};
   uint32_t lastStorageStatMs_ = 0;
 
+  // Cached SD map tile style discovery (rescanned lazily every 30s or on demand)
+  static constexpr size_t kMaxMapStyles = 8;
+  MapStyleEntry mapStyles_[kMaxMapStyles]{};
+  size_t mapStyleCount_ = 0;
+  uint32_t lastMapScanMs_ = 0;
+
   // Lazy PSRAM buffer for RLE screen mirror frames (freed automatically when idle or disabled)
   uint8_t* mirrorEncBuf_ = nullptr;
   bool mirrorSessionActive_ = false;
   uint32_t lastMirrorActivityMs_ = 0;
 
   // Large JSON serialization buffer in PSRAM (zero loopTask stack usage)
-  char jsonBuf_[12288]{};
+  char jsonBuf_[32768]{};
 };
 
 }  // namespace lily::conn

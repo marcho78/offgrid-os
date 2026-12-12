@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <ESPmDNS.h>
 #include <Preferences.h>
+#include <SD.h>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -233,6 +234,15 @@ void WebConsoleServer::registerRoutes() {
   server_.on("/api/v1/system/action", HTTP_POST, [this]() { handleSystemAction(); });
   server_.on("/api/v1/mirror/frame", HTTP_GET, [this]() { handleMirrorFrame(); });
   server_.on("/api/v1/mirror/input", HTTP_POST, [this]() { handleMirrorInput(); });
+
+  server_.on("/api/v1/mesh/state", HTTP_GET, [this]() { handleMeshState(); });
+  server_.on("/api/v1/mesh/send", HTTP_POST, [this]() { handleMeshSend(); });
+  server_.on("/api/v1/mesh/read", HTTP_POST, [this]() { handleMeshRead(); });
+  server_.on("/api/v1/mesh/channels", HTTP_POST, [this]() { handleMeshChannels(); });
+
+  server_.on("/api/v1/map/meta", HTTP_GET, [this]() { handleMapMeta(); });
+  server_.on("/api/v1/map/tile", HTTP_GET, [this]() { handleMapTile(); });
+  server_.on("/api/v1/map/broadcast", HTTP_POST, [this]() { handleMapBroadcast(); });
 
   server_.onNotFound([this]() {
     if (server_.uri().startsWith("/api/")) {
@@ -523,9 +533,13 @@ void WebConsoleServer::handleStatus() {
   j.appendQuoted(edHex);
   j.append(",\"x25519PubHex\":");
   j.appendQuoted(xHex);
-  j.appendf(",\"channelCount\":%u,\"peerCount\":%u,\"msgCount\":%u},",
+  j.appendf(",\"channelCount\":%u,\"peerCount\":%u,\"msgCount\":%u,\"unread\":%u,"
+            "\"revision\":%lu,\"activeProtocol\":%u},",
             static_cast<unsigned>(mesh_->channelCount()), static_cast<unsigned>(mesh_->peerCount()),
-            static_cast<unsigned>(mesh_->messageCount()));
+            static_cast<unsigned>(mesh_->messageCount()),
+            static_cast<unsigned>(mesh_->totalUnreadCount()),
+            static_cast<unsigned long>(mesh_->revision()),
+            static_cast<unsigned>(mesh_->activeProtocol()));
 
   j.append("\"gps\":{");
   j.appendf("\"detected\":%s,\"enabled\":%s,\"chip\":", gps_->isDetected() ? "true" : "false",
@@ -1330,6 +1344,720 @@ void WebConsoleServer::handleMirrorInput() {
   JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
   j.appendf("{\"ok\":true,\"seq\":%lu}", static_cast<unsigned long>(hooks_.lvgl->mirrorFrameSeq()));
   sendJson(200, jsonBuf_);
+}
+
+// ============================================================================
+// Phase 2: Live Mesh Messages, Channels, Nodes & Off-Grid SD Tile Map
+// ============================================================================
+
+namespace {
+
+const char* peerRoleLabel(uint8_t role) {
+  switch (role) {
+    case 1:
+      return "Chat";
+    case 2:
+      return "Repeater";
+    case 3:
+      return "Room";
+    case 4:
+      return "Sensor";
+    default:
+      return "Node";
+  }
+}
+
+bool isAllDigitsStr(const char* s) {
+  if (s == nullptr || s[0] == '\0') return false;
+  for (const char* p = s; *p != '\0'; ++p) {
+    if (*p < '0' || *p > '9') return false;
+  }
+  return true;
+}
+
+const char* baseNameOf(const char* path) {
+  if (path == nullptr) return "";
+  const char* slash = std::strrchr(path, '/');
+  return slash ? (slash + 1) : path;
+}
+
+void prettyStyleLabel(const char* raw, char* out, size_t cap) {
+  if (raw == nullptr || cap == 0) return;
+  if (strcasecmp(raw, "osm") == 0) {
+    snprintf(out, cap, "OSM");
+    return;
+  }
+  size_t w = 0;
+  for (size_t i = 0; raw[i] != '\0' && w + 1 < cap; ++i) {
+    char c = raw[i];
+    if (c == '_' || c == '-') c = ' ';
+    if (w == 0 && c >= 'a' && c <= 'z') c = static_cast<char>(c - ('a' - 'A'));
+    out[w++] = c;
+  }
+  out[w] = '\0';
+}
+
+void tileToLatLonCenter(uint8_t z, int32_t tx, int32_t ty, double& outLat, double& outLon) {
+  const double n = static_cast<double>(1UL << z);
+  outLon = ((static_cast<double>(tx) + 0.5) / n) * 360.0 - 180.0;
+  const double rad = std::atan(std::sinh(M_PI * (1.0 - 2.0 * (static_cast<double>(ty) + 0.5) / n)));
+  outLat = rad * 180.0 / M_PI;
+}
+
+}  // namespace
+
+void WebConsoleServer::handleMeshState() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"activeProtocol\":%u,\"revision\":%lu,\"unread\":%u,\"channels\":[",
+            static_cast<unsigned>(mesh_->activeProtocol()),
+            static_cast<unsigned long>(mesh_->revision()),
+            static_cast<unsigned>(mesh_->totalUnreadCount()));
+
+  const size_t chCount = mesh_->channelCount();
+  for (size_t i = 0; i < chCount; ++i) {
+    const auto* ch = mesh_->channelAt(i);
+    if (ch == nullptr) continue;
+    j.appendf("%s{\"id\":%u,\"protocol\":%u,\"name\":", i ? "," : "",
+              static_cast<unsigned>(ch->id), static_cast<unsigned>(ch->protocol));
+    j.appendQuoted(ch->name);
+    j.appendf(",\"hash\":%u,\"isDefault\":%s,\"isHashtag\":%s,\"unread\":%u,"
+              "\"lastActivitySec\":%lu,\"lastPreview\":",
+              static_cast<unsigned>(ch->hashByte), ch->isDefault ? "true" : "false",
+              ch->isHashtag ? "true" : "false", static_cast<unsigned>(ch->unread),
+              static_cast<unsigned long>(ch->lastActivitySec));
+    j.appendQuoted(ch->lastPreview);
+    j.append("}");
+  }
+
+  j.append("],\"peers\":[");
+  const size_t pCount = mesh_->peerCount();
+  for (size_t i = 0; i < pCount; ++i) {
+    const auto* p = mesh_->peerAt(i);
+    if (p == nullptr) continue;
+    char idHex[12];
+    snprintf(idHex, sizeof(idHex), "!%08lx", static_cast<unsigned long>(p->nodeId));
+    const bool isRepeater = (p->nodeRole == 2U || p->nodeRole == 4U);
+    j.appendf("%s{\"protocol\":%u,\"nodeId\":%lu,\"nodeIdHex\":", i ? "," : "",
+              static_cast<unsigned>(p->protocol), static_cast<unsigned long>(p->nodeId));
+    j.appendQuoted(idHex);
+    j.append(",\"shortName\":");
+    j.appendQuoted(p->shortName);
+    j.append(",\"longName\":");
+    j.appendQuoted(p->longName);
+    j.appendf(",\"role\":%u,\"roleLabel\":", static_cast<unsigned>(p->nodeRole));
+    j.appendQuoted(peerRoleLabel(p->nodeRole));
+    j.appendf(",\"isRepeater\":%s,\"rssi\":%.1f,\"snr\":%.1f,\"hops\":%u,"
+              "\"lastHeardSec\":%lu,\"hasPosition\":%s,\"lat\":%.6f,\"lon\":%.6f,\"altM\":%ld,"
+              "\"unread\":%u,\"lastPreview\":",
+              isRepeater ? "true" : "false", static_cast<double>(p->lastRssiDbm),
+              static_cast<double>(p->lastSnrDb), static_cast<unsigned>(p->lastHops),
+              static_cast<unsigned long>(p->lastHeardSec), p->hasPosition ? "true" : "false",
+              static_cast<double>(p->latE7) / 1e7, static_cast<double>(p->lonE7) / 1e7,
+              static_cast<long>(p->altMeters), static_cast<unsigned>(p->unread));
+    j.appendQuoted(p->lastPreview);
+    j.append("}");
+  }
+
+  j.append("],\"hints\":[");
+  const size_t hCount = mesh_->heardHintCount();
+  for (size_t i = 0; i < hCount; ++i) {
+    const auto* h = mesh_->heardHintAt(i);
+    if (h == nullptr) continue;
+    j.appendf("%s{\"protocol\":%u,\"hash\":%u,\"count\":%u,\"rssi\":%.1f,\"lastSeenSec\":%lu,"
+              "\"suggestedName\":",
+              i ? "," : "", static_cast<unsigned>(h->protocol), static_cast<unsigned>(h->hashByte),
+              static_cast<unsigned>(h->packetCount), static_cast<double>(h->lastRssiDbm),
+              static_cast<unsigned long>(h->lastSeenSec));
+    j.appendQuoted(h->suggestedName);
+    j.append("}");
+  }
+
+  j.append("],\"messages\":[");
+  const size_t mCount = mesh_->messageCount();
+  // Keep payload comfortably inside 32 KB PSRAM buffer (all 96 messages typically ~16-22 KB)
+  const size_t startIdx = (mCount > 80U) ? (mCount - 80U) : 0U;
+  for (size_t i = startIdx; i < mCount; ++i) {
+    const auto* m = mesh_->messageAt(i);
+    if (m == nullptr) continue;
+    j.appendf("%s{\"seqId\":%lu,\"protocol\":%u,\"isChannel\":%s,\"channelId\":%u,"
+              "\"peerNodeId\":%lu,\"outgoing\":%s,\"delivered\":%s,\"failed\":%s,\"pki\":%s,"
+              "\"ts\":%lu,\"rssi\":%.1f,\"snr\":%.1f,\"hops\":%u,\"sender\":",
+              (i > startIdx) ? "," : "", static_cast<unsigned long>(m->seqId),
+              static_cast<unsigned>(m->protocol), m->isChannel ? "true" : "false",
+              static_cast<unsigned>(m->channelId), static_cast<unsigned long>(m->peerNodeId),
+              m->outgoing ? "true" : "false", m->delivered ? "true" : "false",
+              m->failed ? "true" : "false", m->pkiEncrypted ? "true" : "false",
+              static_cast<unsigned long>(m->timestampSec), static_cast<double>(m->rssiDbm),
+              static_cast<double>(m->snrDb), static_cast<unsigned>(m->hops));
+    j.appendQuoted(m->senderName);
+    j.append(",\"text\":");
+    j.appendQuoted(m->text);
+    j.append("}");
+  }
+  j.append("]}");
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleMeshSend() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const String body = server_.arg("plain");
+  const char* s = body.c_str();
+  const size_t n = body.length();
+
+  bool isChannel = true;
+  core::web::jsonGetBool(s, n, "isChannel", isChannel);
+  char text[180]{};
+  if (!core::web::jsonGetString(s, n, "text", text, sizeof(text)) || text[0] == '\0') {
+    sendErrJson(422, "VALIDATION_ERROR", "Message text cannot be empty");
+    return;
+  }
+
+  core::Error err = core::Error::InvalidArg;
+  if (isChannel) {
+    int64_t chId = 0;
+    if (!core::web::jsonGetInt(s, n, "channelId", chId) || chId < 0 || chId > 255) {
+      sendErrJson(422, "VALIDATION_ERROR", "Missing channelId");
+      return;
+    }
+    err = mesh_->sendChannelMessage(static_cast<uint8_t>(chId), text);
+  } else {
+    int64_t peerId = 0;
+    if (!core::web::jsonGetInt(s, n, "peerNodeId", peerId) || peerId <= 0) {
+      sendErrJson(422, "VALIDATION_ERROR", "Missing peerNodeId");
+      return;
+    }
+    err = mesh_->sendDirectMessage(static_cast<uint32_t>(peerId), text);
+  }
+
+  if (err == core::Error::Ok) {
+    JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+    j.appendf("{\"ok\":true,\"revision\":%lu}", static_cast<unsigned long>(mesh_->revision()));
+    sendJson(200, jsonBuf_);
+  } else if (err == core::Error::Blocked) {
+    sendErrJson(409, "TX_BLOCKED", "Transmit blocked (listen-only or radio off)");
+  } else if (err == core::Error::NotFound) {
+    sendErrJson(404, "NOT_FOUND", "Channel or peer not found for active protocol");
+  } else {
+    sendErrJson(409, "TX_FAILED", "Could not transmit message over LoRa");
+  }
+}
+
+void WebConsoleServer::handleMeshRead() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const String body = server_.arg("plain");
+  const char* s = body.c_str();
+  const size_t n = body.length();
+
+  int64_t proto = static_cast<int64_t>(mesh_->activeProtocol());
+  bool isChannel = true;
+  int64_t chId = 0;
+  int64_t peerId = 0;
+  core::web::jsonGetInt(s, n, "protocol", proto);
+  core::web::jsonGetBool(s, n, "isChannel", isChannel);
+  core::web::jsonGetInt(s, n, "channelId", chId);
+  core::web::jsonGetInt(s, n, "peerNodeId", peerId);
+
+  core::ThreadKey key{};
+  key.protocol = (proto == 1) ? core::MeshProtocol::MeshCore : core::MeshProtocol::Meshtastic;
+  key.isChannel = isChannel;
+  key.channelId = static_cast<uint8_t>(chId & 0xFF);
+  key.peerNodeId = static_cast<uint32_t>(peerId);
+  mesh_->markThreadRead(key);
+  sendOkJson();
+}
+
+void WebConsoleServer::handleMeshChannels() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const String body = server_.arg("plain");
+  const char* s = body.c_str();
+  const size_t n = body.length();
+
+  char act[20]{};
+  if (!core::web::jsonGetString(s, n, "action", act, sizeof(act))) {
+    sendErrJson(422, "VALIDATION_ERROR", "Missing action");
+    return;
+  }
+
+  if (std::strcmp(act, "add") == 0) {
+    int64_t proto = static_cast<int64_t>(mesh_->activeProtocol());
+    core::web::jsonGetInt(s, n, "protocol", proto);
+    char name[32]{};
+    char key[96]{};
+    bool isHashtag = false;
+    core::web::jsonGetString(s, n, "name", name, sizeof(name));
+    core::web::jsonGetString(s, n, "key", key, sizeof(key));
+    core::web::jsonGetBool(s, n, "isHashtag", isHashtag);
+    if (name[0] == '\0') {
+      sendErrJson(422, "VALIDATION_ERROR", "Channel name is required");
+      return;
+    }
+
+    uint8_t outId = 0;
+    core::Error err = core::Error::InvalidArg;
+    if (proto == 1) {
+      if (isHashtag || key[0] == '\0') {
+        err = mesh_->addMeshCoreHashtagChannel(name, &outId);
+      } else {
+        err = mesh_->addMeshCorePskChannel(name, key, &outId);
+      }
+    } else {
+      err = mesh_->addMeshtasticChannel(name, key, &outId);
+    }
+
+    if (err == core::Error::Ok) {
+      JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+      j.appendf("{\"ok\":true,\"channelId\":%u,\"revision\":%lu}", static_cast<unsigned>(outId),
+                static_cast<unsigned long>(mesh_->revision()));
+      sendJson(200, jsonBuf_);
+    } else if (err == core::Error::OutOfMemory) {
+      sendErrJson(409, "CHANNEL_LIMIT", "Maximum 16 channels reached");
+    } else {
+      sendErrJson(422, "INVALID_CHANNEL", "Invalid channel name or key (use Base64 or Hex PSK)");
+    }
+  } else if (std::strcmp(act, "remove") == 0) {
+    int64_t chId = -1;
+    if (!core::web::jsonGetInt(s, n, "channelId", chId) || chId < 0 || chId > 255) {
+      sendErrJson(422, "VALIDATION_ERROR", "Missing channelId");
+      return;
+    }
+    const auto err = mesh_->removeChannel(static_cast<uint8_t>(chId));
+    if (err == core::Error::Ok) {
+      sendOkJson();
+    } else if (err == core::Error::Blocked) {
+      sendErrJson(409, "DEFAULT_CHANNEL", "Cannot delete default primary channel");
+    } else {
+      sendErrJson(404, "NOT_FOUND", "Channel not found");
+    }
+  } else if (std::strcmp(act, "announce") == 0) {
+    const auto err = mesh_->sendAnnounce();
+    if (err == core::Error::Ok) {
+      sendOkJson();
+    } else if (err == core::Error::Blocked) {
+      sendErrJson(409, "TX_BLOCKED", "Transmit blocked (listen-only or radio off)");
+    } else {
+      sendErrJson(500, "ANNOUNCE_FAILED", "Could not transmit node announce");
+    }
+  } else if (std::strcmp(act, "clearHints") == 0) {
+    mesh_->clearHeardHints();
+    sendOkJson();
+  } else {
+    sendErrJson(422, "VALIDATION_ERROR", "Unknown channel action");
+  }
+}
+
+void WebConsoleServer::scanMapStyles(bool force) {
+  const uint32_t now = millis();
+  if (!force && lastMapScanMs_ != 0 && (now - lastMapScanMs_) < 30000U) {
+    return;
+  }
+  lastMapScanMs_ = now;
+  mapStyleCount_ = 0;
+
+  if (bsp_ == nullptr || !bsp_->storage().sdMounted()) return;
+
+  bsp::SpiGuard guard(bsp_->spi(), 250);
+  if (!guard.acquired()) return;
+
+  if (!SD.exists("/maps")) return;
+  File root = SD.open("/maps");
+  if (!root || !root.isDirectory()) {
+    if (root) root.close();
+    return;
+  }
+
+  bool hasDark = false;
+  bool hasStreet = false;
+  bool hasTopo = false;
+  bool hasSat = false;
+  bool hasFlat = false;
+  char extra[kMaxMapStyles][24]{};
+  size_t extraN = 0;
+
+  File entry = root.openNextFile();
+  int rootLimit = 32;
+  while (entry && rootLimit-- > 0) {
+    if (entry.isDirectory()) {
+      const char* base = baseNameOf(entry.name());
+      if (base[0] != '\0' && base[0] != '.') {
+        if (isAllDigitsStr(base)) {
+          hasFlat = true;
+        } else if (strcasecmp(base, "dark") == 0) {
+          hasDark = true;
+        } else if (strcasecmp(base, "street") == 0) {
+          hasStreet = true;
+        } else if (strcasecmp(base, "topo") == 0) {
+          hasTopo = true;
+        } else if (strcasecmp(base, "sat") == 0) {
+          hasSat = true;
+        } else if (core::web::isSafeSlug(base) && extraN < kMaxMapStyles) {
+          snprintf(extra[extraN++], sizeof(extra[0]), "%.23s", base);
+        }
+      }
+    }
+    entry.close();
+    entry = root.openNextFile();
+  }
+  root.close();
+
+  auto inspectZoomAndCenter = [](MapStyleEntry& st) {
+    File dir = SD.open(st.basePath);
+    if (!dir || !dir.isDirectory()) {
+      if (dir) dir.close();
+      return;
+    }
+    uint8_t zooms[20]{};
+    size_t zCount = 0;
+    File zf = dir.openNextFile();
+    int zLim = 24;
+    while (zf && zLim-- > 0) {
+      if (zf.isDirectory()) {
+        const char* zb = baseNameOf(zf.name());
+        if (isAllDigitsStr(zb)) {
+          const int zv = atoi(zb);
+          if (zv >= 0 && zv <= 18 && zCount < 20) {
+            zooms[zCount++] = static_cast<uint8_t>(zv);
+          }
+        }
+      }
+      zf.close();
+      zf = dir.openNextFile();
+    }
+    dir.close();
+    if (zCount == 0) return;
+
+    // Sort small zoom list ascending
+    for (size_t i = 0; i < zCount; ++i) {
+      for (size_t k = i + 1; k < zCount; ++k) {
+        if (zooms[k] < zooms[i]) {
+          const uint8_t tmp = zooms[i];
+          zooms[i] = zooms[k];
+          zooms[k] = tmp;
+        }
+      }
+    }
+    st.minZ = zooms[0];
+    st.maxZ = zooms[zCount - 1];
+
+    // Pick a middle zoom folder to discover an approximate bounding center fast
+    const uint8_t sampleZ = zooms[zCount / 2];
+    char zPath[56];
+    snprintf(zPath, sizeof(zPath), "%.38s/%u", st.basePath, static_cast<unsigned>(sampleZ));
+    File zDir = SD.open(zPath);
+    if (!zDir || !zDir.isDirectory()) {
+      if (zDir) zDir.close();
+      return;
+    }
+    int32_t xMin = 0x7FFFFFFF, xMax = -1, xSample = -1;
+    File xf = zDir.openNextFile();
+    int xLim = 48;
+    while (xf && xLim-- > 0) {
+      if (xf.isDirectory()) {
+        const char* xb = baseNameOf(xf.name());
+        if (isAllDigitsStr(xb)) {
+          const int32_t xv = atoi(xb);
+          if (xv < xMin) xMin = xv;
+          if (xv > xMax) xMax = xv;
+          xSample = xv;
+        }
+      }
+      xf.close();
+      xf = zDir.openNextFile();
+    }
+    zDir.close();
+    if (xMax < 0) return;
+
+    const int32_t xPick = (xMin <= xMax) ? (xMin + (xMax - xMin) / 2) : xSample;
+    char xPath[72];
+    snprintf(xPath, sizeof(xPath), "%.52s/%ld", zPath, static_cast<long>(xPick));
+    File xDir = SD.open(xPath);
+    if (!xDir || !xDir.isDirectory()) {
+      if (xDir) xDir.close();
+      snprintf(xPath, sizeof(xPath), "%.52s/%ld", zPath, static_cast<long>(xSample));
+      xDir = SD.open(xPath);
+      if (!xDir || !xDir.isDirectory()) {
+        if (xDir) xDir.close();
+        return;
+      }
+    }
+    int32_t yMin = 0x7FFFFFFF, yMax = -1;
+    File yf = xDir.openNextFile();
+    int yLim = 48;
+    while (yf && yLim-- > 0) {
+      if (!yf.isDirectory()) {
+        const char* yb = baseNameOf(yf.name());
+        char numBuf[16]{};
+        size_t nl = 0;
+        while (yb[nl] >= '0' && yb[nl] <= '9' && nl + 1 < sizeof(numBuf)) {
+          numBuf[nl] = yb[nl];
+          ++nl;
+        }
+        if (nl > 0) {
+          const int32_t yv = atoi(numBuf);
+          if (yv < yMin) yMin = yv;
+          if (yv > yMax) yMax = yv;
+        }
+      }
+      yf.close();
+      yf = xDir.openNextFile();
+    }
+    xDir.close();
+
+    if (yMax >= 0) {
+      const int32_t yPick = yMin + (yMax - yMin) / 2;
+      tileToLatLonCenter(sampleZ, xPick, yPick, st.centerLat, st.centerLon);
+      st.hasCenter = true;
+    }
+  };
+
+  auto addStyle = [&](const char* id, const char* label, const char* base, const char* fb) {
+    if (mapStyleCount_ >= kMaxMapStyles) return;
+    auto& st = mapStyles_[mapStyleCount_++];
+    st = MapStyleEntry{};
+    snprintf(st.id, sizeof(st.id), "%.23s", id);
+    snprintf(st.label, sizeof(st.label), "%.23s", label);
+    snprintf(st.basePath, sizeof(st.basePath), "%.39s", base);
+    if (fb != nullptr) {
+      snprintf(st.fallbackPath, sizeof(st.fallbackPath), "%.39s", fb);
+    }
+    inspectZoomAndCenter(st);
+  };
+
+  if (hasDark && hasStreet) {
+    addStyle("dark", "Dark", "/maps/dark", "/maps/street");
+  } else if (hasDark) {
+    addStyle("dark", "Dark", "/maps/dark", nullptr);
+  } else if (hasStreet) {
+    addStyle("dark", "Dark", "/maps/street", nullptr);
+  }
+  if (hasStreet) addStyle("street", "Street", "/maps/street", nullptr);
+  if (hasTopo) addStyle("topo", "Topo", "/maps/topo", nullptr);
+  if (hasSat) addStyle("sat", "Satellite", "/maps/sat", nullptr);
+  for (size_t i = 0; i < extraN && mapStyleCount_ < kMaxMapStyles; ++i) {
+    char lbl[24]{};
+    char bp[40]{};
+    prettyStyleLabel(extra[i], lbl, sizeof(lbl));
+    snprintf(bp, sizeof(bp), "/maps/%.23s", extra[i]);
+    addStyle(extra[i], lbl, bp, nullptr);
+  }
+  if (hasFlat && mapStyleCount_ < kMaxMapStyles) {
+    addStyle("tiles", "Tiles", "/maps", nullptr);
+  }
+}
+
+void WebConsoleServer::handleMapMeta() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const bool force = server_.hasArg("rescan") && server_.arg("rescan") == "1";
+  scanMapStyles(force);
+
+  const auto& gc = gps_->config();
+  const auto& gs = gps_->snapshot();
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"sdReady\":%s,\"styles\":[",
+            (bsp_ && bsp_->storage().sdMounted()) ? "true" : "false");
+  for (size_t i = 0; i < mapStyleCount_; ++i) {
+    const auto& st = mapStyles_[i];
+    j.appendf("%s{\"id\":", i ? "," : "");
+    j.appendQuoted(st.id);
+    j.append(",\"label\":");
+    j.appendQuoted(st.label);
+    j.appendf(",\"minZ\":%u,\"maxZ\":%u,\"hasCenter\":%s,\"centerLat\":%.5f,\"centerLon\":%.5f}",
+              static_cast<unsigned>(st.minZ), static_cast<unsigned>(st.maxZ),
+              st.hasCenter ? "true" : "false", st.centerLat, st.centerLon);
+  }
+
+  j.appendf("],\"gps\":{\"enabled\":%s,\"hasFix\":%s,\"fixMode\":%u,\"lat\":%.6f,\"lon\":%.6f,"
+            "\"altM\":%.1f,\"accM\":%.1f,\"satsUsed\":%u,\"satCount\":%u},\"track\":[",
+            gc.enabled ? "true" : "false", gs.hasFix ? "true" : "false",
+            static_cast<unsigned>(gs.fixMode), static_cast<double>(gs.latE7) / 1e7,
+            static_cast<double>(gs.lonE7) / 1e7, static_cast<double>(gs.altitudeM),
+            static_cast<double>(gs.estimatedAccuracyM()), static_cast<unsigned>(gs.satsUsed),
+            static_cast<unsigned>(gs.satCount));
+
+  const size_t tCount = gps_->trackCount();
+  for (size_t i = 0; i < tCount; ++i) {
+    const auto pt = gps_->trackPointAt(i);
+    j.appendf("%s[%.6f,%.6f]", i ? "," : "", static_cast<double>(pt.latE7) / 1e7,
+              static_cast<double>(pt.lonE7) / 1e7);
+  }
+
+  j.append("],\"peers\":[");
+  const size_t pCount = mesh_->peerCount();
+  size_t emitted = 0;
+  for (size_t i = 0; i < pCount; ++i) {
+    const auto* p = mesh_->peerAt(i);
+    if (p == nullptr || !p->hasPosition) continue;
+    char idHex[12];
+    snprintf(idHex, sizeof(idHex), "!%08lx", static_cast<unsigned long>(p->nodeId));
+    const bool isRep = (p->nodeRole == 2U || p->nodeRole == 4U);
+    j.appendf("%s{\"protocol\":%u,\"nodeId\":%lu,\"nodeIdHex\":", emitted++ ? "," : "",
+              static_cast<unsigned>(p->protocol), static_cast<unsigned long>(p->nodeId));
+    j.appendQuoted(idHex);
+    j.append(",\"shortName\":");
+    j.appendQuoted(p->shortName);
+    j.append(",\"longName\":");
+    j.appendQuoted(p->longName);
+    j.appendf(",\"isRepeater\":%s,\"lat\":%.6f,\"lon\":%.6f,\"altM\":%ld,"
+              "\"rssi\":%.1f,\"snr\":%.1f,\"hops\":%u,\"lastHeardSec\":%lu}",
+              isRep ? "true" : "false", static_cast<double>(p->latE7) / 1e7,
+              static_cast<double>(p->lonE7) / 1e7, static_cast<long>(p->altMeters),
+              static_cast<double>(p->lastRssiDbm), static_cast<double>(p->lastSnrDb),
+              static_cast<unsigned>(p->lastHops), static_cast<unsigned long>(p->lastHeardSec));
+  }
+  j.append("]}");
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleMapTile() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (bsp_ == nullptr || !bsp_->storage().sdMounted()) {
+    server_.send(404, "text/plain", "SD card not mounted");
+    return;
+  }
+
+  const String styleStr = server_.arg("style");
+  const String zStr = server_.arg("z");
+  const String xStr = server_.arg("x");
+  const String yStr = server_.arg("y");
+  if (!core::web::isSafeSlug(styleStr.c_str()) || !isAllDigitsStr(zStr.c_str()) ||
+      !isAllDigitsStr(xStr.c_str()) || !isAllDigitsStr(yStr.c_str())) {
+    sendErrJson(422, "VALIDATION_ERROR", "Invalid tile coordinates");
+    return;
+  }
+
+  const int z = atoi(zStr.c_str());
+  const long x = atol(xStr.c_str());
+  const long y = atol(yStr.c_str());
+  if (z < 0 || z > 18) {
+    sendErrJson(422, "VALIDATION_ERROR", "Zoom out of range");
+    return;
+  }
+  const long maxTile = 1L << z;
+  if (x < 0 || x >= maxTile || y < 0 || y >= maxTile) {
+    server_.send(404, "text/plain", "Tile out of bounds");
+    return;
+  }
+
+  char basePath[40]{};
+  char fbPath[40]{};
+  bool applyDarkOnDirect = false;
+  if (strcasecmp(styleStr.c_str(), "tiles") == 0) {
+    snprintf(basePath, sizeof(basePath), "/maps");
+  } else {
+    scanMapStyles(false);
+    bool matched = false;
+    for (size_t i = 0; i < mapStyleCount_; ++i) {
+      if (strcasecmp(mapStyles_[i].id, styleStr.c_str()) == 0) {
+        snprintf(basePath, sizeof(basePath), "%.39s", mapStyles_[i].basePath);
+        snprintf(fbPath, sizeof(fbPath), "%.39s", mapStyles_[i].fallbackPath);
+        if (strcasecmp(mapStyles_[i].id, "dark") == 0 &&
+            std::strcmp(mapStyles_[i].basePath, "/maps/street") == 0) {
+          applyDarkOnDirect = true;
+        }
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      snprintf(basePath, sizeof(basePath), "/maps/%.23s", styleStr.c_str());
+    }
+  }
+
+  char pJpg[76], pPng[76], fbJpg[76]{}, fbPng[76]{};
+  snprintf(pJpg, sizeof(pJpg), "%.39s/%d/%ld/%ld.jpg", basePath, z, x, y);
+  snprintf(pPng, sizeof(pPng), "%.39s/%d/%ld/%ld.png", basePath, z, x, y);
+  const bool hasFb = (fbPath[0] != '\0');
+  if (hasFb) {
+    snprintf(fbJpg, sizeof(fbJpg), "%.39s/%d/%ld/%ld.jpg", fbPath, z, x, y);
+    snprintf(fbPng, sizeof(fbPng), "%.39s/%d/%ld/%ld.png", fbPath, z, x, y);
+  }
+
+  uint8_t* tileBuf = nullptr;
+  size_t tileLen = 0;
+  bool isJpg = false;
+  bool usedDarkFallback = applyDarkOnDirect;
+
+  auto tryReadLocked = [&](const char* path) -> bool {
+    if (!SD.exists(path)) return false;
+    File f = SD.open(path, FILE_READ);
+    if (!f || f.isDirectory()) {
+      if (f) f.close();
+      return false;
+    }
+    const size_t sz = static_cast<size_t>(f.size());
+    if (sz == 0 || sz > 163840U) {
+      f.close();
+      return false;
+    }
+    tileBuf = static_cast<uint8_t*>(heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (tileBuf == nullptr) {
+      f.close();
+      return false;
+    }
+    const size_t got = f.read(tileBuf, sz);
+    f.close();
+    if (got != sz) {
+      heap_caps_free(tileBuf);
+      tileBuf = nullptr;
+      return false;
+    }
+    tileLen = sz;
+    return true;
+  };
+
+  {
+    bsp::SpiGuard guard(bsp_->spi(), 200);
+    if (guard.acquired()) {
+      if (tryReadLocked(pJpg)) {
+        isJpg = true;
+      } else if (tryReadLocked(pPng)) {
+        isJpg = false;
+      } else if (hasFb && tryReadLocked(fbJpg)) {
+        isJpg = true;
+        usedDarkFallback = true;
+      } else if (hasFb && tryReadLocked(fbPng)) {
+        isJpg = false;
+        usedDarkFallback = true;
+      }
+    }
+  }
+
+  if (tileBuf == nullptr || tileLen == 0) {
+    server_.sendHeader("Cache-Control", "public, max-age=300");
+    server_.send(404, "text/plain", "Tile not found");
+    return;
+  }
+
+  server_.sendHeader("Cache-Control", "public, max-age=86400");
+  if (usedDarkFallback) {
+    server_.sendHeader("X-Tile-Fallback", "street-dark");
+  }
+  server_.send_P(200, isJpg ? "image/jpeg" : "image/png", reinterpret_cast<const char*>(tileBuf),
+                 tileLen);
+  heap_caps_free(tileBuf);
+}
+
+void WebConsoleServer::handleMapBroadcast() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const auto err = gps_->broadcastPositionNow();
+  if (err == core::Error::Ok) {
+    sendOkJson();
+  } else if (err == core::Error::NotFound) {
+    sendErrJson(409, "NO_GPS_FIX", "Waiting for GPS satellite fix");
+  } else if (err == core::Error::Blocked) {
+    sendErrJson(409, "TX_BLOCKED", "Transmit blocked (listen-only or radio off)");
+  } else {
+    sendErrJson(500, "TX_FAILED", "Could not broadcast position");
+  }
 }
 
 }  // namespace lily::conn

@@ -405,6 +405,34 @@ inline bool isSafeSdPath(const char* path) {
   return true;
 }
 
+// Validates safe alphanumeric slug / map style directory name (1..24 chars of [A-Za-z0-9_-])
+inline bool isSafeSlug(const char* s) {
+  if (s == nullptr || s[0] == '\0') return false;
+  size_t len = 0;
+  for (; s[len] != '\0'; ++len) {
+    if (len >= 24) return false;
+    const char c = s[len];
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '-' || c == '_';
+    if (!ok) return false;
+  }
+  return len > 0;
+}
+
+// Extracts raw JSON sub-object slice for a given top-level key (for nested config restore)
+inline bool jsonGetObject(const char* json,
+                          size_t jsonLen,
+                          const char* key,
+                          const char*& outPtr,
+                          size_t& outLen) {
+  size_t vs = 0, ve = 0;
+  if (!detail::findJsonKeyValue(json, jsonLen, key, vs, ve)) return false;
+  if (ve < vs + 2 || json[vs] != '{' || json[ve - 1] != '}') return false;
+  outPtr = json + vs;
+  outLen = ve - vs;
+  return true;
+}
+
 // Fast RGB565 frame RLE encoder for Screen Mirror streaming.
 // Format:
 //   8-byte header: ['O','G','F','1' (RLE) | '0' (raw), wLo, wHi, hLo, hHi]

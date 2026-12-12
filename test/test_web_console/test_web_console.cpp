@@ -74,6 +74,19 @@ void test_json_escape_and_flat_parser() {
   TEST_ASSERT_TRUE(isSafeSdPath("/apps/snake/main.lua"));
   TEST_ASSERT_FALSE(isSafeSdPath("/apps/../secrets"));
   TEST_ASSERT_FALSE(isSafeSdPath("relative/path"));
+
+  TEST_ASSERT_TRUE(isSafeSlug("dark"));
+  TEST_ASSERT_TRUE(isSafeSlug("my_app-01"));
+  TEST_ASSERT_FALSE(isSafeSlug(""));
+  TEST_ASSERT_FALSE(isSafeSlug("../dark"));
+  TEST_ASSERT_FALSE(isSafeSlug("a/b"));
+
+  const char* subPtr = nullptr;
+  size_t subLen = 0;
+  TEST_ASSERT_TRUE(jsonGetObject(body, len, "nested", subPtr, subLen));
+  int64_t aVal = 0;
+  TEST_ASSERT_TRUE(jsonGetInt(subPtr, subLen, "a", aVal));
+  TEST_ASSERT_EQUAL_INT64(1, aVal);
 }
 
 void test_mirror_rle_encoder() {
