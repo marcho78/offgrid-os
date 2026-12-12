@@ -184,7 +184,33 @@ void QuickControlsOverlay::create(lv_obj_t* topLayer, ScreenManager& mgr) {
   lv_obj_set_size(hdrRight, LV_SIZE_CONTENT, 24);
   lv_obj_set_flex_flow(hdrRight, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(hdrRight, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_column(hdrRight, 8, 0);
+  lv_obj_set_style_pad_column(hdrRight, 6, 0);
+
+  // 1-tap Meshtastic <-> MeshCore switcher pill right in Quick Controls header
+  netBtn_ = lv_button_create(hdrRight);
+  clearChrome(netBtn_);
+  lv_obj_set_size(netBtn_, LV_SIZE_CONTENT, 22);
+  lv_obj_set_style_radius(netBtn_, 11, 0);
+  lv_obj_set_style_bg_color(netBtn_, lv_color_hex(colors::kContainer), 0);
+  lv_obj_set_style_bg_opa(netBtn_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_color(netBtn_, lv_color_hex(colors::kPrimary), 0);
+  lv_obj_set_style_border_width(netBtn_, 1, 0);
+  lv_obj_set_style_pad_left(netBtn_, 8, 0);
+  lv_obj_set_style_pad_right(netBtn_, 8, 0);
+  lv_obj_set_style_outline_color(netBtn_, lv_color_hex(colors::kWhite), LV_STATE_FOCUS_KEY);
+  lv_obj_set_style_outline_width(netBtn_, 2, LV_STATE_FOCUS_KEY);
+  lv_obj_set_style_outline_pad(netBtn_, 1, LV_STATE_FOCUS_KEY);
+  lv_obj_add_event_cb(
+      netBtn_,
+      [](lv_event_t* e) { onNetSwitchClick(lv_event_get_user_data(e)); },
+      LV_EVENT_CLICKED, this);
+
+  netLbl_ = lv_label_create(netBtn_);
+  lv_label_set_text(netLbl_, "MeshCore");
+  lv_obj_set_style_text_font(netLbl_, Theme::fontLabel10(), 0);
+  lv_obj_set_style_text_color(netLbl_, lv_color_hex(colors::kOnContainer), 0);
+  lv_obj_center(netLbl_);
+  lv_obj_set_event_bubble(netLbl_, true);
 
   batLbl_ = lv_label_create(hdrRight);
   lv_label_set_text(batLbl_, "100%");
@@ -316,8 +342,10 @@ void QuickControlsOverlay::create(lv_obj_t* topLayer, ScreenManager& mgr) {
 
   focusOrder_[8] = closeHandleBtn_;
   focusOrder_[9] = settingsBtn_;
+  focusOrder_[10] = netBtn_;
   lv_group_add_obj(group_, closeHandleBtn_);
   lv_group_add_obj(group_, settingsBtn_);
+  lv_group_add_obj(group_, netBtn_);
 
   syncFromState();
 }
@@ -367,6 +395,9 @@ void QuickControlsOverlay::syncFromState() {
   const ShellState& st = mgr_->state();
   lv_label_set_text(timeLbl_, st.clockStr);
   lv_label_set_text(dateLbl_, st.dateStr);
+  if (netLbl_ != nullptr) {
+    lv_label_set_text(netLbl_, st.loraProfile == 1U ? "MeshCore" : "Meshtastic");
+  }
   char batBuf[10];
   snprintf(batBuf, sizeof(batBuf), "%u%%", st.batteryPct);
   lv_label_set_text(batLbl_, batBuf);
@@ -457,7 +488,7 @@ void QuickControlsOverlay::toggleByIndex(size_t idx) {
 
 int32_t QuickControlsOverlay::currentFocusIdx() const {
   lv_obj_t* focused = lv_group_get_focused(group_);
-  for (int32_t i = 0; i < 10; ++i) {
+  for (int32_t i = 0; i < 11; ++i) {
     if (focusOrder_[i] == focused) {
       return i;
     }
@@ -466,7 +497,7 @@ int32_t QuickControlsOverlay::currentFocusIdx() const {
 }
 
 void QuickControlsOverlay::focusByIndex(int32_t idx) {
-  if (idx < 0 || idx >= 10 || focusOrder_[idx] == nullptr) {
+  if (idx < 0 || idx >= 11 || focusOrder_[idx] == nullptr) {
     return;
   }
   lv_group_focus_obj(focusOrder_[idx]);
@@ -507,7 +538,7 @@ bool QuickControlsOverlay::handleTrackball(core::TrackballAction action, uint8_t
       return true;
     }
     if (action == core::TrackballAction::Up) {
-      focusByIndex(cur >= 2 ? (cur - 2) : 9);
+      focusByIndex(cur >= 2 ? (cur - 2) : (cur == 0 ? 10 : 9));
       return true;
     }
     if (action == core::TrackballAction::Down) {
@@ -533,11 +564,24 @@ bool QuickControlsOverlay::handleTrackball(core::TrackballAction action, uint8_t
       return true;
     }
     if (action == core::TrackballAction::Left) {
-      focusByIndex(0);
+      focusByIndex(10);
       return true;
     }
     if (action == core::TrackballAction::Click) {
       onSettingsClick(this);
+      return true;
+    }
+  } else if (cur == 10) {  // Network Switcher pill
+    if (action == core::TrackballAction::Down) {
+      focusByIndex(0);
+      return true;
+    }
+    if (action == core::TrackballAction::Right) {
+      focusByIndex(9);
+      return true;
+    }
+    if (action == core::TrackballAction::Click) {
+      onNetSwitchClick(this);
       return true;
     }
   }
@@ -573,6 +617,16 @@ void QuickControlsOverlay::onSettingsClick(void* ctx) {
   if (self != nullptr && self->mgr_ != nullptr) {
     self->mgr_->closeQuickControls();
     self->mgr_->push(core::ScreenId::Settings);
+  }
+}
+
+void QuickControlsOverlay::onNetSwitchClick(void* ctx) {
+  auto* self = static_cast<QuickControlsOverlay*>(ctx);
+  if (self == nullptr || self->mgr_ == nullptr) return;
+  if (self->mgr_->hooks().onRadioProfileSwitched != nullptr) {
+    const uint8_t next = (self->mgr_->state().loraProfile == 1U) ? 0U : 1U;
+    self->mgr_->hooks().onRadioProfileSwitched(next, self->mgr_->hooks().radioCtx);
+    self->syncFromState();
   }
 }
 

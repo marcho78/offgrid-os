@@ -714,13 +714,8 @@ class RadioConfigScreen final : public IScreen {
   static void onProfileSelect(int32_t idx, void* ctx) {
     auto* self = static_cast<RadioConfigScreen*>(ctx);
     const auto prof = static_cast<core::RadioProfile>(idx);
-    if (prof == core::RadioProfile::Meshtastic) {
-      core::applyPresetToConfig(self->staged_, core::ModemPresetId::MeshLongFast);
-    } else if (prof == core::RadioProfile::MeshCore) {
-      core::applyPresetToConfig(self->staged_, core::ModemPresetId::MeshCoreUsCa);
-    } else {
-      core::applyPresetToConfig(self->staged_, core::ModemPresetId::RawBalanced);
-    }
+    self->staged_ = self->radio_.savedProfileConfig(prof);
+    self->staged_.profile = prof;
     self->refreshUi();
   }
 

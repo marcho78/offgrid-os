@@ -68,22 +68,45 @@ class HomeScreen final : public IScreen {
     lv_obj_set_style_text_font(dateLbl_, Theme::fontTitle15(), 0);
     lv_obj_set_style_text_color(dateLbl_, lv_color_hex(colors::kTextPrimary), 0);
 
-    lv_obj_t* radioPill = lv_obj_create(ctxBar);
+    lv_obj_t* radioPill = lv_button_create(ctxBar);
     clearChrome(radioPill);
     lv_obj_set_size(radioPill, LV_SIZE_CONTENT, 20);
+    lv_obj_set_style_radius(radioPill, 10, 0);
+    lv_obj_set_style_bg_color(radioPill, lv_color_hex(colors::kTile), 0);
+    lv_obj_set_style_bg_opa(radioPill, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(radioPill, lv_color_hex(colors::kDivider), 0);
+    lv_obj_set_style_border_width(radioPill, 1, 0);
+    lv_obj_set_style_pad_left(radioPill, 7, 0);
+    lv_obj_set_style_pad_right(radioPill, 7, 0);
     lv_obj_set_flex_flow(radioPill, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(radioPill, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_flex_align(radioPill, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(radioPill, 5, 0);
+    lv_obj_add_style(radioPill, Theme::pressedStyle(), LV_STATE_PRESSED);
+    lv_obj_add_event_cb(
+        radioPill,
+        [](lv_event_t* e) {
+          auto* self = static_cast<HomeScreen*>(lv_event_get_user_data(e));
+          if (self == nullptr || self->mgr_ == nullptr) return;
+          if (self->mgr_->hooks().onRadioProfileSwitched != nullptr) {
+            const uint8_t next = (self->mgr_->state().loraProfile == 1U) ? 0U : 1U;
+            self->mgr_->hooks().onRadioProfileSwitched(next, self->mgr_->hooks().radioCtx);
+            self->refreshTiles(*self->mgr_);
+          }
+        },
+        LV_EVENT_CLICKED, this);
 
     radioDot_ = lv_obj_create(radioPill);
     clearChrome(radioDot_);
     lv_obj_set_size(radioDot_, 6, 6);
     lv_obj_set_style_radius(radioDot_, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(radioDot_, LV_OPA_COVER, 0);
+    lv_obj_set_event_bubble(radioDot_, true);
 
     radioLbl_ = lv_label_create(radioPill);
-    lv_obj_set_style_text_font(radioLbl_, Theme::fontSecondary11(), 0);
-    lv_obj_set_style_text_color(radioLbl_, lv_color_hex(colors::kTextSecondary), 0);
+    lv_obj_set_style_text_font(radioLbl_, Theme::fontLabel10(), 0);
+    lv_obj_set_style_text_color(radioLbl_, lv_color_hex(colors::kTextPrimary), 0);
+    lv_obj_set_event_bubble(radioLbl_, true);
 
     // 3x2 App Tile Grid (6 tiles: 96x74 each, 6px gap -> exact 300x154)
     struct TileDef {
@@ -345,18 +368,22 @@ class HomeScreen final : public IScreen {
     lv_label_set_text(dateLbl_, st.dateStr);
 
     char buf[36];
+    const char* netTag = (st.loraProfile == 1U)
+                             ? "MeshCore"
+                             : ((st.loraProfile == 2U) ? "Raw LoRa" : "Meshtastic");
     if (!st.loraOn) {
       lv_obj_set_style_bg_color(radioDot_, lv_color_hex(colors::kTextMuted), 0);
-      lv_label_set_text(radioLbl_, "Radio off");
+      snprintf(buf, sizeof(buf), "%s · Off", netTag);
+      lv_label_set_text(radioLbl_, buf);
     } else if (st.listenOnly) {
       lv_obj_set_style_bg_color(radioDot_, lv_color_hex(colors::kTx), 0);
-      snprintf(buf, sizeof(buf), "Listen · %lu.%03lu MHz",
+      snprintf(buf, sizeof(buf), "%s · %lu.%03lu", netTag,
                static_cast<unsigned long>(st.loraFreqKhz / 1000),
                static_cast<unsigned long>(st.loraFreqKhz % 1000));
       lv_label_set_text(radioLbl_, buf);
     } else {
       lv_obj_set_style_bg_color(radioDot_, lv_color_hex(colors::kRx), 0);
-      snprintf(buf, sizeof(buf), "Listening · %lu.%03lu MHz",
+      snprintf(buf, sizeof(buf), "%s · %lu.%03lu", netTag,
                static_cast<unsigned long>(st.loraFreqKhz / 1000),
                static_cast<unsigned long>(st.loraFreqKhz % 1000));
       lv_label_set_text(radioLbl_, buf);

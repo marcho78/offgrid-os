@@ -65,6 +65,8 @@ class RadioService {
   core::Error init(bsp::Bsp& bsp);
   RadioHardwareDiag readHardwareDiag();
   core::Error applyConfig(const core::RadioConfig& cfg, bool saveToNvs = true);
+  core::Error switchProfile(core::RadioProfile target);
+  const core::RadioConfig& savedProfileConfig(core::RadioProfile profile) const;
   core::Error setEnabled(bool on);
   void setListenOnly(bool listenOnly);
 
@@ -99,6 +101,8 @@ class RadioService {
  private:
   core::Error loadConfigFromNvs();
   core::Error saveConfigToNvs() const;
+  static const char* nvsKeyForProfile(core::RadioProfile profile);
+  static core::RadioConfig defaultConfigForProfile(core::RadioProfile profile);
   core::Error configureHardware(const core::RadioConfig& cfg);
   core::Error startRxMode();
   void handleDio1Event(uint32_t nowMs);
@@ -113,6 +117,7 @@ class RadioService {
   SX1262* radio_ = nullptr;
 
   core::RadioConfig config_ = core::defaultRadioConfig();
+  core::RadioConfig savedProfiles_[3]{};
   RadioMetrics metrics_{};
 
   uint32_t txStartMs_ = 0;

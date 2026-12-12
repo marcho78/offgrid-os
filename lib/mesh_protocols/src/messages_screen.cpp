@@ -61,7 +61,7 @@ class MessagesScreen final : public IScreen {
     tabs_.create(hdr.rightSlot, kTabs, 2, gShowChannelsTab ? 1U : 0U, true, onTabChange, this,
                  group);
 
-    // Sub-bar: active protocol/preset + Announce [A] action pill
+    // Sub-bar: 1-tap Network Switcher pill (Meshtastic <-> MeshCore) + Announce [A] pill
     lv_obj_t* subBar = lv_obj_create(root);
     clearChrome(subBar);
     lv_obj_set_size(subBar, layout::kScreenW, 24);
@@ -70,12 +70,34 @@ class MessagesScreen final : public IScreen {
     lv_obj_set_flex_flow(subBar, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(subBar, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(subBar, 6, 0);
 
-    protoLbl_ = lv_label_create(subBar);
+    lv_obj_t* protoBtn = lv_button_create(subBar);
+    clearChrome(protoBtn);
+    lv_obj_set_size(protoBtn, LV_SIZE_CONTENT, 20);
+    lv_obj_set_style_radius(protoBtn, 10, 0);
+    lv_obj_set_style_bg_color(protoBtn, lv_color_hex(colors::kTile), 0);
+    lv_obj_set_style_bg_opa(protoBtn, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(protoBtn, lv_color_hex(colors::kPrimary), 0);
+    lv_obj_set_style_border_width(protoBtn, 1, 0);
+    lv_obj_set_style_pad_left(protoBtn, 8, 0);
+    lv_obj_set_style_pad_right(protoBtn, 8, 0);
+    lv_obj_set_style_outline_color(protoBtn, lv_color_hex(colors::kWhite), LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_outline_width(protoBtn, 2, LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_outline_pad(protoBtn, 1, LV_STATE_FOCUS_KEY);
+    lv_obj_add_event_cb(
+        protoBtn,
+        [](lv_event_t* e) {
+          static_cast<MessagesScreen*>(lv_event_get_user_data(e))->toggleNetworkProfile();
+        },
+        LV_EVENT_CLICKED, this);
+
+    protoLbl_ = lv_label_create(protoBtn);
     lv_obj_set_style_text_font(protoLbl_, Theme::fontLabel10(), 0);
-    lv_obj_set_style_text_color(protoLbl_, lv_color_hex(colors::kTextSecondary), 0);
-    lv_label_set_long_mode(protoLbl_, LV_LABEL_LONG_DOT);
-    lv_obj_set_flex_grow(protoLbl_, 1);
+    lv_obj_set_style_text_color(protoLbl_, lv_color_hex(colors::kOnContainer), 0);
+    lv_obj_center(protoLbl_);
+    lv_obj_set_event_bubble(protoLbl_, true);
+    lv_group_add_obj(group, protoBtn);
 
     lv_obj_t* annBtn = lv_button_create(subBar);
     clearChrome(annBtn);
@@ -151,6 +173,10 @@ class MessagesScreen final : public IScreen {
       mgr.push(core::ScreenId::NodeIdentity);
       return true;
     }
+    if (ch == 'm' || ch == 'M') {
+      toggleNetworkProfile();
+      return true;
+    }
     if (ch == '1') {
       tabs_.setSelected(0, true);
       return true;
@@ -163,6 +189,18 @@ class MessagesScreen final : public IScreen {
   }
 
  private:
+  void toggleNetworkProfile() {
+    const uint8_t next = (mesh_.activeProtocol() == core::MeshProtocol::MeshCore) ? 0U : 1U;
+    if (mgr_ != nullptr && mgr_->hooks().onRadioProfileSwitched != nullptr) {
+      mgr_->hooks().onRadioProfileSwitched(next, mgr_->hooks().radioCtx);
+    } else {
+      radio_.switchProfile(next == 1U ? core::RadioProfile::MeshCore
+                                      : core::RadioProfile::Meshtastic);
+      mesh_.syncDefaultMeshtasticChannel();
+    }
+    rebuild();
+  }
+
   void triggerAnnounce() {
     const core::Error err = mesh_.sendAnnounce();
     if (err == core::Error::Blocked) {
@@ -186,8 +224,8 @@ class MessagesScreen final : public IScreen {
     const core::MeshProtocol proto = mesh_.activeProtocol();
     const auto& rc = radio_.config();
 
-    char subBuf[48];
-    snprintf(subBuf, sizeof(subBuf), "%s · %lu.%03lu MHz",
+    char subBuf[40];
+    snprintf(subBuf, sizeof(subBuf), "%s · %lu.%03lu [M]",
              proto == core::MeshProtocol::MeshCore ? "MeshCore" : "Meshtastic",
              static_cast<unsigned long>(rc.freqKhz / 1000U),
              static_cast<unsigned long>(rc.freqKhz % 1000U));

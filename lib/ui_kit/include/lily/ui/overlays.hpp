@@ -39,6 +39,7 @@ class QuickControlsOverlay {
 
   static void onBackdropClick(lv_event_t* e);
   static void onSettingsClick(void* ctx);
+  static void onNetSwitchClick(void* ctx);
   static void onCloseClick(void* ctx);
   static void onPillClick(lv_event_t* e);
   static void onBrightnessChange(int32_t val, void* ctx);
@@ -50,13 +51,15 @@ class QuickControlsOverlay {
   lv_obj_t* timeLbl_ = nullptr;
   lv_obj_t* dateLbl_ = nullptr;
   lv_obj_t* batLbl_ = nullptr;
+  lv_obj_t* netBtn_ = nullptr;
+  lv_obj_t* netLbl_ = nullptr;
   lv_obj_t* settingsBtn_ = nullptr;
   lv_obj_t* closeHandleBtn_ = nullptr;
   PillWidget pills_[6]{};
   ExpressiveSlider brightnessSlider_{};
   ExpressiveSlider volumeSlider_{};
   lv_group_t* group_ = nullptr;
-  lv_obj_t* focusOrder_[10]{};  // [0..5]=pills, [6]=brightness, [7]=volume, [8]=close, [9]=settings
+  lv_obj_t* focusOrder_[11]{};  // [0..5]=pills, [6]=brightness, [7]=volume, [8]=close, [9]=settings, [10]=netSwitch
   bool open_ = false;
   bool dirtySettings_ = false;
 };

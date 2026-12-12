@@ -19,6 +19,7 @@ class ShortcutSheetOverlay;
 struct ShellHooks {
   void (*onLoraEnabledChanged)(bool enabled, void* ctx) = nullptr;
   void (*onListenOnlyChanged)(bool listenOnly, void* ctx) = nullptr;
+  void (*onRadioProfileSwitched)(uint8_t profileIdx, void* ctx) = nullptr;
   void* radioCtx = nullptr;
   void (*onGpsEnabledChanged)(bool enabled, void* ctx) = nullptr;
   void* gpsCtx = nullptr;
@@ -54,6 +55,7 @@ struct ShellState {
 
   uint32_t loraFreqKhz = 915000;
   uint8_t loraSf = 9;
+  uint8_t loraProfile = 0;  // 0=Meshtastic, 1=MeshCore, 2=RawLoRa
   uint8_t signalBars = 3;
   uint8_t gpsSats = 0;
   bool gpsFix = false;

@@ -180,6 +180,48 @@ void onQuickListenOnlyToggle(bool listenOnly, void*) {
   Serial.printf("[RADIO] listenOnly=%d\n", listenOnly ? 1 : 0);
 }
 
+void onQuickRadioProfileSwitch(uint8_t profileIdx, void*) {
+  const auto target = (profileIdx == 1U)
+                          ? lily::core::RadioProfile::MeshCore
+                          : ((profileIdx == 2U) ? lily::core::RadioProfile::RawLoRa
+                                                : lily::core::RadioProfile::Meshtastic);
+  const auto err = gRadio.switchProfile(target);
+  if (gMesh != nullptr) {
+    gMesh->syncDefaultMeshtasticChannel();
+  }
+  const auto& rc = gRadio.config();
+  auto& st = gShell.state();
+  st.loraProfile = static_cast<uint8_t>(rc.profile);
+  st.loraFreqKhz = rc.freqKhz;
+  st.loraSf = rc.sf;
+  st.loraOn = gRadio.metrics().enabled;
+
+  // Keep BLE companion profile synced when not in Keyboard HID mode
+  if (gBle != nullptr && gBle->profile() != lily::conn::BleProfile::Keyboard) {
+    const auto bleProf = (rc.profile == lily::core::RadioProfile::MeshCore)
+                             ? lily::conn::BleProfile::MeshCore
+                             : lily::conn::BleProfile::Meshtastic;
+    gBle->setProfile(bleProf);
+    snprintf(st.bleLabel, sizeof(st.bleLabel), "%s", lily::conn::bleProfileName(gBle->profile()));
+  }
+  gShell.refreshStatusBar();
+
+  char toast[48];
+  snprintf(toast, sizeof(toast), "%s · %lu.%03lu MHz", lily::core::profileName(rc.profile),
+           static_cast<unsigned long>(rc.freqKhz / 1000U),
+           static_cast<unsigned long>(rc.freqKhz % 1000U));
+  gShell.showToast(toast,
+                   err == lily::core::Error::Ok ? lily::ui::ToastTone::Success
+                                                : lily::ui::ToastTone::Warn,
+                   2000);
+  Serial.printf("[RADIO] Switched profile -> %s %lu.%03lu MHz SF%u BW%lu sync=0x%02X (%s)\n",
+                lily::core::profileName(rc.profile),
+                static_cast<unsigned long>(rc.freqKhz / 1000U),
+                static_cast<unsigned long>(rc.freqKhz % 1000U), rc.sf,
+                static_cast<unsigned long>(rc.bwHz / 1000U), rc.syncWord,
+                lily::core::errorToString(err));
+}
+
 void onQuickGpsToggle(bool on, void*) {
   if (gGps == nullptr) return;
   const auto err = gGps->setEnabled(on);
@@ -481,6 +523,7 @@ void syncStateFromHardware() {
   st.listenOnly = rm.listenOnly;
   st.loraFreqKhz = rc.freqKhz;
   st.loraSf = rc.sf;
+  st.loraProfile = static_cast<uint8_t>(rc.profile);
   st.signalBars = lily::radio::RadioService::rssiToSignalBars(rm.instantRssiDbm, rm.enabled);
 
   st.gpsDetected = gDiag.gps.detected;
@@ -607,6 +650,7 @@ void setup() {
   lily::ui::ShellHooks hooks{};
   hooks.onLoraEnabledChanged = onQuickLoraToggle;
   hooks.onListenOnlyChanged = onQuickListenOnlyToggle;
+  hooks.onRadioProfileSwitched = onQuickRadioProfileSwitch;
   hooks.onGpsEnabledChanged = onQuickGpsToggle;
   hooks.onSilentChanged = onQuickSilentToggle;
   hooks.onVolumeChanged = onQuickVolumeChange;
@@ -715,6 +759,9 @@ void loop() {
     } else if (c == 'z' || c == 'Z') {
       gBootSplash.start(millis(), 2400U);
       Serial.println("[BOOT] Replaying Off Grid OS boot screen");
+    } else if (c == 'p' || c == 'P') {
+      const uint8_t next = (gRadio.config().profile == lily::core::RadioProfile::MeshCore) ? 0U : 1U;
+      onQuickRadioProfileSwitch(next, nullptr);
     } else if (c == 'a' || c == 'A') {
       gShell.push(lily::core::ScreenId::Apps);
     } else if (c == 'l' || c == 'L') {
@@ -846,6 +893,7 @@ void loop() {
     gShell.state().batteryCharging = gDiag.battery.chargingGuess;
     gShell.state().loraFreqKhz = gRadio.config().freqKhz;
     gShell.state().loraSf = gRadio.config().sf;
+    gShell.state().loraProfile = static_cast<uint8_t>(gRadio.config().profile);
     gShell.state().loraOn = gRadio.metrics().enabled;
     gShell.state().signalBars = lily::radio::RadioService::rssiToSignalBars(
         gRadio.metrics().rxCount > 0 ? gRadio.metrics().lastRssiDbm

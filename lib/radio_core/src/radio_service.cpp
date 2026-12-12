@@ -12,6 +12,9 @@ namespace {
 
 constexpr const char* kNvsNamespace = "lilyos";
 constexpr const char* kNvsRadioKey = "radio_v1";
+constexpr const char* kNvsRadioMtKey = "rad_mt_v1";
+constexpr const char* kNvsRadioMcKey = "rad_mc_v1";
+constexpr const char* kNvsRadioRawKey = "rad_raw_v1";
 
 volatile bool gDio1Flag = false;
 
@@ -41,21 +44,69 @@ RadioService::~RadioService() {
   hal_ = nullptr;
 }
 
+const char* RadioService::nvsKeyForProfile(core::RadioProfile profile) {
+  switch (profile) {
+    case core::RadioProfile::Meshtastic:
+      return kNvsRadioMtKey;
+    case core::RadioProfile::MeshCore:
+      return kNvsRadioMcKey;
+    case core::RadioProfile::RawLoRa:
+    default:
+      return kNvsRadioRawKey;
+  }
+}
+
+core::RadioConfig RadioService::defaultConfigForProfile(core::RadioProfile profile) {
+  core::RadioConfig cfg = core::defaultRadioConfig();
+  cfg.region = core::RegionId::US;
+  if (profile == core::RadioProfile::Meshtastic) {
+    core::applyPresetToConfig(cfg, core::ModemPresetId::MeshLongTurbo);
+  } else if (profile == core::RadioProfile::MeshCore) {
+    core::applyPresetToConfig(cfg, core::ModemPresetId::MeshCoreUsWest);
+  } else {
+    core::applyPresetToConfig(cfg, core::ModemPresetId::RawBalanced);
+  }
+  return core::sanitizeRadioConfig(cfg);
+}
+
 core::Error RadioService::loadConfigFromNvs() {
+  for (size_t i = 0; i < 3; ++i) {
+    savedProfiles_[i] = defaultConfigForProfile(static_cast<core::RadioProfile>(i));
+  }
+
   Preferences prefs;
   if (!prefs.begin(kNvsNamespace, false)) {
-    config_ = core::defaultRadioConfig();
+    config_ = savedProfiles_[0];
     return core::Error::HardwareFault;
   }
+
+  // Load each per-protocol saved radio profile
+  for (size_t i = 0; i < 3; ++i) {
+    const auto prof = static_cast<core::RadioProfile>(i);
+    const char* key = nvsKeyForProfile(prof);
+    core::RadioConfig raw{};
+    if (prefs.isKey(key) && prefs.getBytes(key, &raw, sizeof(raw)) == sizeof(raw)) {
+      raw.profile = prof;
+      savedProfiles_[i] = core::sanitizeRadioConfig(raw);
+    }
+  }
+
+  // Load currently active config and sync it into its per-protocol slot
   core::RadioConfig raw{};
   const bool hasKey = prefs.isKey(kNvsRadioKey);
   const size_t n = hasKey ? prefs.getBytes(kNvsRadioKey, &raw, sizeof(raw)) : 0U;
   if (n != sizeof(raw)) {
-    config_ = core::defaultRadioConfig();
+    config_ = savedProfiles_[0];
     prefs.putBytes(kNvsRadioKey, &config_, sizeof(config_));
   } else {
     config_ = core::sanitizeRadioConfig(raw);
   }
+  const size_t activeIdx = static_cast<size_t>(config_.profile);
+  if (activeIdx < 3) {
+    savedProfiles_[activeIdx] = config_;
+    prefs.putBytes(nvsKeyForProfile(config_.profile), &config_, sizeof(config_));
+  }
+
   prefs.end();
   return core::Error::Ok;
 }
@@ -66,8 +117,26 @@ core::Error RadioService::saveConfigToNvs() const {
     return core::Error::HardwareFault;
   }
   const size_t wrote = prefs.putBytes(kNvsRadioKey, &config_, sizeof(config_));
+  prefs.putBytes(nvsKeyForProfile(config_.profile), &config_, sizeof(config_));
   prefs.end();
   return (wrote == sizeof(config_)) ? core::Error::Ok : core::Error::HardwareFault;
+}
+
+const core::RadioConfig& RadioService::savedProfileConfig(core::RadioProfile profile) const {
+  const size_t idx = static_cast<size_t>(profile);
+  return savedProfiles_[idx < 3 ? idx : 0];
+}
+
+core::Error RadioService::switchProfile(core::RadioProfile target) {
+  const size_t curIdx = static_cast<size_t>(config_.profile);
+  if (curIdx < 3) {
+    savedProfiles_[curIdx] = config_;
+  }
+  const size_t nextIdx = static_cast<size_t>(target);
+  core::RadioConfig nextCfg =
+      (nextIdx < 3) ? savedProfiles_[nextIdx] : defaultConfigForProfile(target);
+  nextCfg.profile = target;
+  return applyConfig(nextCfg, true);
 }
 
 core::Error RadioService::init(bsp::Bsp& bsp) {
@@ -176,6 +245,10 @@ core::Error RadioService::startRxMode() {
 
 core::Error RadioService::applyConfig(const core::RadioConfig& cfg, bool saveToNvs) {
   config_ = core::sanitizeRadioConfig(cfg);
+  const size_t idx = static_cast<size_t>(config_.profile);
+  if (idx < 3) {
+    savedProfiles_[idx] = config_;
+  }
   if (saveToNvs) {
     saveConfigToNvs();
   }
