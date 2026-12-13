@@ -74,6 +74,8 @@ class WebConsoleServer {
   void rotateSessionToken();
   void startServer();
   void stopServer();
+  void startMdns();
+  void announceMdns();
   void registerRoutes();
 
   bool isAuthenticated();
@@ -170,6 +172,7 @@ class WebConsoleServer {
   char sessionToken_[core::web::kSessionTokenLen + 1]{};
   uint32_t reqCount_ = 0;
   uint32_t revision_ = 1;
+  uint32_t lastMdnsAnnounceMs_ = 0;
   bsp::StorageStats cachedStorage_{};
   uint32_t lastStorageStatMs_ = 0;
 

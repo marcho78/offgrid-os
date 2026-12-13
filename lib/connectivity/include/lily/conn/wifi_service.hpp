@@ -32,7 +32,8 @@ class WifiService {
   core::Error init(bsp::Bsp& bsp);
   void tick(uint32_t nowMs);
 
-  core::Error setEnabled(bool enabled);
+  core::Error setEnabled(bool enabled, bool startInitialScan = true);
+  void setHostname(const char* hostname);
   bool isEnabled() const { return enabled_; }
   WifiState state() const { return state_; }
   bool isConnected() const { return state_ == WifiState::Connected; }
@@ -90,8 +91,11 @@ class WifiService {
   char pendingPass_[core::conn::kPassMaxLen]{};
   bool pendingConnect_ = false;
   bool autoConnectAfterScan_ = false;
+  bool userDisconnected_ = false;
   uint32_t connectStartMs_ = 0;
+  uint32_t nextReconnectMs_ = 0;
   uint32_t lastPollMs_ = 0;
+  char hostname_[24] = "offgrid";
 
   char connectedSsid_[core::conn::kSsidMaxLen]{};
   char ipStr_[20] = "0.0.0.0";

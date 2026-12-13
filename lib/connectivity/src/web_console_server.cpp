@@ -13,10 +13,12 @@
 #include <esp_app_format.h>
 #include <esp_heap_caps.h>
 #include <esp_image_format.h>
+#include <esp_netif.h>
 #include <esp_ota_ops.h>
 #include <esp_random.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <mdns.h>
 #include "lily/conn/web_console_assets.hpp"
 #include "lily/core/radio_regions.hpp"
 #include "lily/core/version.hpp"
@@ -98,6 +100,9 @@ core::Error WebConsoleServer::init(bsp::Bsp& bsp,
   hooks_ = hooks;
 
   loadConfigFromNvs();
+  if (wifi_ != nullptr) {
+    wifi_->setHostname(config_.hostname);
+  }
   rotateSessionToken();
   initialized_ = true;
   ++revision_;
@@ -148,11 +153,10 @@ core::Error WebConsoleServer::applyConfig(const core::web::WebConsoleConfig& cfg
   if (!config_.enabled && running_) {
     stopServer();
   } else if (running_ && hostChanged) {
-    MDNS.end();
-    mdnsActive_ = MDNS.begin(config_.hostname);
-    if (mdnsActive_) {
-      MDNS.addService("http", "tcp", 80);
+    if (wifi_ != nullptr) {
+      wifi_->setHostname(config_.hostname);
     }
+    startMdns();
   }
   if (!config_.mirrorEnabled) {
     releaseMirrorResources();
@@ -289,17 +293,48 @@ void WebConsoleServer::registerRoutes() {
   routesRegistered_ = true;
 }
 
+void WebConsoleServer::startMdns() {
+  MDNS.end();
+  mdnsActive_ = MDNS.begin(config_.hostname);
+  if (mdnsActive_) {
+    MDNS.setInstanceName("Off Grid OS");
+    MDNS.addService("http", "tcp", 80);
+    MDNS.addServiceTxt("http", "tcp", "path", "/");
+    // Explicitly enable + announce IPv4 mDNS on STA and AP netifs since startServer()
+    // runs after IP_EVENT_STA_GOT_IP has already fired.
+    const auto actions = static_cast<mdns_event_actions_t>(
+        MDNS_EVENT_ENABLE_IP4 | MDNS_EVENT_ANNOUNCE_IP4);
+    if (esp_netif_t* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF")) {
+      mdns_netif_action(sta, actions);
+    }
+    if (wifi_ != nullptr && wifi_->isSoftApActive()) {
+      if (esp_netif_t* ap = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF")) {
+        mdns_netif_action(ap, actions);
+      }
+    }
+    lastMdnsAnnounceMs_ = millis();
+  }
+}
+
+void WebConsoleServer::announceMdns() {
+  if (!mdnsActive_) return;
+  if (esp_netif_t* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF")) {
+    mdns_netif_action(sta, MDNS_EVENT_ANNOUNCE_IP4);
+  }
+  if (wifi_ != nullptr && wifi_->isSoftApActive()) {
+    if (esp_netif_t* ap = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF")) {
+      mdns_netif_action(ap, MDNS_EVENT_ANNOUNCE_IP4);
+    }
+  }
+}
+
 void WebConsoleServer::startServer() {
   if (running_) return;
   registerRoutes();
   server_.begin();
   running_ = true;
 
-  MDNS.end();
-  mdnsActive_ = MDNS.begin(config_.hostname);
-  if (mdnsActive_) {
-    MDNS.addService("http", "tcp", 80);
-  }
+  startMdns();
   ++revision_;
   Serial.printf("[WEB] Off Grid OS Console ready: http://%s/ & http://%s.local/ (mDNS=%d pin=%d)\n",
                 wifi_ ? wifi_->activeConsoleIp() : "0.0.0.0", config_.hostname,
@@ -341,6 +376,10 @@ void WebConsoleServer::tick(uint32_t nowMs) {
 
   if (running_) {
     server_.handleClient();
+    if (mdnsActive_ && (nowMs - lastMdnsAnnounceMs_) >= 45000U) {
+      lastMdnsAnnounceMs_ = nowMs;
+      announceMdns();
+    }
   }
 
   // Auto-release 300 KB PSRAM mirror buffers if no browser polled in 20 seconds
