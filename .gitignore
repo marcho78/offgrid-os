@@ -9,10 +9,11 @@ out/
 *.elf
 *.map
 
-# Large firmware dumps (kept locally, metadata/checksums committed in backups/README.md)
+# Large firmware dumps & live device backups (kept locally, metadata/checksums committed in backups/README.md)
 backups/*.bin
 backups/*.img
 backups/*.hex
+backups/*.json
 
 # Editor & tooling caches
 .cache/

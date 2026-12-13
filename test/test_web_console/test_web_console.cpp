@@ -112,10 +112,71 @@ void test_mirror_rle_encoder() {
   TEST_ASSERT_EQUAL_UINT8('0', out[3]);
 }
 
+void test_ota_esp32s3_header_and_sha256_validation() {
+  uint8_t hdr[kOtaHeaderProbeBytes]{};
+  hdr[0] = kEspImageMagic;
+  hdr[1] = 6U;  // 6 segments
+  hdr[12] = static_cast<uint8_t>(kEspChipIdEsp32S3 & 0xFFU);
+  hdr[13] = static_cast<uint8_t>((kEspChipIdEsp32S3 >> 8) & 0xFFU);
+  hdr[32] = 0x32U;
+  hdr[33] = 0x54U;
+  hdr[34] = 0xCDU;
+  hdr[35] = 0xABU;
+  std::memcpy(hdr + 48, "0.8.1", 5);
+  std::memcpy(hdr + 144, "v6.1.1", 6);
+
+  const auto okProbe = probeEsp32S3FirmwareHeader(hdr, sizeof(hdr));
+  TEST_ASSERT_TRUE(okProbe.valid);
+  TEST_ASSERT_EQUAL_UINT16(kEspChipIdEsp32S3, okProbe.chipId);
+  TEST_ASSERT_EQUAL_STRING("0.8.1", okProbe.appVersion);
+  TEST_ASSERT_EQUAL_STRING("v6.1.1", okProbe.idfVersion);
+
+  // Truncated header rejected
+  TEST_ASSERT_FALSE(probeEsp32S3FirmwareHeader(hdr, 128).valid);
+
+  // Wrong magic (e.g. JSON or PNG file) rejected
+  uint8_t badMagic[kOtaHeaderProbeBytes]{};
+  std::memcpy(badMagic, hdr, sizeof(hdr));
+  badMagic[0] = '{';
+  TEST_ASSERT_FALSE(probeEsp32S3FirmwareHeader(badMagic, sizeof(badMagic)).valid);
+
+  // Wrong target chip (e.g. ESP32-C3 = 0x0005 or ESP32 = 0x0000) rejected
+  uint8_t badChip[kOtaHeaderProbeBytes]{};
+  std::memcpy(badChip, hdr, sizeof(hdr));
+  badChip[12] = 0x05U;
+  badChip[13] = 0x00U;
+  TEST_ASSERT_FALSE(probeEsp32S3FirmwareHeader(badChip, sizeof(badChip)).valid);
+
+  // Missing app descriptor magic (e.g. bootloader or partition table binary) rejected
+  uint8_t badDesc[kOtaHeaderProbeBytes]{};
+  std::memcpy(badDesc, hdr, sizeof(hdr));
+  badDesc[32] = 0x00U;
+  TEST_ASSERT_FALSE(probeEsp32S3FirmwareHeader(badDesc, sizeof(badDesc)).valid);
+
+  // SHA-256 hex validation & constant-time case-insensitive match
+  const char* shaLower = "3f176258874a41aa01f469aa7b6f8084d10bdd00481227442a009a7a511c01c8";
+  const char* shaUpper = "3F176258874A41AA01F469AA7B6F8084D10BDD00481227442A009A7A511C01C8";
+  const char* shaDiff  = "3f176258874a41aa01f469aa7b6f8084d10bdd00481227442a009a7a511c01c9";
+  TEST_ASSERT_TRUE(isValidSha256Hex(shaLower));
+  TEST_ASSERT_TRUE(isValidSha256Hex(shaUpper));
+  TEST_ASSERT_FALSE(isValidSha256Hex("deadbeef"));
+  TEST_ASSERT_FALSE(isValidSha256Hex("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"));
+  TEST_ASSERT_TRUE(sha256HexEqualCaseInsensitive(shaLower, shaUpper));
+  TEST_ASSERT_FALSE(sha256HexEqualCaseInsensitive(shaLower, shaDiff));
+
+  // Safe SD OTA .bin path validation
+  TEST_ASSERT_TRUE(isSafeOtaBinPath("/firmware/offgrid-0.9.0.bin"));
+  TEST_ASSERT_TRUE(isSafeOtaBinPath("/FIRMWARE.BIN"));
+  TEST_ASSERT_FALSE(isSafeOtaBinPath("/firmware/../evil.bin"));
+  TEST_ASSERT_FALSE(isSafeOtaBinPath("/firmware/readme.txt"));
+  TEST_ASSERT_FALSE(isSafeOtaBinPath("relative.bin"));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_web_config_sanitization_and_pin);
   RUN_TEST(test_json_escape_and_flat_parser);
   RUN_TEST(test_mirror_rle_encoder);
+  RUN_TEST(test_ota_esp32s3_header_and_sha256_validation);
   return UNITY_END();
 }

@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include "lily/core/version.hpp"
 
 namespace lily::conn {
 
@@ -330,8 +331,10 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
 
   switch (cmd) {
     case mc::kCmdDeviceQuery: {
-      const size_t n = mc::encodeDeviceInfo(7, 32, 8, 0, "OffGrid 0.8", "LILYGO T-Deck Plus",
-                                            "0.7.0", txScratch_, sizeof(txScratch_));
+      const size_t n = mc::encodeDeviceInfo(core::kMeshCoreCompanionProtoVer, 32, 8, 0,
+                                            core::kMeshCoreCompanionBuildTag, "LILYGO T-Deck Plus",
+                                            core::kMeshCoreCompanionFwVer, txScratch_,
+                                            sizeof(txScratch_));
       sendMeshCoreResp(txScratch_, n, viaTcp);
       break;
     }
@@ -785,8 +788,8 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
       sendMeshtasticFromRadio(txScratch_, n, viaTcp);
 
       // 3. DeviceMetadata (T_DECK=50 on field 9, hasPKC on field 11)
-      n = mt::encodeFromRadioMetadata(nextMtSeq(), "2.6.4.offgrid", true, true, txScratch_,
-                                      sizeof(txScratch_));
+      n = mt::encodeFromRadioMetadata(nextMtSeq(), core::kMeshtasticCompatVersion, true, true,
+                                      txScratch_, sizeof(txScratch_));
       sendMeshtasticFromRadio(txScratch_, n, viaTcp);
 
       // 4. Config sections: device(1), position(2), power(3), network(4), display(5), lora(6), bluetooth(7), security(8)

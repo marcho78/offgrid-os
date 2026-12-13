@@ -326,7 +326,20 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
   .toast{bottom:calc(78px + var(--sab))}
   .modal-bg{align-items:flex-end;padding:0}
   .modal{max-width:100%;border-radius:22px 22px 0 0;padding:20px 18px calc(20px + var(--sab))}
+  .ota-slots{grid-template-columns:1fr}
 }
+.ota-slots{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:14px 16px}
+.ota-slot{background:var(--card-2);border:1px solid var(--border);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:5px}
+.ota-slot.active{border-color:color-mix(in srgb,var(--accent) 45%,var(--border))}
+.ota-slot-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ota-slot-name{font-size:13.5px;font-weight:700;display:flex;align-items:center;gap:6px}
+.ota-meta{font-size:11.5px;color:var(--text-2);line-height:1.45}
+.ota-drop{margin:0 16px 14px;border:1.5px dashed var(--border-2);border-radius:14px;padding:18px 14px;text-align:center;cursor:pointer;transition:border-color .15s,background .15s;background:var(--card-2)}
+.ota-drop:hover,.ota-drop.drag{border-color:var(--accent);background:var(--accent-bg)}
+.ota-prog-wrap{display:none;margin:0 16px 14px;padding:12px 14px;border-radius:12px;background:var(--card-2);border:1px solid var(--border)}
+.ota-prog-wrap.show{display:block}
+.ota-bar{height:8px;border-radius:999px;background:var(--border);overflow:hidden;margin:8px 0 6px}
+.ota-bar-fill{height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,var(--accent),#5ea8ff);transition:width .18s ease}
 </style>
 </head>
 <body>
@@ -1139,6 +1152,74 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           </div>
         </div>
 
+        <div class="sec-label">Firmware Update (OTA)</div>
+        <div class="group" id="otaCard">
+          <div class="ota-slots">
+            <div class="ota-slot active">
+              <div class="ota-slot-top">
+                <div class="ota-slot-name">Active Slot <span class="tag accent mono" id="otaRunLabel">app0</span></div>
+                <span class="tag ok" id="otaRunState">VALID</span>
+              </div>
+              <div style="font-size:15px;font-weight:700" id="otaRunVer">Off Grid OS --</div>
+              <div class="ota-meta num" id="otaRunMeta">Loading partition status...</div>
+            </div>
+            <div class="ota-slot">
+              <div class="ota-slot-top">
+                <div class="ota-slot-name">Standby Slot <span class="tag mono" id="otaOtherLabel">app1</span></div>
+                <span class="tag" id="otaOtherState">EMPTY</span>
+              </div>
+              <div style="font-size:15px;font-weight:700" id="otaOtherVer">Empty</div>
+              <div class="ota-meta num" id="otaOtherMeta">Ready for next wireless OTA update</div>
+            </div>
+          </div>
+
+          <div class="row" id="otaPendingRow" style="display:none">
+            <div class="row-info">
+              <div class="row-title">New Firmware Pending Verification</div>
+              <div class="row-sub">Auto-confirms after 8 seconds of healthy runtime, or confirm immediately</div>
+            </div>
+            <button class="btn btn-primary btn-sm" onclick="otaConfirmNow()">Confirm Valid</button>
+          </div>
+
+          <div style="padding:14px 16px 10px">
+            <input type="file" id="otaFileIn" accept=".bin,application/octet-stream" style="display:none" onchange="onOtaFilePicked(this.files&&this.files[0])">
+            <div class="ota-drop" id="otaDrop" onclick="$('otaFileIn').click()">
+              <div style="font-weight:600;font-size:14px;margin-bottom:4px" id="otaDropTitle">Drop Off Grid OS .bin here or tap to choose</div>
+              <div class="row-sub" id="otaDropSub">Validates ESP32-S3 header before erasing flash · Dual-slot automatic rollback protects your T-Deck</div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">
+              <input class="input mono" id="otaShaIn" placeholder="Optional SHA-256 (64 hex chars — auto-filled when available)" style="flex:1;min-width:200px;font-size:12px" autocomplete="off">
+              <button class="btn btn-primary btn-sm" id="otaFlashBtn" disabled onclick="startOtaUpload()">Flash Firmware</button>
+            </div>
+          </div>
+
+          <div class="ota-prog-wrap" id="otaProgWrap">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;font-weight:600">
+              <span id="otaProgTitle">Uploading firmware...</span>
+              <span class="num" id="otaProgPct">0%</span>
+            </div>
+            <div class="ota-bar"><div class="ota-bar-fill" id="otaBarFill"></div></div>
+            <div class="row-sub num" id="otaProgSub">Do not power off your T-Deck Plus during update</div>
+          </div>
+
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">MicroSD Firmware Images <span class="mono" style="font-size:12px;color:var(--text-2)">/firmware/*.bin</span></div>
+              <div class="row-sub" id="otaSdSub">Copy .bin builds into /firmware on MicroSD for 100% off-grid flashing</div>
+            </div>
+            <button class="btn btn-sm" onclick="loadOtaStatus()">Refresh</button>
+          </div>
+          <div id="otaSdList"></div>
+
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">Rollback to Standby Slot</div>
+              <div class="row-sub" id="otaRollbackSub">Switch boot pointer back to the previous firmware slot (settings &amp; keys stay intact)</div>
+            </div>
+            <button class="btn btn-danger btn-sm" id="otaRollbackBtn" disabled onclick="otaRollback()">Rollback</button>
+          </div>
+        </div>
+
         <div class="sec-label">Backup &amp; Restore</div>
         <div class="group">
           <div class="row">
@@ -1163,8 +1244,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
         <div class="sec-label">About Off Grid OS</div>
         <div class="group">
           <div class="row">
-            <div class="row-info"><div class="row-title">Off Grid OS v0.8.0</div><div class="row-sub">Built by Devsec AI · LILYGO T-Deck Plus (ESP32-S3)</div></div>
-            <span class="tag accent">Full Console</span>
+            <div class="row-info"><div class="row-title" id="aboutOsTitle">Off Grid OS v0.8.1</div><div class="row-sub" id="aboutOsSub">Built by Devsec AI · LILYGO T-Deck Plus (ESP32-S3)</div></div>
+            <span class="tag accent" id="aboutSlotTag">app0</span>
           </div>
           <div class="row">
             <div class="row-info"><div class="row-title">X · @devsec_ai</div><div class="row-sub">https://x.com/devsec_ai</div></div>
@@ -1409,6 +1490,7 @@ function setTab(tab){
   if(tab==='files')loadFsDir(fsPath);
   if(tab==='radio')loadPackets();
   if(tab==='network')loadWifiScan();
+  if(tab==='settings')loadOtaStatus();
   if(tab==='mirror'){startMirrorLoop(true);}else{stopMirrorLoop();setKbArmed(false);}
   window.scrollTo({top:0,behavior:'instant'});
 }
@@ -1501,6 +1583,8 @@ function render(s){
   $('connText').textContent=(d.nodeName||'OffGrid')+' · '+(c.wifi.connected?c.wifi.ip:(c.wifi.softApActive?c.wifi.softApIp:'Online'));
   $('topBatChip').textContent=d.battery.pct+'%'+(d.battery.charging?' ⚡':'');
   $('lockBtn').style.display=c.web.pinEnabled?'inline-flex':'none';
+  if($('aboutOsTitle'))$('aboutOsTitle').textContent=`${d.brand||'Off Grid OS'} v${d.version||'0.8.1'}`;
+  if($('aboutSlotTag'))$('aboutSlotTag').textContent=(d.otaSlot||'app0')+(d.otaPending?' · Verify':'');
 
   // Topbar 1-tap switcher
   $('topMcBtn').classList.toggle('active',r.profile===1);
@@ -3160,6 +3244,189 @@ async function handleBackupFile(inp){
     radioDirty=false;
     await pollStatus();
   }catch(e){toast(e.message,'err');}
+}
+
+// Firmware OTA Update, MicroSD Flash & Dual-Slot Rollback
+let OTA_INFO=null, otaFile=null, otaBusy=false;
+async function loadOtaStatus(){
+  try{
+    const o=await api('/api/v1/ota/status');
+    OTA_INFO=o;
+    const r=o.running||{}, ot=o.other||{}, pr=o.protocol||{};
+    $('otaRunLabel').textContent=r.label||'app0';
+    $('otaRunState').textContent=r.state||'VALID';
+    $('otaRunState').className='tag '+(r.state==='PENDING_VERIFY'?'warn':'ok');
+    $('otaRunVer').textContent='Off Grid OS v'+(r.version||'--');
+    const shaTxt=r.sha256?(' · SHA '+r.sha256.slice(0,12)):'';
+    $('otaRunMeta').textContent=`Built ${r.buildDate||''} ${r.buildTime||''} · ${(r.sizeKb/1024).toFixed(1)} MB slot${shaTxt} · MT ${pr.meshtastic||'--'} · MC v${pr.meshcoreProto||'--'}`;
+    $('otaOtherLabel').textContent=ot.label||'app1';
+    $('otaOtherState').textContent=ot.state||'EMPTY';
+    $('otaOtherState').className='tag '+(ot.bootable?'ok':'');
+    $('otaOtherVer').textContent=ot.bootable?('Off Grid OS v'+(ot.version||'Installed')):'Empty';
+    $('otaOtherMeta').textContent=ot.bootable
+      ?(`Bootable backup · ${ot.buildDate||'Ready for rollback'}${ot.sha256?' · SHA '+ot.sha256.slice(0,12):''}`)
+      :'Ready to receive next wireless OTA firmware image';
+    $('otaPendingRow').style.display=o.autoRollbackPending?'flex':'none';
+    $('otaRollbackBtn').disabled=!o.rollbackAvailable||otaBusy;
+    $('otaRollbackSub').textContent=o.rollbackAvailable
+      ?`Switch back to ${ot.label} (v${ot.version||'previous'}) — your keys, channels, and settings stay intact`
+      :'Standby slot is empty (available after your first OTA update)';
+    const sdList=$('otaSdList');
+    if(!o.sdMounted){
+      $('otaSdSub').textContent='MicroSD card not mounted';
+      sdList.innerHTML='';
+    }else if(!o.sdFiles||!o.sdFiles.length){
+      $('otaSdSub').textContent='No .bin files in /firmware — upload one via Files tab for off-grid updates';
+      sdList.innerHTML='';
+    }else{
+      $('otaSdSub').textContent=`${o.sdFiles.length} firmware image(s) ready in /firmware`;
+      sdList.innerHTML=o.sdFiles.map(f=>`
+        <div class="row">
+          <div class="row-info">
+            <div class="row-title mono">${esc(f.name)}</div>
+            <div class="row-sub num">${(f.size/1048576).toFixed(2)} MB · ${esc(f.path)}</div>
+          </div>
+          <button class="btn btn-sm btn-primary" ${otaBusy?'disabled':''} onclick="flashOtaFromSd('${esc(f.path).replace(/'/g,"\\'")}','${esc(f.name).replace(/'/g,"\\'")}',${f.size})">Flash</button>
+        </div>`).join('');
+    }
+  }catch(_){}
+}
+async function onOtaFilePicked(file){
+  if(!file)return;
+  if(!file.name.toLowerCase().endsWith('.bin')){toast('Select a .bin firmware image','err');return;}
+  if(file.size<65536||file.size>6291456){toast('Firmware size must be between 64 KB and 6 MB','err');return;}
+  otaFile=file;
+  $('otaDropTitle').textContent=`${file.name} (${(file.size/1048576).toFixed(2)} MB)`;
+  $('otaDropSub').textContent='Ready to upload & verify on T-Deck Plus';
+  $('otaFlashBtn').disabled=otaBusy;
+  if(window.crypto&&crypto.subtle){
+    try{
+      const buf=await file.arrayBuffer();
+      const dig=await crypto.subtle.digest('SHA-256',buf);
+      const hex=Array.from(new Uint8Array(dig)).map(b=>b.toString(16).padStart(2,'0')).join('');
+      $('otaShaIn').value=hex;
+    }catch(_){}
+  }
+}
+(function initOtaDrop(){
+  const dz=$('otaDrop');if(!dz)return;
+  dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('drag');});
+  dz.addEventListener('dragleave',()=>dz.classList.remove('drag'));
+  dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('drag');if(e.dataTransfer.files&&e.dataTransfer.files[0])onOtaFilePicked(e.dataTransfer.files[0]);});
+})();
+function setOtaProgress(show,title,pct,sub){
+  $('otaProgWrap').classList.toggle('show',!!show);
+  if(title!=null)$('otaProgTitle').textContent=title;
+  if(pct!=null){$('otaProgPct').textContent=Math.round(pct)+'%';$('otaBarFill').style.width=Math.max(0,Math.min(100,pct))+'%';}
+  if(sub!=null)$('otaProgSub').textContent=sub;
+}
+function waitForOtaReconnect(expectedSlot,prevUptime){
+  let tries=0;
+  const iv=setInterval(async()=>{
+    tries++;
+    setOtaProgress(true,'Rebooting into '+expectedSlot+'...',96,`Waiting for T-Deck Plus to come back online (${tries*1.5|0}s)...`);
+    try{
+      const s=await api('/api/v1/status');
+      const booted=(s.device.otaSlot===expectedSlot)||(s.device.uptimeSec<prevUptime)||tries>=10;
+      if(booted){
+        clearInterval(iv);
+        otaBusy=false;otaFile=null;
+        $('otaFlashBtn').disabled=true;
+        $('otaDropTitle').textContent='Drop Off Grid OS .bin here or tap to choose';
+        $('otaDropSub').textContent='Validates ESP32-S3 header before erasing flash · Dual-slot automatic rollback protects your T-Deck';
+        $('otaShaIn').value='';
+        setOtaProgress(true,`Updated! Running v${s.device.version} on ${s.device.otaSlot}`,100,'All settings, keys, and channels preserved');
+        render(s);await loadOtaStatus();
+        toast(`T-Deck booted Off Grid OS v${s.device.version} on ${s.device.otaSlot}`,'ok');
+        setTimeout(()=>setOtaProgress(false),6000);
+      }
+    }catch(_){
+      if(tries>=45){
+        clearInterval(iv);otaBusy=false;
+        setOtaProgress(true,'Still reconnecting...',100,'Check T-Deck screen or refresh this page once Wi-Fi reconnects');
+      }
+    }
+  },1500);
+}
+function startOtaUpload(){
+  if(!otaFile||otaBusy)return;
+  const sha=$('otaShaIn').value.trim();
+  if(sha&&!/^[0-9a-fA-F]{64}$/.test(sha)){toast('SHA-256 must be exactly 64 hex characters','err');return;}
+  const targetSlot=(OTA_INFO&&OTA_INFO.other&&OTA_INFO.other.label)||'standby slot';
+  if(!confirm(`Flash ${otaFile.name} (${(otaFile.size/1048576).toFixed(2)} MB) to ${targetSlot}?\n\nYour keys, channels, messages, and settings will be preserved. The T-Deck will reboot automatically once verified.`))return;
+  otaBusy=true;
+  $('otaFlashBtn').disabled=true;$('otaRollbackBtn').disabled=true;
+  const prevUp=(S&&S.device)?S.device.uptimeSec:999999;
+  setOtaProgress(true,'Uploading & flashing '+targetSlot+'...',0,'Streaming directly into flash — do not unplug power');
+  const fd=new FormData();
+  fd.append('firmware',otaFile,otaFile.name);
+  const url='/api/v1/ota/upload'+(sha?('?sha256='+encodeURIComponent(sha)):'');
+  const xhr=new XMLHttpRequest();
+  xhr.open('POST',url,true);
+  xhr.withCredentials=true;
+  if(authTok)xhr.setRequestHeader('X-OffGrid-Token',authTok);
+  xhr.upload.onprogress=e=>{
+    if(e.lengthComputable){
+      const p=(e.loaded/e.total)*92;
+      setOtaProgress(true,'Flashing '+targetSlot+'...',p,`${(e.loaded/1048576).toFixed(2)} / ${(e.total/1048576).toFixed(2)} MB written`);
+    }
+  };
+  xhr.onload=()=>{
+    let d=null;try{d=JSON.parse(xhr.responseText);}catch(_){}
+    if(xhr.status>=200&&xhr.status<300&&d&&d.ok){
+      setOtaProgress(true,'Verified! Rebooting into '+d.slot+'...',95,`SHA-256 ${d.sha256.slice(0,16)}... matched`);
+      toast('Firmware verified — rebooting T-Deck Plus','ok');
+      setTimeout(()=>waitForOtaReconnect(d.slot,prevUp),2200);
+    }else{
+      otaBusy=false;$('otaFlashBtn').disabled=false;
+      const msg=(d&&d.error&&d.error.message)||(d&&d.message)||('OTA failed (HTTP '+xhr.status+')');
+      setOtaProgress(true,'OTA failed',0,msg);
+      toast(msg,'err');loadOtaStatus();
+    }
+  };
+  xhr.onerror=()=>{
+    otaBusy=false;$('otaFlashBtn').disabled=false;
+    setOtaProgress(true,'Connection lost during upload',0,'Active slot was not modified — safe to retry');
+    toast('OTA upload interrupted','err');loadOtaStatus();
+  };
+  xhr.send(fd);
+}
+async function flashOtaFromSd(path,name,size){
+  if(otaBusy)return;
+  if(!confirm(`Flash ${name} (${(size/1048576).toFixed(2)} MB) directly from MicroSD?\n\nThe T-Deck will verify the image and reboot into the standby slot.`))return;
+  otaBusy=true;
+  $('otaFlashBtn').disabled=true;$('otaRollbackBtn').disabled=true;
+  const prevUp=(S&&S.device)?S.device.uptimeSec:999999;
+  setOtaProgress(true,'Flashing from MicroSD...',45,`Reading ${path} into standby OTA slot...`);
+  try{
+    const r=await api('/api/v1/ota/sd',{path});
+    setOtaProgress(true,'Verified! Rebooting into '+r.slot+'...',95,`SHA-256 ${r.sha256.slice(0,16)}...`);
+    toast('MicroSD firmware verified — rebooting','ok');
+    setTimeout(()=>waitForOtaReconnect(r.slot,prevUp),2200);
+  }catch(e){
+    otaBusy=false;$('otaFlashBtn').disabled=!otaFile;
+    setOtaProgress(true,'SD OTA failed',0,e.message);
+    toast(e.message,'err');loadOtaStatus();
+  }
+}
+async function otaRollback(){
+  if(otaBusy||!OTA_INFO||!OTA_INFO.rollbackAvailable)return;
+  const ot=OTA_INFO.other;
+  if(!confirm(`Rollback T-Deck Plus to ${ot.label} (Off Grid OS v${ot.version||'previous'})?\n\nYour settings, keys, and messages will stay intact.`))return;
+  otaBusy=true;$('otaRollbackBtn').disabled=true;
+  const prevUp=(S&&S.device)?S.device.uptimeSec:999999;
+  setOtaProgress(true,'Switching boot slot to '+ot.label+'...',80,'Rebooting into previous firmware...');
+  try{
+    const r=await api('/api/v1/ota/rollback',{});
+    toast('Rolling back to '+r.targetSlot,'ok');
+    setTimeout(()=>waitForOtaReconnect(r.targetSlot,prevUp),2200);
+  }catch(e){
+    otaBusy=false;toast(e.message,'err');setOtaProgress(false);loadOtaStatus();
+  }
+}
+async function otaConfirmNow(){
+  try{await api('/api/v1/ota/confirm',{});toast('Running firmware confirmed valid','ok');loadOtaStatus();pollStatus();}
+  catch(e){toast(e.message,'err');}
 }
 
 // Polling Loop

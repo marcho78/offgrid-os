@@ -481,4 +481,113 @@ inline size_t encodeMirrorFrameRgb565(const uint16_t* pixels,
   return w;
 }
 
+// ============================================================================
+// ESP32-S3 Firmware OTA Image Header & Integrity Validation Helpers
+// ============================================================================
+inline constexpr size_t kOtaMinImageBytes = 64U * 1024U;
+inline constexpr size_t kOtaMaxImageBytes = 6U * 1024U * 1024U;
+inline constexpr size_t kOtaHeaderProbeBytes = 288U;  // 24B img hdr + 8B seg hdr + 256B app_desc
+inline constexpr uint8_t kEspImageMagic = 0xE9U;
+inline constexpr uint16_t kEspChipIdEsp32S3 = 0x0009U;
+inline constexpr uint32_t kEspAppDescMagic = 0xABCD5432U;
+
+struct Esp32ImageProbe {
+  bool valid = false;
+  uint8_t magic = 0;
+  uint8_t segmentCount = 0;
+  uint16_t chipId = 0;
+  uint32_t appDescMagic = 0;
+  char appVersion[32]{};
+  char idfVersion[32]{};
+  char error[64]{};
+};
+
+// Inspects the first >=288 bytes of an ESP-IDF firmware binary to verify it is a genuine
+// ESP32-S3 application image before erasing any flash partition sectors.
+inline Esp32ImageProbe probeEsp32S3FirmwareHeader(const uint8_t* data, size_t len) {
+  Esp32ImageProbe out{};
+  if (data == nullptr || len < kOtaHeaderProbeBytes) {
+    std::strncpy(out.error, "Firmware header truncated (<288 bytes)", sizeof(out.error) - 1);
+    return out;
+  }
+
+  out.magic = data[0];
+  out.segmentCount = data[1];
+  out.chipId = static_cast<uint16_t>(data[12]) | (static_cast<uint16_t>(data[13]) << 8);
+  out.appDescMagic = static_cast<uint32_t>(data[32]) |
+                     (static_cast<uint32_t>(data[33]) << 8) |
+                     (static_cast<uint32_t>(data[34]) << 16) |
+                     (static_cast<uint32_t>(data[35]) << 24);
+
+  if (out.magic != kEspImageMagic) {
+    snprintf(out.error, sizeof(out.error), "Invalid ESP image magic (0x%02X)", out.magic);
+    return out;
+  }
+  if (out.segmentCount == 0 || out.segmentCount > 16U) {
+    snprintf(out.error, sizeof(out.error), "Invalid segment count (%u)", out.segmentCount);
+    return out;
+  }
+  if (out.chipId != kEspChipIdEsp32S3) {
+    snprintf(out.error, sizeof(out.error), "Wrong target chip (0x%04X, need ESP32-S3)", out.chipId);
+    return out;
+  }
+  if (out.appDescMagic != kEspAppDescMagic) {
+    std::strncpy(out.error, "Missing ESP-IDF app descriptor (not an app image)",
+                 sizeof(out.error) - 1);
+    return out;
+  }
+
+  auto copySafeStr = [](char (&dst)[32], const uint8_t* src) {
+    size_t w = 0;
+    for (size_t i = 0; i < 31 && src[i] != 0; ++i) {
+      const unsigned char c = src[i];
+      if (c >= 0x20 && c <= 0x7E) {
+        dst[w++] = static_cast<char>(c);
+      }
+    }
+    dst[w] = '\0';
+  };
+  copySafeStr(out.appVersion, data + 48);
+  copySafeStr(out.idfVersion, data + 144);
+  out.valid = true;
+  return out;
+}
+
+inline bool isValidSha256Hex(const char* hex) {
+  if (hex == nullptr) return false;
+  size_t i = 0;
+  for (; hex[i] != '\0'; ++i) {
+    if (i >= 64U) return false;
+    const char c = hex[i];
+    const bool ok =
+        (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    if (!ok) return false;
+  }
+  return i == 64U;
+}
+
+inline bool sha256HexEqualCaseInsensitive(const char* a, const char* b) {
+  if (!isValidSha256Hex(a) || !isValidSha256Hex(b)) return false;
+  uint8_t diff = 0;
+  for (size_t i = 0; i < 64U; ++i) {
+    char ca = a[i];
+    char cb = b[i];
+    if (ca >= 'A' && ca <= 'F') ca = static_cast<char>(ca - 'A' + 'a');
+    if (cb >= 'A' && cb <= 'F') cb = static_cast<char>(cb - 'A' + 'a');
+    diff |= static_cast<uint8_t>(ca ^ cb);
+  }
+  return diff == 0;
+}
+
+inline bool isSafeOtaBinPath(const char* path) {
+  if (!isSafeSdPath(path)) return false;
+  const size_t len = std::strlen(path);
+  if (len < 6U || len > 120U) return false;  // At least "/a.bin"
+  auto lower = [](char c) -> char {
+    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+  };
+  return path[len - 4] == '.' && lower(path[len - 3]) == 'b' && lower(path[len - 2]) == 'i' &&
+         lower(path[len - 1]) == 'n';
+}
+
 }  // namespace lily::core::web

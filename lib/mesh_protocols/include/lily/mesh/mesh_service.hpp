@@ -103,6 +103,7 @@ class MeshService {
   const core::ThreadKey& selectedThread() const { return selectedThread_; }
 
   uint32_t revision() const { return revision_; }
+  void flushPersistence();
 
  private:
   struct DedupEntry {

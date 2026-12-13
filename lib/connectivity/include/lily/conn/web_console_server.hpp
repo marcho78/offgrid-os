@@ -3,11 +3,13 @@
 #include <WebServer.h>
 #include <cstddef>
 #include <cstdint>
+#include <esp_ota_ops.h>
 #include "lily/audio/audio_service.hpp"
 #include "lily/bsp/bsp.hpp"
 #include "lily/conn/ble_service.hpp"
 #include "lily/conn/companion_bridge.hpp"
 #include "lily/conn/wifi_service.hpp"
+#include "lily/core/crypto_primitives.hpp"
 #include "lily/core/result.hpp"
 #include "lily/core/web_console_types.hpp"
 #include "lily/gps/gps_service.hpp"
@@ -126,6 +128,12 @@ class WebConsoleServer {
   void handleFsAction();
   void handleBackupExport();
   void handleBackupRestore();
+  void handleOtaStatus();
+  void handleOtaUploadData();
+  void handleOtaUploadDone();
+  void handleOtaFromSd();
+  void handleOtaRollback();
+  void handleOtaConfirm();
   void releaseMirrorResources();
 
   struct MapStyleEntry {
@@ -182,6 +190,21 @@ class WebConsoleServer {
   char uploadPath_[160]{};
   char uploadErr_[64]{};
   size_t uploadBytes_ = 0;
+
+  // Streaming OTA firmware update state (lives in PSRAM with WebConsoleServer)
+  bool otaOk_ = false;
+  bool otaBegun_ = false;
+  bool otaFinished_ = false;
+  esp_ota_handle_t otaHandle_ = 0;
+  const esp_partition_t* otaTarget_ = nullptr;
+  size_t otaBytes_ = 0;
+  uint8_t otaHdrBuf_[core::web::kOtaHeaderProbeBytes]{};
+  size_t otaHdrLen_ = 0;
+  core::crypto::Sha256 otaSha_{};
+  char otaShaHex_[65]{};
+  char otaExpectedSha_[65]{};
+  char otaErr_[96]{};
+  uint8_t otaSdBuf_[4096]{};
 
   // Large JSON serialization buffer in PSRAM (zero loopTask stack usage)
   char jsonBuf_[49152]{};

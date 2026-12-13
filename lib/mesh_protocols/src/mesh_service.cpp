@@ -1240,14 +1240,19 @@ void MeshService::tick(uint32_t nowMs) {
   // Debounce message & peer persistence to LittleFS (at most once every 5 s)
   if ((dirtyMessages_ || dirtyPeers_) && (nowMs - lastMsgSaveMs_) >= 5000U) {
     lastMsgSaveMs_ = nowMs;
-    if (dirtyMessages_) {
-      dirtyMessages_ = false;
-      saveMessagesToFs();
-    }
-    if (dirtyPeers_) {
-      dirtyPeers_ = false;
-      savePeersToFs();
-    }
+    flushPersistence();
+  }
+}
+
+void MeshService::flushPersistence() {
+  if (!initialized_) return;
+  if (dirtyMessages_) {
+    dirtyMessages_ = false;
+    saveMessagesToFs();
+  }
+  if (dirtyPeers_) {
+    dirtyPeers_ = false;
+    savePeersToFs();
   }
 }
 

@@ -1,8 +1,11 @@
 #include <Arduino.h>
+#include <Preferences.h>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <esp_app_format.h>
 #include <esp_heap_caps.h>
+#include <esp_ota_ops.h>
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -18,6 +21,7 @@
 #include "lily/conn/web_console_server.hpp"
 #include "lily/conn/wifi_service.hpp"
 #include "lily/core/radio_regions.hpp"
+#include "lily/core/version.hpp"
 #include "lily/gps/gps_screens.hpp"
 #include "lily/gps/gps_service.hpp"
 #include "lily/lua/lua_app_manager.hpp"
@@ -31,6 +35,11 @@
 #include "lily/ui/home_screen.hpp"
 #include "lily/ui/lvgl_bridge.hpp"
 #include "lily/ui/screen.hpp"
+
+// Defer ESP-IDF OTA rollback confirmation until Off Grid OS boots cleanly into loop()
+// and runs stably for 8 seconds. If a bad OTA crashes during boot, the bootloader
+// automatically rolls back to the previous working slot.
+extern "C" bool verifyRollbackLater() { return true; }
 
 // Deep LVGL 9.6 flex/scroll trees (e.g. RadioConfigScreen) + LovyanGFX DMA + newlib float snprintf
 // need more than the default 8 KB Arduino loopTask stack.
@@ -62,6 +71,7 @@ uint32_t gLastGpsSyncMs = 0;
 uint32_t gLastWifiRev = 0;
 uint32_t gLastBleRev = 0;
 bool gPrintedDelayedBanner = false;
+bool gOtaBootConfirmed = false;
 bool gHadGpsLockChime = false;
 lily::core::RadioProfile gLastSyncedRadioProfile = lily::core::RadioProfile::Meshtastic;
 lily::core::ScreenId gLastLoggedScreen = lily::core::ScreenId::Home;
@@ -417,17 +427,83 @@ lily::bsp::UsbGpsInfo queryUsbGps(void*) {
   return info;
 }
 
+const char* otaStateName(esp_ota_img_states_t s) {
+  switch (s) {
+    case ESP_OTA_IMG_NEW:
+      return "NEW";
+    case ESP_OTA_IMG_PENDING_VERIFY:
+      return "PENDING_VERIFY";
+    case ESP_OTA_IMG_VALID:
+      return "VALID";
+    case ESP_OTA_IMG_INVALID:
+      return "INVALID";
+    case ESP_OTA_IMG_ABORTED:
+      return "ABORTED";
+    default:
+      return "UNDEFINED";
+  }
+}
+
+void recordRunningOtaSlotMeta() {
+  const esp_partition_t* run = esp_ota_get_running_partition();
+  if (run == nullptr) return;
+  const char* key = (run->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_1) ? "slot1" : "slot0";
+  Preferences prefs;
+  if (!prefs.begin(lily::core::kOtaNvsNamespace, false)) return;
+
+  lily::core::OtaSlotMeta cur{};
+  const bool hadCur =
+      prefs.isKey(key) && prefs.getBytes(key, &cur, sizeof(cur)) == sizeof(cur) &&
+      cur.magic == lily::core::kOtaSlotMetaMagic;
+
+  const bool sameBuild = hadCur && std::strcmp(cur.version, lily::core::kOsVersion) == 0 &&
+                         std::strcmp(cur.buildDate, lily::core::kOsBuildDate) == 0 &&
+                         std::strcmp(cur.buildTime, lily::core::kOsBuildTime) == 0;
+  if (!sameBuild) {
+    lily::core::OtaSlotMeta next{};
+    next.magic = lily::core::kOtaSlotMetaMagic;
+    snprintf(next.version, sizeof(next.version), "%.19s", lily::core::kOsVersion);
+    snprintf(next.buildDate, sizeof(next.buildDate), "%.15s", lily::core::kOsBuildDate);
+    snprintf(next.buildTime, sizeof(next.buildTime), "%.11s", lily::core::kOsBuildTime);
+    // Preserve SHA-256 pre-recorded by OTA flasher when transitioning out of "Pending boot"
+    if (hadCur && std::strcmp(cur.version, "Pending boot") == 0 && cur.sha256[0] != '\0') {
+      snprintf(next.sha256, sizeof(next.sha256), "%.64s", cur.sha256);
+    }
+    prefs.putBytes(key, &next, sizeof(next));
+  }
+  prefs.end();
+}
+
+void confirmOtaBootIfPending(uint32_t nowMs) {
+  if (gOtaBootConfirmed || (nowMs - gBootMs) < 8000U) return;
+  gOtaBootConfirmed = true;
+  const esp_partition_t* run = esp_ota_get_running_partition();
+  if (run == nullptr) return;
+  esp_ota_img_states_t st = ESP_OTA_IMG_UNDEFINED;
+  if (esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
+    const esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+    Serial.printf("[OTA] Confirmed slot=%s (%s) valid -> err=%d (auto-rollback cancelled)\n",
+                  run->label, lily::core::kOsVersion, static_cast<int>(err));
+  }
+}
+
 void logBootTelemetry() {
   const auto& rc = gRadio.config();
   const auto& rm = gRadio.metrics();
   const uint32_t stackFreeBytes =
       static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr)) * sizeof(StackType_t);
+  const esp_partition_t* runPart = esp_ota_get_running_partition();
+  esp_ota_img_states_t runOtaState = ESP_OTA_IMG_UNDEFINED;
+  if (runPart != nullptr) {
+    esp_ota_get_state_partition(runPart, &runOtaState);
+  }
   Serial.println("========================================");
-  Serial.println("Off Grid OS 0.8.0 (by Devsec AI · @devsec_ai) Boot Telemetry");
+  Serial.printf("%s (by %s · %s) Boot Telemetry\n", lily::core::kOsTitleVersion,
+                lily::core::kOsAuthor, lily::core::kOsHandle);
   Serial.println("========================================");
-  Serial.printf("Reset:    %s | LoopStackMinFree: %lu B (of 16384 B)\n",
-                resetReasonName(esp_reset_reason()),
-                static_cast<unsigned long>(stackFreeBytes));
+  Serial.printf("Reset:    %s | OTA: %s (%s) | LoopStackMinFree: %lu B (of 16384 B)\n",
+                resetReasonName(esp_reset_reason()), runPart ? runPart->label : "?",
+                otaStateName(runOtaState), static_cast<unsigned long>(stackFreeBytes));
   Serial.printf("Flash:    %lu MB | PSRAM: %s (%lu MB)\n",
                 static_cast<unsigned long>(gDiag.flashBytes / (1024UL * 1024UL)),
                 gDiag.psramOk ? "OK" : "FAIL",
@@ -818,11 +894,13 @@ void setup() {
   gBootSplash.start(millis(), 2400U);
 
   gBridge.tick(millis());
+  recordRunningOtaSlotMeta();
   logBootTelemetry();
 }
 
 void loop() {
   const uint32_t now = millis();
+  confirmOtaBootIfPending(now);
 
   if (!gPrintedDelayedBanner && (now - gBootMs) >= 2500U) {
     gPrintedDelayedBanner = true;

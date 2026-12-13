@@ -5,10 +5,12 @@
 #include <cstdio>
 #include <cstring>
 #include <esp_heap_caps.h>
+#include <esp_ota_ops.h>
 #include <lgfx/utility/lgfx_qrcode.h>
 #include "lily/core/connectivity_types.hpp"
 #include "lily/core/radio_regions.hpp"
 #include "lily/core/settings_model.hpp"
+#include "lily/core/version.hpp"
 #include "lily/ui/components.hpp"
 #include "lily/ui/icons.hpp"
 #include "lily/ui/logo.hpp"
@@ -744,7 +746,9 @@ class LiveAboutScreen final : public ui::IScreen {
     lv_obj_set_style_pad_left(verChip, 6, 0);
     lv_obj_set_style_pad_right(verChip, 6, 0);
     lv_obj_t* verLbl = lv_label_create(verChip);
-    lv_label_set_text(verLbl, "v0.8.0");
+    char verBuf[24];
+    snprintf(verBuf, sizeof(verBuf), "v%s", core::kOsVersion);
+    lv_label_set_text(verLbl, verBuf);
     lv_obj_set_style_text_font(verLbl, ui::Theme::fontKeycap9(), 0);
     lv_obj_set_style_text_color(verLbl, lv_color_hex(ui::colors::kPrimary), 0);
     lv_obj_center(verLbl);
@@ -792,7 +796,12 @@ class LiveAboutScreen final : public ui::IScreen {
     ui::createSectionHeader(body, "DEVICE & SYSTEM");
     lv_obj_t* card = ui::createGroupedList(body, 300);
 
-    addKvRow(card, "OS", "Off Grid OS 0.8.0", false, false, group);
+    addKvRow(card, "OS", core::kOsTitleVersion, false, false, group);
+    const esp_partition_t* runPart = esp_ota_get_running_partition();
+    char slotBuf[32];
+    snprintf(slotBuf, sizeof(slotBuf), "%s · %s", runPart ? runPart->label : "app0",
+             core::kOsBuildDate);
+    addKvRow(card, "OTA Slot", slotBuf, true, true, group);
     addKvRow(card, "Device", "LILYGO T-Deck Plus", false, true, group);
     addKvRow(card, "SoC", "ESP32-S3 · 240 MHz", true, true, group);
 

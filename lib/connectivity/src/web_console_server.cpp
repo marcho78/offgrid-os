@@ -10,12 +10,16 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <esp_app_format.h>
 #include <esp_heap_caps.h>
+#include <esp_image_format.h>
+#include <esp_ota_ops.h>
 #include <esp_random.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include "lily/conn/web_console_assets.hpp"
 #include "lily/core/radio_regions.hpp"
+#include "lily/core/version.hpp"
 
 namespace lily::conn {
 
@@ -266,6 +270,14 @@ void WebConsoleServer::registerRoutes() {
   server_.on("/api/v1/backup/export", HTTP_GET, [this]() { handleBackupExport(); });
   server_.on("/api/v1/backup/restore", HTTP_POST, [this]() { handleBackupRestore(); });
 
+  server_.on("/api/v1/ota/status", HTTP_GET, [this]() { handleOtaStatus(); });
+  server_.on(
+      "/api/v1/ota/upload", HTTP_POST, [this]() { handleOtaUploadDone(); },
+      [this]() { handleOtaUploadData(); });
+  server_.on("/api/v1/ota/sd", HTTP_POST, [this]() { handleOtaFromSd(); });
+  server_.on("/api/v1/ota/rollback", HTTP_POST, [this]() { handleOtaRollback(); });
+  server_.on("/api/v1/ota/confirm", HTTP_POST, [this]() { handleOtaConfirm(); });
+
   server_.onNotFound([this]() {
     if (server_.uri().startsWith("/api/")) {
       sendErrJson(404, "NOT_FOUND", "Unknown API route");
@@ -312,6 +324,9 @@ void WebConsoleServer::tick(uint32_t nowMs) {
 
   if (pendingReboot_ && static_cast<int32_t>(nowMs - rebootAtMs_) >= 0) {
     pendingReboot_ = false;
+    if (mesh_ != nullptr) {
+      mesh_->flushPersistence();
+    }
     Serial.println("[WEB] Rebooting T-Deck Plus...");
     delay(40);
     ESP.restart();
@@ -513,9 +528,24 @@ void WebConsoleServer::handleStatus() {
       cachedStorage_.sdMounted ? static_cast<uint32_t>(cachedStorage_.sdFreeBytes() / (1024ULL * 1024ULL))
                                : 0U;
 
+  const esp_partition_t* runPart = esp_ota_get_running_partition();
+  esp_ota_img_states_t runOtaState = ESP_OTA_IMG_UNDEFINED;
+  if (runPart != nullptr) {
+    esp_ota_get_state_partition(runPart, &runOtaState);
+  }
+
   JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
   j.append("{\"device\":{");
-  j.append("\"version\":\"0.8.0\",\"brand\":\"Off Grid OS\",\"author\":\"Devsec AI\",\"nodeName\":");
+  j.append("\"version\":");
+  j.appendQuoted(core::kOsVersion);
+  j.append(",\"brand\":");
+  j.appendQuoted(core::kOsName);
+  j.append(",\"author\":");
+  j.appendQuoted(core::kOsAuthor);
+  j.append(",\"otaSlot\":");
+  j.appendQuoted(runPart ? runPart->label : "app0");
+  j.appendf(",\"otaPending\":%s,\"nodeName\":",
+            (runOtaState == ESP_OTA_IMG_PENDING_VERIFY) ? "true" : "false");
   j.appendQuoted(st.nodeName);
   j.appendf(",\"uptimeSec\":%lu,\"freeInternalKb\":%lu,\"freePsramKb\":%lu,\"stackMinFreeB\":%lu",
             static_cast<unsigned long>(millis() / 1000UL), static_cast<unsigned long>(freeIntKb),
@@ -2911,7 +2941,9 @@ void WebConsoleServer::handleBackupExport() {
   const auto& rcRaw = radio_->savedProfileConfig(core::RadioProfile::RawLoRa);
 
   JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
-  j.append("{\"format\":\"offgrid-os-backup\",\"schemaVersion\":1,\"firmware\":\"0.8.0\",");
+  j.append("{\"format\":\"offgrid-os-backup\",\"schemaVersion\":1,\"firmware\":");
+  j.appendQuoted(core::kOsVersion);
+  j.append(",");
   j.append("\"secretsOmitted\":true,\"device\":{\"nodeName\":");
   j.appendQuoted(st.nodeName);
   j.appendf(",\"displayBrightnessPct\":%u,\"displayTimeoutSec\":%u,"
@@ -3116,6 +3148,627 @@ void WebConsoleServer::handleBackupRestore() {
   JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
   j.appendf("{\"ok\":true,\"restoredSections\":%d}", restoredSections);
   sendJson(200, jsonBuf_);
+}
+
+// ============================================================================
+// Firmware OTA Update & Rollback (Dual app0/app1 6 MB Slots + SD Card Flash)
+// ============================================================================
+
+namespace {
+
+const char* otaStateLabel(esp_ota_img_states_t st) {
+  switch (st) {
+    case ESP_OTA_IMG_NEW:
+      return "NEW";
+    case ESP_OTA_IMG_PENDING_VERIFY:
+      return "PENDING_VERIFY";
+    case ESP_OTA_IMG_VALID:
+      return "VALID";
+    case ESP_OTA_IMG_INVALID:
+      return "INVALID";
+    case ESP_OTA_IMG_ABORTED:
+      return "ABORTED";
+    default:
+      return "UNDEFINED";
+  }
+}
+
+const char* otaNvsSlotKey(const esp_partition_t* p) {
+  return (p != nullptr && p->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_1) ? "slot1" : "slot0";
+}
+
+bool readOtaSlotMeta(const esp_partition_t* p, core::OtaSlotMeta& out) {
+  out = core::OtaSlotMeta{};
+  if (p == nullptr) return false;
+  Preferences prefs;
+  if (!prefs.begin(core::kOtaNvsNamespace, true)) return false;
+  const char* key = otaNvsSlotKey(p);
+  const bool ok = prefs.isKey(key) && prefs.getBytes(key, &out, sizeof(out)) == sizeof(out) &&
+                  out.magic == core::kOtaSlotMetaMagic;
+  prefs.end();
+  return ok;
+}
+
+void writePendingOtaSlotMeta(const esp_partition_t* target, const char* sha256Hex) {
+  if (target == nullptr) return;
+  Preferences prefs;
+  if (!prefs.begin(core::kOtaNvsNamespace, false)) return;
+  core::OtaSlotMeta meta{};
+  meta.magic = core::kOtaSlotMetaMagic;
+  snprintf(meta.version, sizeof(meta.version), "Pending boot");
+  if (sha256Hex != nullptr) {
+    snprintf(meta.sha256, sizeof(meta.sha256), "%.64s", sha256Hex);
+  }
+  prefs.putBytes(otaNvsSlotKey(target), &meta, sizeof(meta));
+  prefs.end();
+}
+
+void clearOtaSlotMeta(const esp_partition_t* target) {
+  if (target == nullptr) return;
+  Preferences prefs;
+  if (!prefs.begin(core::kOtaNvsNamespace, false)) return;
+  prefs.remove(otaNvsSlotKey(target));
+  prefs.end();
+}
+
+void abortAndWipeOtaSlot(esp_ota_handle_t handle, const esp_partition_t* target) {
+  esp_ota_abort(handle);
+  if (target != nullptr) {
+    // Erase first 4 KB sector so an aborted partial upload never leaves a stale app descriptor
+    esp_partition_erase_range(target, 0, 4096U);
+    clearOtaSlotMeta(target);
+  }
+}
+
+bool isOtaPartitionBootable(const esp_partition_t* part,
+                            esp_ota_img_states_t& outState,
+                            esp_app_desc_t& outDesc) {
+  outState = ESP_OTA_IMG_UNDEFINED;
+  outDesc = esp_app_desc_t{};
+  if (part == nullptr) return false;
+  esp_ota_get_state_partition(part, &outState);
+  if (outState == ESP_OTA_IMG_INVALID || outState == ESP_OTA_IMG_ABORTED) return false;
+  if (esp_ota_get_partition_description(part, &outDesc) != ESP_OK) return false;
+
+  // Full bootloader-grade image verification (segments + checksum + appended SHA-256)
+  auto* meta = static_cast<esp_image_metadata_t*>(
+      heap_caps_calloc(1, sizeof(esp_image_metadata_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (meta == nullptr) {
+    meta = static_cast<esp_image_metadata_t*>(calloc(1, sizeof(esp_image_metadata_t)));
+  }
+  if (meta == nullptr) return false;
+
+  const esp_partition_pos_t pos{part->address, part->size};
+  const esp_err_t verr = esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, meta);
+  free(meta);
+  return verr == ESP_OK;
+}
+
+}  // namespace
+
+void WebConsoleServer::handleOtaStatus() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+
+  const esp_partition_t* run = esp_ota_get_running_partition();
+  const esp_partition_t* other = esp_ota_get_next_update_partition(nullptr);
+
+  esp_ota_img_states_t runState = ESP_OTA_IMG_UNDEFINED;
+  esp_app_desc_t runDesc{};
+  if (run != nullptr) {
+    esp_ota_get_state_partition(run, &runState);
+    esp_ota_get_partition_description(run, &runDesc);
+  }
+
+  esp_ota_img_states_t otherState = ESP_OTA_IMG_UNDEFINED;
+  esp_app_desc_t otherDesc{};
+  const bool otherBootable = isOtaPartitionBootable(other, otherState, otherDesc);
+
+  core::OtaSlotMeta runMeta{};
+  const bool hasRunMeta = readOtaSlotMeta(run, runMeta);
+  core::OtaSlotMeta otherMeta{};
+  const bool hasOtherMeta = readOtaSlotMeta(other, otherMeta);
+
+  char runElfHex[17]{};
+  bytesToHex(runDesc.app_elf_sha256, 8, runElfHex, sizeof(runElfHex));
+  char otherElfHex[17]{};
+  if (otherBootable) {
+    bytesToHex(otherDesc.app_elf_sha256, 8, otherElfHex, sizeof(otherElfHex));
+  }
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.append("{\"running\":{\"label\":");
+  j.appendQuoted(run ? run->label : "app0");
+  j.appendf(",\"offset\":%lu,\"sizeKb\":%lu,\"version\":",
+            static_cast<unsigned long>(run ? run->address : 0U),
+            static_cast<unsigned long>(run ? run->size / 1024U : 0U));
+  j.appendQuoted(core::kOsVersion);
+  j.append(",\"buildDate\":");
+  j.appendQuoted(core::kOsBuildDate);
+  j.append(",\"buildTime\":");
+  j.appendQuoted(core::kOsBuildTime);
+  j.append(",\"state\":");
+  j.appendQuoted(otaStateLabel(runState));
+  j.append(",\"elfSha\":");
+  j.appendQuoted(runElfHex);
+  j.append(",\"sha256\":");
+  j.appendQuoted(hasRunMeta ? runMeta.sha256 : "");
+  j.append("},\"other\":{\"label\":");
+  j.appendQuoted(other ? other->label : "app1");
+  j.appendf(",\"offset\":%lu,\"sizeKb\":%lu,\"bootable\":%s,\"version\":",
+            static_cast<unsigned long>(other ? other->address : 0U),
+            static_cast<unsigned long>(other ? other->size / 1024U : 0U),
+            otherBootable ? "true" : "false");
+  j.appendQuoted(otherBootable ? (hasOtherMeta && otherMeta.version[0] ? otherMeta.version : "Installed")
+                               : "");
+  j.append(",\"buildDate\":");
+  j.appendQuoted(otherBootable && hasOtherMeta ? otherMeta.buildDate : "");
+  j.append(",\"state\":");
+  j.appendQuoted(otherBootable ? otaStateLabel(otherState) : "EMPTY");
+  j.append(",\"elfSha\":");
+  j.appendQuoted(otherElfHex);
+  j.append(",\"sha256\":");
+  j.appendQuoted(otherBootable && hasOtherMeta ? otherMeta.sha256 : "");
+  j.appendf("},\"rollbackAvailable\":%s,\"autoRollbackPending\":%s",
+            otherBootable ? "true" : "false",
+            (runState == ESP_OTA_IMG_PENDING_VERIFY) ? "true" : "false");
+  j.append(",\"protocol\":{\"meshtastic\":");
+  j.appendQuoted(core::kMeshtasticCompatVersion);
+  j.appendf(",\"meshcoreProto\":%u,\"meshcoreFw\":",
+            static_cast<unsigned>(core::kMeshCoreCompanionProtoVer));
+  j.appendQuoted(core::kMeshCoreCompanionFwVer);
+  j.appendf("},\"sdMounted\":%s,\"sdFiles\":[",
+            bsp_->storage().sdMounted() ? "true" : "false");
+
+  if (bsp_->storage().sdMounted()) {
+    bsp::SpiGuard guard(bsp_->spi(), 250);
+    if (guard.acquired() && SD.exists("/firmware")) {
+      File dir = SD.open("/firmware");
+      if (dir && dir.isDirectory()) {
+        size_t count = 0;
+        bool first = true;
+        File entry = dir.openNextFile();
+        while (entry && count < 12U) {
+          if (!entry.isDirectory()) {
+            const char* leaf = baseNameOf(entry.name());
+            char full[128];
+            snprintf(full, sizeof(full), "/firmware/%.96s", leaf);
+            if (core::web::isSafeOtaBinPath(full)) {
+              if (!first) j.append(",");
+              first = false;
+              j.append("{\"path\":");
+              j.appendQuoted(full);
+              j.append(",\"name\":");
+              j.appendQuoted(leaf);
+              j.appendf(",\"size\":%lu}", static_cast<unsigned long>(entry.size()));
+              ++count;
+            }
+          }
+          entry.close();
+          entry = dir.openNextFile();
+        }
+        if (entry) entry.close();
+        dir.close();
+      }
+    }
+  }
+  j.append("]}");
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleOtaUploadData() {
+  HTTPUpload& up = server_.upload();
+  if (up.status == UPLOAD_FILE_START) {
+    if (otaBegun_) {
+      abortAndWipeOtaSlot(otaHandle_, otaTarget_);
+      otaBegun_ = false;
+    }
+    otaOk_ = false;
+    otaFinished_ = false;
+    otaHandle_ = 0;
+    otaTarget_ = nullptr;
+    otaBytes_ = 0;
+    otaHdrLen_ = 0;
+    otaSha_.reset();
+    otaShaHex_[0] = '\0';
+    otaExpectedSha_[0] = '\0';
+    otaErr_[0] = '\0';
+
+    if (!isAuthenticated()) {
+      snprintf(otaErr_, sizeof(otaErr_), "PIN required");
+      return;
+    }
+    if (server_.hasArg("sha256")) {
+      String exp = server_.arg("sha256");
+      exp.trim();
+      if (exp.length() > 0) {
+        if (!core::web::isValidSha256Hex(exp.c_str())) {
+          snprintf(otaErr_, sizeof(otaErr_), "Invalid expected SHA-256 hex (must be 64 hex chars)");
+          return;
+        }
+        snprintf(otaExpectedSha_, sizeof(otaExpectedSha_), "%.64s", exp.c_str());
+      }
+    }
+    otaTarget_ = esp_ota_get_next_update_partition(nullptr);
+    if (otaTarget_ == nullptr) {
+      snprintf(otaErr_, sizeof(otaErr_), "No standby OTA partition available");
+      return;
+    }
+    releaseMirrorResources();
+    otaOk_ = true;
+    Serial.printf("[OTA] Upload start (%s) -> target=%s (max %lu KB)\n",
+                  up.filename.c_str(), otaTarget_->label,
+                  static_cast<unsigned long>(otaTarget_->size / 1024U));
+    return;
+  }
+
+  if (up.status == UPLOAD_FILE_WRITE && otaOk_) {
+    if (up.currentSize == 0) return;
+    if (otaTarget_ == nullptr || (otaBytes_ + up.currentSize) > otaTarget_->size) {
+      if (otaBegun_) {
+        abortAndWipeOtaSlot(otaHandle_, otaTarget_);
+        otaBegun_ = false;
+      }
+      otaOk_ = false;
+      snprintf(otaErr_, sizeof(otaErr_), "Firmware image exceeds partition capacity");
+      return;
+    }
+
+    const uint8_t* ptr = up.buf;
+    size_t rem = up.currentSize;
+
+    if (!otaBegun_) {
+      const size_t need = core::web::kOtaHeaderProbeBytes - otaHdrLen_;
+      const size_t take = (rem < need) ? rem : need;
+      std::memcpy(otaHdrBuf_ + otaHdrLen_, ptr, take);
+      otaHdrLen_ += take;
+      ptr += take;
+      rem -= take;
+
+      if (otaHdrLen_ < core::web::kOtaHeaderProbeBytes) {
+        return;  // Wait for full 288-byte image + app descriptor header
+      }
+
+      const auto probe = core::web::probeEsp32S3FirmwareHeader(otaHdrBuf_, otaHdrLen_);
+      if (!probe.valid) {
+        otaOk_ = false;
+        snprintf(otaErr_, sizeof(otaErr_), "%.95s", probe.error);
+        Serial.printf("[OTA] Header rejected: %s\n", otaErr_);
+        return;
+      }
+
+      const esp_err_t berr = esp_ota_begin(otaTarget_, OTA_WITH_SEQUENTIAL_WRITES, &otaHandle_);
+      if (berr != ESP_OK) {
+        otaOk_ = false;
+        snprintf(otaErr_, sizeof(otaErr_), "esp_ota_begin failed (0x%x)",
+                 static_cast<unsigned>(berr));
+        return;
+      }
+      otaBegun_ = true;
+
+      const esp_err_t werr0 = esp_ota_write(otaHandle_, otaHdrBuf_, otaHdrLen_);
+      if (werr0 != ESP_OK) {
+        abortAndWipeOtaSlot(otaHandle_, otaTarget_);
+        otaBegun_ = false;
+        otaOk_ = false;
+        snprintf(otaErr_, sizeof(otaErr_), "Flash write failed (0x%x)",
+                 static_cast<unsigned>(werr0));
+        return;
+      }
+      otaSha_.update(otaHdrBuf_, otaHdrLen_);
+      otaBytes_ += otaHdrLen_;
+    }
+
+    if (rem > 0) {
+      const esp_err_t werr = esp_ota_write(otaHandle_, ptr, rem);
+      if (werr != ESP_OK) {
+        abortAndWipeOtaSlot(otaHandle_, otaTarget_);
+        otaBegun_ = false;
+        otaOk_ = false;
+        snprintf(otaErr_, sizeof(otaErr_), "Flash write failed (0x%x)",
+                 static_cast<unsigned>(werr));
+        return;
+      }
+      otaSha_.update(ptr, rem);
+      otaBytes_ += rem;
+    }
+    yield();
+    return;
+  }
+
+  if (up.status == UPLOAD_FILE_ABORTED) {
+    if (otaBegun_) {
+      abortAndWipeOtaSlot(otaHandle_, otaTarget_);
+      otaBegun_ = false;
+    }
+    otaOk_ = false;
+    snprintf(otaErr_, sizeof(otaErr_), "Upload aborted");
+    Serial.println("[OTA] Upload aborted by client");
+    return;
+  }
+
+  if (up.status == UPLOAD_FILE_END) {
+    if (!otaOk_) {
+      if (otaBegun_) {
+        abortAndWipeOtaSlot(otaHandle_, otaTarget_);
+        otaBegun_ = false;
+      }
+      return;
+    }
+    if (!otaBegun_ || otaBytes_ < core::web::kOtaMinImageBytes) {
+      if (otaBegun_) {
+        abortAndWipeOtaSlot(otaHandle_, otaTarget_);
+        otaBegun_ = false;
+      }
+      otaOk_ = false;
+      snprintf(otaErr_, sizeof(otaErr_), "Firmware file too small (<64 KB)");
+      return;
+    }
+
+    uint8_t digest[32]{};
+    otaSha_.finalize(digest);
+    core::crypto::hexEncode(digest, sizeof(digest), otaShaHex_, sizeof(otaShaHex_));
+
+    if (otaExpectedSha_[0] != '\0' &&
+        !core::web::sha256HexEqualCaseInsensitive(otaExpectedSha_, otaShaHex_)) {
+      abortAndWipeOtaSlot(otaHandle_, otaTarget_);
+      otaBegun_ = false;
+      otaOk_ = false;
+      snprintf(otaErr_, sizeof(otaErr_), "SHA-256 mismatch — firmware rejected");
+      Serial.printf("[OTA] SHA-256 mismatch! got=%.16s... exp=%.16s...\n", otaShaHex_,
+                    otaExpectedSha_);
+      return;
+    }
+
+    const esp_err_t eerr = esp_ota_end(otaHandle_);
+    otaBegun_ = false;
+    if (eerr != ESP_OK) {
+      if (otaTarget_ != nullptr) {
+        esp_partition_erase_range(otaTarget_, 0, 4096U);
+        clearOtaSlotMeta(otaTarget_);
+      }
+      otaOk_ = false;
+      snprintf(otaErr_, sizeof(otaErr_), "ESP-IDF image verification failed (0x%x)",
+               static_cast<unsigned>(eerr));
+      Serial.printf("[OTA] esp_ota_end failed: 0x%x\n", static_cast<unsigned>(eerr));
+      return;
+    }
+
+    const esp_err_t serr = esp_ota_set_boot_partition(otaTarget_);
+    if (serr != ESP_OK) {
+      otaOk_ = false;
+      snprintf(otaErr_, sizeof(otaErr_), "Failed to activate boot slot (0x%x)",
+               static_cast<unsigned>(serr));
+      return;
+    }
+
+    writePendingOtaSlotMeta(otaTarget_, otaShaHex_);
+    if (mesh_ != nullptr) {
+      mesh_->flushPersistence();
+    }
+    otaFinished_ = true;
+    pendingReboot_ = true;
+    rebootAtMs_ = millis() + 900U;
+    Serial.printf("[OTA] Flash OK! slot=%s bytes=%lu sha256=%.16s... rebooting\n",
+                  otaTarget_->label, static_cast<unsigned long>(otaBytes_), otaShaHex_);
+  }
+}
+
+void WebConsoleServer::handleOtaUploadDone() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (!otaOk_ || !otaFinished_) {
+    sendErrJson(400, "OTA_FAILED", otaErr_[0] ? otaErr_ : "Firmware update failed");
+    return;
+  }
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.append("{\"ok\":true,\"slot\":");
+  j.appendQuoted(otaTarget_ ? otaTarget_->label : "app1");
+  j.appendf(",\"bytes\":%lu,\"sha256\":", static_cast<unsigned long>(otaBytes_));
+  j.appendQuoted(otaShaHex_);
+  j.append(",\"rebooting\":true}");
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleOtaFromSd() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (!bsp_->storage().sdMounted()) {
+    sendErrJson(503, "SD_UNAVAILABLE", "MicroSD card is not mounted");
+    return;
+  }
+
+  const String body = server_.arg("plain");
+  char path[128]{};
+  char expectedSha[65]{};
+  if (!core::web::jsonGetString(body.c_str(), body.length(), "path", path, sizeof(path)) ||
+      !core::web::isSafeOtaBinPath(path)) {
+    sendErrJson(422, "VALIDATION_ERROR", "Valid .bin path on MicroSD is required");
+    return;
+  }
+  if (core::web::jsonGetString(body.c_str(), body.length(), "sha256", expectedSha,
+                               sizeof(expectedSha)) &&
+      expectedSha[0] != '\0' && !core::web::isValidSha256Hex(expectedSha)) {
+    sendErrJson(422, "VALIDATION_ERROR", "Invalid expected SHA-256 hex");
+    return;
+  }
+
+  const esp_partition_t* target = esp_ota_get_next_update_partition(nullptr);
+  if (target == nullptr) {
+    sendErrJson(500, "OTA_NO_SLOT", "No standby OTA partition available");
+    return;
+  }
+
+  releaseMirrorResources();
+
+  // Open & validate file size + ESP32-S3 header before touching flash
+  size_t fileSize = 0;
+  size_t hdrRead = 0;
+  {
+    bsp::SpiGuard guard(bsp_->spi(), 300);
+    if (!guard.acquired()) {
+      sendErrJson(503, "SPI_BUSY", "SD bus busy");
+      return;
+    }
+    if (!SD.exists(path)) {
+      sendErrJson(404, "NOT_FOUND", "Firmware file not found on MicroSD");
+      return;
+    }
+    File f = SD.open(path, FILE_READ);
+    if (!f || f.isDirectory()) {
+      if (f) f.close();
+      sendErrJson(404, "NOT_FOUND", "Could not open firmware file");
+      return;
+    }
+    fileSize = f.size();
+    hdrRead = f.read(otaHdrBuf_, core::web::kOtaHeaderProbeBytes);
+    f.close();
+  }
+
+  if (fileSize < core::web::kOtaMinImageBytes || fileSize > target->size) {
+    sendErrJson(422, "INVALID_SIZE", "Firmware file size out of valid bounds (64 KB .. 6 MB)");
+    return;
+  }
+  const auto probe = core::web::probeEsp32S3FirmwareHeader(otaHdrBuf_, hdrRead);
+  if (!probe.valid) {
+    sendErrJson(422, "INVALID_IMAGE", probe.error);
+    return;
+  }
+
+  esp_ota_handle_t handle = 0;
+  const esp_err_t berr = esp_ota_begin(target, OTA_WITH_SEQUENTIAL_WRITES, &handle);
+  if (berr != ESP_OK) {
+    sendErrJson(500, "OTA_BEGIN_FAILED", "Could not begin OTA partition write");
+    return;
+  }
+
+  core::crypto::Sha256 sha;
+  size_t written = 0;
+  bool ok = true;
+  char errMsg[96]{};
+
+  {
+    bsp::SpiGuard guard(bsp_->spi(), 500);
+    File f = guard.acquired() ? SD.open(path, FILE_READ) : File();
+    if (!f) {
+      ok = false;
+      snprintf(errMsg, sizeof(errMsg), "Could not reopen SD firmware file");
+    } else {
+      while (written < fileSize) {
+        const size_t nRead = f.read(otaSdBuf_, sizeof(otaSdBuf_));
+        if (nRead == 0) {
+          ok = false;
+          snprintf(errMsg, sizeof(errMsg), "Unexpected EOF reading MicroSD");
+          break;
+        }
+        const esp_err_t werr = esp_ota_write(handle, otaSdBuf_, nRead);
+        if (werr != ESP_OK) {
+          ok = false;
+          snprintf(errMsg, sizeof(errMsg), "Flash write error (0x%x)",
+                   static_cast<unsigned>(werr));
+          break;
+        }
+        sha.update(otaSdBuf_, nRead);
+        written += nRead;
+        yield();
+      }
+      f.close();
+    }
+  }
+
+  if (!ok) {
+    abortAndWipeOtaSlot(handle, target);
+    sendErrJson(500, "OTA_SD_FAILED", errMsg);
+    return;
+  }
+
+  uint8_t digest[32]{};
+  sha.finalize(digest);
+  char shaHex[65]{};
+  core::crypto::hexEncode(digest, sizeof(digest), shaHex, sizeof(shaHex));
+
+  if (expectedSha[0] != '\0' && !core::web::sha256HexEqualCaseInsensitive(expectedSha, shaHex)) {
+    abortAndWipeOtaSlot(handle, target);
+    sendErrJson(400, "SHA256_MISMATCH", "SHA-256 mismatch — firmware rejected");
+    return;
+  }
+
+  const esp_err_t eerr = esp_ota_end(handle);
+  if (eerr != ESP_OK) {
+    esp_partition_erase_range(target, 0, 4096U);
+    clearOtaSlotMeta(target);
+    sendErrJson(400, "OTA_VERIFY_FAILED", "ESP-IDF image verification failed");
+    return;
+  }
+
+  const esp_err_t serr = esp_ota_set_boot_partition(target);
+  if (serr != ESP_OK) {
+    sendErrJson(500, "OTA_ACTIVATE_FAILED", "Failed to activate new boot slot");
+    return;
+  }
+
+  writePendingOtaSlotMeta(target, shaHex);
+  if (mesh_ != nullptr) {
+    mesh_->flushPersistence();
+  }
+  pendingReboot_ = true;
+  rebootAtMs_ = millis() + 900U;
+  Serial.printf("[OTA] SD flash OK! path=%s slot=%s bytes=%lu sha256=%.16s... rebooting\n", path,
+                target->label, static_cast<unsigned long>(written), shaHex);
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.append("{\"ok\":true,\"slot\":");
+  j.appendQuoted(target->label);
+  j.appendf(",\"bytes\":%lu,\"sha256\":", static_cast<unsigned long>(written));
+  j.appendQuoted(shaHex);
+  j.append(",\"rebooting\":true}");
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleOtaRollback() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+
+  const esp_partition_t* other = esp_ota_get_next_update_partition(nullptr);
+  if (other == nullptr) {
+    sendErrJson(404, "NO_STANDBY_SLOT", "No standby OTA partition found");
+    return;
+  }
+  esp_app_desc_t desc{};
+  esp_ota_img_states_t st = ESP_OTA_IMG_UNDEFINED;
+  if (!isOtaPartitionBootable(other, st, desc)) {
+    sendErrJson(409, "NOT_BOOTABLE", "Standby slot does not contain a valid firmware image");
+    return;
+  }
+
+  const esp_err_t err = esp_ota_set_boot_partition(other);
+  if (err != ESP_OK) {
+    sendErrJson(500, "ROLLBACK_FAILED", "Failed to switch boot partition");
+    return;
+  }
+  if (mesh_ != nullptr) {
+    mesh_->flushPersistence();
+  }
+  pendingReboot_ = true;
+  rebootAtMs_ = millis() + 900U;
+  Serial.printf("[OTA] Manual rollback -> switching boot slot to %s\n", other->label);
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.append("{\"ok\":true,\"targetSlot\":");
+  j.appendQuoted(other->label);
+  j.append(",\"rebooting\":true}");
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleOtaConfirm() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+  if (err != ESP_OK) {
+    sendErrJson(500, "CONFIRM_FAILED", "Could not confirm running OTA slot");
+    return;
+  }
+  sendJson(200, "{\"ok\":true,\"state\":\"VALID\"}");
 }
 
 }  // namespace lily::conn
