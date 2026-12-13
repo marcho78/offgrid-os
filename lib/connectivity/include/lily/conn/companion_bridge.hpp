@@ -112,7 +112,9 @@ class CompanionBridge {
   size_t mcMsgCount_ = 0;
 
   uint8_t mcAppVer_ = 3;
+  uint8_t mcPathHashMode_ = 0;
   uint32_t mtSeqId_ = 1;
+  uint32_t mtLastHeartbeatMs_ = 0;
   uint32_t syncedEpochBase_ = 0;
   uint32_t syncedEpochAtMs_ = 0;
 

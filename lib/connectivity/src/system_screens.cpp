@@ -815,7 +815,7 @@ class LiveAboutScreen final : public ui::IScreen {
       otherPart_ = otherPart;
       snprintf(otherLabel_, sizeof(otherLabel_), "%s", otherPart->label);
       readSlotVersion(otherPart, otherVer_, sizeof(otherVer_));
-      char rbSub[48];
+      char rbSub[64];
       snprintf(rbSub, sizeof(rbSub), "Switch to %s (%s) · Offline", otherLabel_, otherVer_);
       ui::ListRowSpec rbRow{};
       rbRow.title = "Rollback Firmware";
@@ -1058,7 +1058,7 @@ class LiveAboutScreen final : public ui::IScreen {
     lv_obj_set_pos(rbModal_, 0, 0);
     lv_obj_set_style_bg_color(rbModal_, lv_color_hex(0x000000U), 0);
     lv_obj_set_style_bg_opa(rbModal_, LV_OPA_80, 0);
-    lv_obj_add_flag(rbModal_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_clickable(rbModal_, true);
 
     lv_obj_t* sheet = lv_obj_create(rbModal_);
     clearChrome(sheet);
@@ -1073,7 +1073,7 @@ class LiveAboutScreen final : public ui::IScreen {
     lv_obj_set_flex_flow(sheet, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(sheet, 8, 0);
 
-    char hdr[48];
+    char hdr[64];
     snprintf(hdr, sizeof(hdr), "Rollback to %s (%s)?", otherLabel_, otherVer_);
     lv_obj_t* tLbl = lv_label_create(sheet);
     lv_label_set_text(tLbl, hdr);

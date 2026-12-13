@@ -32,6 +32,39 @@ void test_meshcore_companion_frames_and_tcp_framer() {
   TEST_ASSERT_EQUAL_UINT8(16, buf[2]);  // 32 / 2
   TEST_ASSERT_EQUAL_UINT8(8, buf[3]);
 
+  // MeshCore v1.19.0 / Companion Protocol v10 (82 bytes with client_repeat & path_hash_mode)
+  const size_t nDevV10 = mc::encodeDeviceInfo(10, 64, 8, 0, "OffGrid 0.9", "LILYGO T-Deck Plus",
+                                              "1.19.0", buf, sizeof(buf), 0U, 2U);
+  TEST_ASSERT_EQUAL_UINT32(82, nDevV10);
+  TEST_ASSERT_EQUAL_UINT8(10, buf[1]);
+  TEST_ASSERT_EQUAL_UINT8(32, buf[2]);  // 64 / 2
+  TEST_ASSERT_EQUAL_STRING("1.19.0", reinterpret_cast<const char*>(buf + 60));
+  TEST_ASSERT_EQUAL_UINT8(0, buf[80]);  // client_repeat
+  TEST_ASSERT_EQUAL_UINT8(2, buf[81]);  // path_hash_mode (3-byte hashes)
+
+  // MeshCore CMD_GET_STATS (0x38) -> RESP_STATS (0x18) encoders
+  const size_t nCore = mc::encodeStatsCore(4120, 3600, 0, 2, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_UINT32(11, nCore);
+  TEST_ASSERT_EQUAL_UINT8(mc::kRespStats, buf[0]);
+  TEST_ASSERT_EQUAL_UINT8(mc::kStatsTypeCore, buf[1]);
+  TEST_ASSERT_EQUAL_UINT16(4120, cdetail::readLe16(buf + 2));
+  TEST_ASSERT_EQUAL_UINT32(3600U, cdetail::readLe32(buf + 4));
+  TEST_ASSERT_EQUAL_UINT8(2, buf[10]);
+
+  const size_t nRad = mc::encodeStatsRadio(-108, -92, 5.25f, 12, 500, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_UINT32(14, nRad);
+  TEST_ASSERT_EQUAL_UINT8(mc::kRespStats, buf[0]);
+  TEST_ASSERT_EQUAL_UINT8(mc::kStatsTypeRadio, buf[1]);
+  TEST_ASSERT_EQUAL_INT16(-108, static_cast<int16_t>(cdetail::readLe16(buf + 2)));
+  TEST_ASSERT_EQUAL_INT8(-92, static_cast<int8_t>(buf[4]));
+  TEST_ASSERT_EQUAL_INT8(21, static_cast<int8_t>(buf[5]));  // 5.25 * 4
+
+  const size_t nPkts = mc::encodeStatsPackets(42, 7, 5, 2, 40, 2, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_UINT32(26, nPkts);
+  TEST_ASSERT_EQUAL_UINT8(mc::kStatsTypePackets, buf[1]);
+  TEST_ASSERT_EQUAL_UINT32(42U, cdetail::readLe32(buf + 2));
+  TEST_ASSERT_EQUAL_UINT32(7U, cdetail::readLe32(buf + 6));
+
   const size_t nContact = mc::encodeContact(pubKey, 1, -1, "Alice", 1700000100U, 34000000,
                                             -118000000, 1700000100U, buf, sizeof(buf));
   TEST_ASSERT_EQUAL_UINT32(148, nContact);
@@ -93,8 +126,14 @@ void test_meshtastic_companion_protobuf_and_tcp_framer() {
   }
   TEST_ASSERT_TRUE(foundNodeDbCount);
 
+  // Parse ToRadio.Heartbeat (field 7 length-delimited: tag = (7<<3)|2 = 0x3A, len=0)
+  const uint8_t hbFrame[2] = {0x3A, 0x00};
+  TEST_ASSERT_TRUE(mt::parseToRadio(hbFrame, sizeof(hbFrame), parsed));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(mt::ToRadioKind::Heartbeat),
+                          static_cast<uint8_t>(parsed.kind));
+
   const size_t nMeta =
-      mt::encodeFromRadioMetadata(2, "2.6.4.offgrid", true, true, pb, sizeof(pb));
+      mt::encodeFromRadioMetadata(2, "2.7.26.offgrid", true, true, pb, sizeof(pb));
   TEST_ASSERT_TRUE(nMeta > 16U);
   // Check DeviceMetadata.hw_model (field 9, tag = (9<<3)|0 = 0x48) = 50 (T_DECK)
   bool foundHwModel9 = false;

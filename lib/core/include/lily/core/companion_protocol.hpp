@@ -93,6 +93,13 @@ inline constexpr uint8_t kCmdDeviceQuery = 0x16;
 inline constexpr uint8_t kCmdGetChannel = 0x1F;
 inline constexpr uint8_t kCmdSetChannel = 0x20;
 inline constexpr uint8_t kCmdGetCustomVars = 0x28;
+inline constexpr uint8_t kCmdGetStats = 0x38;
+inline constexpr uint8_t kCmdSetPathHashMode = 0x3D;
+
+// Stats sub-types for CMD_GET_STATS (0x38) / RESP_STATS (0x18)
+inline constexpr uint8_t kStatsTypeCore = 0x00;
+inline constexpr uint8_t kStatsTypeRadio = 0x01;
+inline constexpr uint8_t kStatsTypePackets = 0x02;
 
 // Responses (Radio -> App)
 inline constexpr uint8_t kRespOk = 0x00;
@@ -112,6 +119,7 @@ inline constexpr uint8_t kRespContactMsgRecvV3 = 0x10;
 inline constexpr uint8_t kRespChannelMsgRecvV3 = 0x11;
 inline constexpr uint8_t kRespChannelInfo = 0x12;
 inline constexpr uint8_t kRespCustomVars = 0x15;
+inline constexpr uint8_t kRespStats = 0x18;
 
 // Asynchronous Push Notifications (Radio -> App)
 inline constexpr uint8_t kPushAdvert = 0x80;
@@ -181,9 +189,12 @@ inline size_t encodeDeviceInfo(uint8_t protoVer,
                                const char* model,
                                const char* semVer,
                                uint8_t* out,
-                               size_t cap) {
-  if (out == nullptr || cap < 80) return 0;
-  std::memset(out, 0, 80);
+                               size_t cap,
+                               uint8_t clientRepeat = 0U,
+                               uint8_t pathHashMode = 0U) {
+  const size_t total = (protoVer >= 10U) ? 82U : ((protoVer >= 9U) ? 81U : 80U);
+  if (out == nullptr || cap < total) return 0;
+  std::memset(out, 0, total);
   out[0] = kRespDeviceInfo;
   out[1] = protoVer;
   out[2] = static_cast<uint8_t>(maxContacts / 2U);
@@ -198,7 +209,70 @@ inline size_t encodeDeviceInfo(uint8_t protoVer,
   if (semVer != nullptr) {
     snprintf(reinterpret_cast<char*>(out + 60), 20, "%s", semVer);
   }
-  return 80;
+  if (protoVer >= 9U) {
+    out[80] = clientRepeat;
+  }
+  if (protoVer >= 10U) {
+    out[81] = (pathHashMode <= 2U) ? pathHashMode : 0U;
+  }
+  return total;
+}
+
+inline size_t encodeStatsCore(uint16_t batteryMv,
+                              uint32_t uptimeSec,
+                              uint16_t errFlags,
+                              uint8_t queueLen,
+                              uint8_t* out,
+                              size_t cap) {
+  if (out == nullptr || cap < 11U) return 0;
+  out[0] = kRespStats;
+  out[1] = kStatsTypeCore;
+  detail::writeLe16(out + 2, batteryMv);
+  detail::writeLe32(out + 4, uptimeSec);
+  detail::writeLe16(out + 8, errFlags);
+  out[10] = queueLen;
+  return 11U;
+}
+
+inline size_t encodeStatsRadio(int16_t noiseFloorDbm,
+                               int8_t lastRssiDbm,
+                               float lastSnrDb,
+                               uint32_t txAirSec,
+                               uint32_t rxAirSec,
+                               uint8_t* out,
+                               size_t cap) {
+  if (out == nullptr || cap < 14U) return 0;
+  out[0] = kRespStats;
+  out[1] = kStatsTypeRadio;
+  detail::writeLe16(out + 2, static_cast<uint16_t>(noiseFloorDbm));
+  out[4] = static_cast<uint8_t>(lastRssiDbm);
+  int32_t snrQ = static_cast<int32_t>(lastSnrDb * 4.0f);
+  if (snrQ < -128) snrQ = -128;
+  if (snrQ > 127) snrQ = 127;
+  out[5] = static_cast<uint8_t>(static_cast<int8_t>(snrQ));
+  detail::writeLe32(out + 6, txAirSec);
+  detail::writeLe32(out + 10, rxAirSec);
+  return 14U;
+}
+
+inline size_t encodeStatsPackets(uint32_t recvCount,
+                                 uint32_t sentCount,
+                                 uint32_t floodTx,
+                                 uint32_t directTx,
+                                 uint32_t floodRx,
+                                 uint32_t directRx,
+                                 uint8_t* out,
+                                 size_t cap) {
+  if (out == nullptr || cap < 26U) return 0;
+  out[0] = kRespStats;
+  out[1] = kStatsTypePackets;
+  detail::writeLe32(out + 2, recvCount);
+  detail::writeLe32(out + 6, sentCount);
+  detail::writeLe32(out + 10, floodTx);
+  detail::writeLe32(out + 14, directTx);
+  detail::writeLe32(out + 18, floodRx);
+  detail::writeLe32(out + 22, directRx);
+  return 26U;
 }
 
 inline size_t encodeContactsStart(uint32_t count, uint8_t* out, size_t cap) {
@@ -622,10 +696,10 @@ inline size_t encodeFromRadioMetadata(uint32_t seqId,
                                       bool hasBle,
                                       uint8_t* out,
                                       size_t cap) {
-  uint8_t inner[64]{};
+  uint8_t inner[80]{};
   size_t ipos = 0;
   core::meshtastic::detail::pbWriteStringField(inner, sizeof(inner), ipos, 1,
-                                               fwVersion ? fwVersion : "2.6.4.offgrid");
+                                               fwVersion ? fwVersion : "2.7.26.offgrid");
   core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 2, 24U);
   core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 3, 1U);
   if (hasWifi) {
@@ -634,7 +708,9 @@ inline size_t encodeFromRadioMetadata(uint32_t seqId,
   if (hasBle) {
     core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 5, 1U);
   }
-  // hw_model = 50 (T_DECK) is field 9 in DeviceMetadata; hasPKC = 1 is field 11
+  // role = CLIENT (0) on field 7, position_flags (ALT|SATS|SEQ = 811) on field 8,
+  // hw_model = 50 (T_DECK) on field 9, hasPKC = 1 on field 11
+  core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 8, 811U);
   core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 9,
                                                core::meshtastic::kHwModelTDeck);
   core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 11, 1U);

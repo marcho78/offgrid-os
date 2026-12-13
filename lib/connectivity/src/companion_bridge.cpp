@@ -331,10 +331,10 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
 
   switch (cmd) {
     case mc::kCmdDeviceQuery: {
-      const size_t n = mc::encodeDeviceInfo(core::kMeshCoreCompanionProtoVer, 32, 8, 0,
+      const size_t n = mc::encodeDeviceInfo(core::kMeshCoreCompanionProtoVer, 64, 8, 0,
                                             core::kMeshCoreCompanionBuildTag, "LILYGO T-Deck Plus",
                                             core::kMeshCoreCompanionFwVer, txScratch_,
-                                            sizeof(txScratch_));
+                                            sizeof(txScratch_), 0U, mcPathHashMode_);
       sendMeshCoreResp(txScratch_, n, viaTcp);
       break;
     }
@@ -650,6 +650,42 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
       break;
     }
 
+    case mc::kCmdGetStats: {
+      const uint8_t subType = (len >= 2) ? data[1] : mc::kStatsTypeCore;
+      size_t n = 0;
+      if (subType == mc::kStatsTypeCore) {
+        const auto bat = bsp_->power().readBattery();
+        n = mc::encodeStatsCore(bat.millivolts, millis() / 1000UL, 0U,
+                                static_cast<uint8_t>(mcMsgCount_), txScratch_, sizeof(txScratch_));
+      } else if (subType == mc::kStatsTypeRadio) {
+        const auto& rm = radio_->metrics();
+        const int16_t nf = static_cast<int16_t>(rm.instantRssiDbm < -10.0f ? rm.instantRssiDbm : -110.0f);
+        const int8_t lr = static_cast<int8_t>(rm.lastRssiDbm < 0.0f ? rm.lastRssiDbm : -100.0f);
+        n = mc::encodeStatsRadio(nf, lr, rm.lastSnrDb, rm.txCount / 4U, millis() / 1000UL,
+                                 txScratch_, sizeof(txScratch_));
+      } else if (subType == mc::kStatsTypePackets) {
+        const auto& rm = radio_->metrics();
+        n = mc::encodeStatsPackets(rm.rxCount, rm.txCount, rm.txCount, 0U, rm.rxCount, 0U,
+                                   txScratch_, sizeof(txScratch_));
+      } else {
+        n = mc::encodeErr(kMcErrUnsupported, txScratch_, sizeof(txScratch_));
+      }
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdSetPathHashMode: {
+      if (len >= 3 && data[2] <= 2U) {
+        mcPathHashMode_ = data[2];
+        const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      } else {
+        const size_t n = mc::encodeErr(kMcErrBadState, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      }
+      break;
+    }
+
     case mc::kCmdSetAdvertLatLon:
     case 0x09:  // CMD_ADD_UPDATE_CONTACT
     case 0x0D:  // CMD_RESET_PATH
@@ -864,6 +900,8 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
     const size_t nQ = mt::encodeFromRadioQueueStatus(nextMtSeq(), 0, 16, 16, parsed.packetId,
                                                      txScratch_, sizeof(txScratch_));
     sendMeshtasticFromRadio(txScratch_, nQ, viaTcp);
+  } else if (parsed.kind == mt::ToRadioKind::Heartbeat) {
+    mtLastHeartbeatMs_ = millis();
   } else if (parsed.kind == mt::ToRadioKind::Disconnect && viaTcp) {
     if (mtTcpClient_) mtTcpClient_.stop();
     mtTcpConn_ = false;
