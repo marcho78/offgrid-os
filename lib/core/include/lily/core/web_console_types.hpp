@@ -481,6 +481,14 @@ inline size_t encodeMirrorFrameRgb565(const uint16_t* pixels,
   return w;
 }
 
+// Wrap-safe inactivity timeout check for Screen Mirror PSRAM buffer auto-release.
+// Signed delta guarantees that activity recorded slightly after an earlier tick timestamp
+// (nowMs < lastActivityMs) never underflows uint32_t and spuriously expires the session.
+inline bool isMirrorSessionIdle(uint32_t nowMs, uint32_t lastActivityMs, uint32_t timeoutMs) {
+  const int32_t elapsed = static_cast<int32_t>(nowMs - lastActivityMs);
+  return elapsed >= static_cast<int32_t>(timeoutMs);
+}
+
 // ============================================================================
 // ESP32-S3 Firmware OTA Image Header & Integrity Validation Helpers
 // ============================================================================

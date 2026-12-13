@@ -189,18 +189,26 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 /* Screen Mirror Bezel & Stage */
 .mirror-stage{display:flex;flex-direction:column;align-items:center;gap:14px}
 .bezel{position:relative;width:100%;max-width:672px;padding:14px;border-radius:24px;background:linear-gradient(160deg,#1B2435 0%,#0B101B 100%);border:2px solid var(--border-strong);box-shadow:var(--shadow);transition:border-color .18s,box-shadow .18s}
+.bezel[data-scale="1x"]{max-width:352px}
+.bezel[data-scale="2x"]{max-width:672px}
+.bezel[data-scale="fit"]{max-width:100%}
 .bezel.kb-armed{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-bg),var(--shadow)}
-.bezel-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;padding:0 4px;font-size:12px;color:#94A3B8}
-.mirror-canvas-wrap{position:relative;width:100%;aspect-ratio:4/3;background:#05080F;border-radius:12px;overflow:hidden;border:1px solid rgba(148,163,184,.2);touch-action:none;user-select:none;-webkit-user-select:none}
-.mirror-canvas{width:100%;height:100%;display:block;cursor:pointer;image-rendering:pixelated}
+.bezel-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;padding:0 4px;font-size:12px;color:#94A3B8;min-height:24px}
+.bezel-top-right{display:flex;align-items:center;gap:8px;flex-shrink:0}
+#mirStats{white-space:nowrap}
+.fs-only{display:none}
+.mirror-canvas-wrap{position:relative;width:100%;aspect-ratio:4/3;background:#05080F;border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px rgba(148,163,184,.22);touch-action:none;user-select:none;-webkit-user-select:none}
+.mirror-canvas{width:100%;height:100%;display:block;cursor:pointer;image-rendering:-webkit-optimize-contrast;image-rendering:pixelated}
 .mirror-canvas.smooth{image-rendering:auto}
 .mirror-overlay{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:rgba(9,13,22,.86);backdrop-filter:blur(8px);text-align:center;padding:20px}
 .mirror-overlay.show{display:flex}
 .mirror-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;width:100%;max-width:672px}
 .mirror-keys{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .mirror-type{display:flex;gap:8px;width:100%;max-width:672px}
-.bezel:fullscreen{max-width:none;border-radius:0;display:flex;flex-direction:column;justify-content:center;background:#05080F}
-.bezel:fullscreen .mirror-canvas-wrap{max-height:calc(100vh - 64px);max-width:calc((100vh - 64px) * 4 / 3);margin:0 auto}
+.bezel:fullscreen{max-width:none;width:100vw;height:100vh;padding:12px 16px;border:0;border-radius:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#05080F}
+.bezel:fullscreen .bezel-top{width:min(calc(100vw - 32px),calc((100vh - 68px) * 4 / 3));margin-bottom:0}
+.bezel:fullscreen .mirror-canvas-wrap{width:min(calc(100vw - 32px),calc((100vh - 68px) * 4 / 3));max-height:calc(100vh - 68px);margin:0 auto}
+.bezel:fullscreen .fs-only{display:inline-flex}
 .tabbar-btn{position:relative}
 .tabbar-btn svg{width:20px;height:20px;stroke-width:1.95}
 .tabbar-btn.active{color:var(--accent)}
@@ -707,14 +715,18 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             </div>
           </div>
 
-          <div class="bezel" id="mirrorBezel" tabindex="0">
+          <div class="bezel" id="mirrorBezel" data-scale="2x" tabindex="0">
             <div class="bezel-top">
               <div style="display:flex;align-items:center;gap:7px">
                 <span class="dot muted" id="mirDot"></span>
                 <strong style="color:#F8FAFC">LILYGO T-Deck Plus · 320×240</strong>
                 <span class="tag accent" id="mirKbTag" style="display:none">Keyboard Active</span>
               </div>
-              <span class="num mono" id="mirStats">Idle</span>
+              <div class="bezel-top-right">
+                <span class="num mono" id="mirStats">Idle</span>
+                <button class="btn btn-sm fs-only" id="mirFsSmoothBtn" onclick="toggleMirrorSmooth()">Crisp</button>
+                <button class="btn btn-sm fs-only" onclick="toggleMirrorFs()">Exit</button>
+              </div>
             </div>
             <div class="mirror-canvas-wrap" id="mirWrap">
               <canvas class="mirror-canvas" id="mirrorCanvas" width="320" height="240"></canvas>
@@ -738,10 +750,15 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
               <button class="btn btn-sm" onclick="mirInput({type:'trackball',dir:'click'})">OK</button>
             </div>
             <div class="mirror-keys">
+              <div class="seg-bar" id="mirScaleSeg" title="Display zoom (T-Deck hardware LCD is native 320×240)">
+                <button class="seg-opt" data-sc="1x" onclick="setMirrorScale('1x')">1×</button>
+                <button class="seg-opt active" data-sc="2x" onclick="setMirrorScale('2x')">2×</button>
+                <button class="seg-opt" data-sc="fit" onclick="setMirrorScale('fit')">Fit</button>
+              </div>
               <button class="btn btn-sm" id="mirKbBtn" onclick="toggleKbCapture()">Keyboard: Off</button>
               <button class="btn btn-sm" onclick="toggleMirrorSmooth()" id="mirSmoothBtn">Crisp</button>
               <button class="btn btn-sm" onclick="saveMirrorPng()">PNG</button>
-              <button class="btn btn-sm btn-primary" onclick="toggleMirrorFs()">Fullscreen</button>
+              <button class="btn btn-sm btn-primary" id="mirFsBtn" onclick="toggleMirrorFs()">Fullscreen</button>
             </div>
           </div>
 
@@ -1450,7 +1467,7 @@ const $=id=>document.getElementById(id);
 let S=null, META=null, M=null, meshRev=0, meshSub='chat', selThread=null, addChProto=1, addChHashtag=true, lastDeviceTab='settings', activeTab='overview', radioDirty=false, radioStagedProf=1, gpsMask=15, wifiTargetSsid='', pinBuf='', authTok=sessionStorage.getItem('og_tok')||'';
 const TAB_TITLES={overview:'Overview',mesh:'Mesh & Chat',map:'Off-Grid Map',mirror:'Screen Mirror',studio:'Lua Studio',files:'Files & Notes',radio:'Radio & RF',network:'Connectivity',settings:'Settings'};
 const DEV_TABS=['radio','network','settings','studio','files'];
-let mirEnabled=true, mirSeq=0, mirLoopRunning=false, mirTimer=null, mirKbArmed=false, mirFrames=0, mirFpsTs=performance.now(), mirFps=0, mirLastBytes=0;
+let mirEnabled=true, mirSeq=0, mirLoopRunning=false, mirInFlight=false, mirWantFast=false, mirTimer=null, mirKbArmed=false, mirFrames=0, mirFpsTs=performance.now(), mirFps=0, mirLastBytes=0, mirLastStats='';
 
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function toast(msg,tone=''){
@@ -1945,12 +1962,21 @@ function decodeMirrorFrame(buf){
       dst[di++]=255;
     }
   }else return false;
+  if(di!==maxD)return false;
   mirCtx.putImageData(mirImgData,0,0);
   return true;
 }
 
+function setMirStats(txt){
+  if(txt!==mirLastStats){mirLastStats=txt;$('mirStats').textContent=txt;}
+}
+
 async function fetchMirrorFrame(force=false){
   if(!mirLoopRunning||activeTab!=='mirror'||!mirEnabled||document.hidden)return;
+  if(mirInFlight){mirWantFast=true;return;}
+  mirInFlight=true;
+  mirWantFast=false;
+  clearTimeout(mirTimer);
   let nextDelay=160;
   try{
     const hdrs={};if(authTok)hdrs['X-OffGrid-Token']=authTok;
@@ -1968,20 +1994,22 @@ async function fetchMirrorFrame(force=false){
         const now=performance.now();
         if(now-mirFpsTs>=1000){mirFps=mirFrames;mirFrames=0;mirFpsTs=now;}
         $('mirDot').className='dot';
-        $('mirStats').textContent=`${(mirLastBytes/1024).toFixed(1)} KB · ${mirFps} fps`;
+        setMirStats(`${(mirLastBytes/1024).toFixed(1)} KB · ${mirFps} fps`);
       }
-      nextDelay=55;
+      nextDelay=mirWantFast?25:60;
     }else if(res.status===204){
       $('mirDot').className='dot';
-      $('mirStats').textContent=`Live · ${(mirLastBytes/1024).toFixed(1)} KB`;
-      nextDelay=170;
+      setMirStats(mirLastBytes?`Live · ${(mirLastBytes/1024).toFixed(1)} KB`:'Live');
+      nextDelay=mirWantFast?25:160;
     }
   }catch(_){
     $('mirDot').className='dot warn';
-    $('mirStats').textContent='Retrying...';
+    setMirStats('Retrying...');
     nextDelay=500;
+  }finally{
+    mirInFlight=false;
   }
-  if(mirLoopRunning&&activeTab==='mirror'&&mirEnabled){
+  if(mirLoopRunning&&activeTab==='mirror'&&mirEnabled&&!document.hidden){
     clearTimeout(mirTimer);
     mirTimer=setTimeout(()=>fetchMirrorFrame(false),nextDelay);
   }
@@ -1996,12 +2024,20 @@ function startMirrorLoop(force=false){
   fetchMirrorFrame(force);
 }
 function stopMirrorLoop(){
-  mirLoopRunning=false;clearTimeout(mirTimer);
+  mirLoopRunning=false;mirWantFast=false;clearTimeout(mirTimer);
   $('mirDot').className='dot muted';
 }
 function triggerMirrorRefresh(){
-  if(mirLoopRunning&&activeTab==='mirror'){clearTimeout(mirTimer);mirTimer=setTimeout(()=>fetchMirrorFrame(false),30);}
+  if(!mirLoopRunning||activeTab!=='mirror'||!mirEnabled)return;
+  if(mirInFlight){mirWantFast=true;return;}
+  clearTimeout(mirTimer);
+  mirTimer=setTimeout(()=>fetchMirrorFrame(false),28);
 }
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden&&mirLoopRunning&&activeTab==='mirror'&&mirEnabled&&!mirInFlight){
+    fetchMirrorFrame(false);
+  }
+});
 async function toggleMirrorSetting(on){
   try{
     const r=await api('/api/v1/web/config',{mirrorEnabled:!!on});
@@ -2105,10 +2141,25 @@ async function sendMirrorText(withEnter){
   el.value='';
   await mirInput({type:'text',text:withEnter?(v+'\n'):v});
 }
-function toggleMirrorSmooth(){
-  const cv=$('mirrorCanvas');const sm=cv.classList.toggle('smooth');
-  $('mirSmoothBtn').textContent=sm?'Smooth':'Crisp';
+function applyMirrorSmooth(sm){
+  const cv=$('mirrorCanvas');
+  cv.classList.toggle('smooth',!!sm);
+  const lbl=sm?'Smooth':'Crisp';
+  $('mirSmoothBtn').textContent=lbl;
+  if($('mirFsSmoothBtn'))$('mirFsSmoothBtn').textContent=lbl;
+  localStorage.setItem('og_mir_smooth',sm?'1':'0');
 }
+function toggleMirrorSmooth(){
+  applyMirrorSmooth(!$('mirrorCanvas').classList.contains('smooth'));
+}
+function setMirrorScale(sc){
+  const v=(sc==='1x'||sc==='2x'||sc==='fit')?sc:'2x';
+  $('mirrorBezel').setAttribute('data-scale',v);
+  document.querySelectorAll('#mirScaleSeg .seg-opt').forEach(b=>b.classList.toggle('active',b.dataset.sc===v));
+  localStorage.setItem('og_mir_scale',v);
+}
+setMirrorScale(localStorage.getItem('og_mir_scale')||'2x');
+applyMirrorSmooth(localStorage.getItem('og_mir_smooth')==='1');
 function saveMirrorPng(){
   const a=document.createElement('a');
   a.download='offgrid-tdeck-screen.png';
@@ -2121,6 +2172,10 @@ function toggleMirrorFs(){
   if(document.fullscreenElement)document.exitFullscreen();
   else if(bz.requestFullscreen)bz.requestFullscreen();
 }
+document.addEventListener('fullscreenchange',()=>{
+  const inFs=document.fullscreenElement===$('mirrorBezel');
+  if($('mirFsBtn'))$('mirFsBtn').textContent=inFs?'Exit Fullscreen':'Fullscreen';
+});
 async function loadPackets(){
   try{
     const r=await api('/api/v1/radio/packets');

@@ -46,6 +46,15 @@ class StatusBar {
   lv_obj_t* batFill_ = nullptr;
   VoidCallback onTap_ = nullptr;
   void* tapCtx_ = nullptr;
+
+  // Cached visual state to avoid redundant LVGL invalidations every 3s when idle
+  char lastTime_[12]{};
+  uint8_t lastBatPct_ = 0xFF;
+  bool lastBatCharging_ = false;
+  uint8_t lastSigBars_ = 0xFF;
+  uint8_t lastGpsState_ = 0xFF;  // 0=off, 1=searching, 2=fix
+  uint8_t lastPillMode_ = 0xFF;
+  char lastPillText_[28]{};
 };
 
 struct AppHeaderParts {

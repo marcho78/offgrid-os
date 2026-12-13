@@ -382,8 +382,12 @@ void WebConsoleServer::tick(uint32_t nowMs) {
     }
   }
 
-  // Auto-release 300 KB PSRAM mirror buffers if no browser polled in 20 seconds
-  if (mirrorSessionActive_ && (nowMs - lastMirrorActivityMs_) >= 20000U) {
+  // Auto-release 300 KB PSRAM mirror buffers if no browser polled in 20 seconds.
+  // Sample fresh millis() AFTER handleClient() so activity updated inside handleMirrorFrame()
+  // can never underflow against the earlier tick() timestamp.
+  const uint32_t postNow = millis();
+  if (mirrorSessionActive_ &&
+      core::web::isMirrorSessionIdle(postNow, lastMirrorActivityMs_, 20000U)) {
     releaseMirrorResources();
   }
 }
@@ -1322,8 +1326,6 @@ void WebConsoleServer::handleMirrorFrame() {
       sendErrJson(500, "OUT_OF_MEMORY", "Could not allocate PSRAM mirror buffer");
       return;
     }
-    // Pump one LVGL pass immediately so the very first mirrored frame is populated!
-    lv_timer_handler();
   }
   mirrorSessionActive_ = true;
 
@@ -1362,6 +1364,7 @@ void WebConsoleServer::handleMirrorFrame() {
   server_.sendHeader("X-Frame-Seq", String(curSeq));
   server_.send_P(200, "application/octet-stream", reinterpret_cast<const char*>(mirrorEncBuf_),
                  encLen);
+  lastMirrorActivityMs_ = millis();
 }
 
 void WebConsoleServer::handleMirrorInput() {

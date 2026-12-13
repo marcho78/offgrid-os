@@ -110,6 +110,15 @@ void test_mirror_rle_encoder() {
   const size_t nRaw = encodeMirrorFrameRgb565(px, 16, 8, out, sizeof(out));
   TEST_ASSERT_EQUAL_UINT32(8U + 256U, nRaw);
   TEST_ASSERT_EQUAL_UINT8('0', out[3]);
+
+  // Wrap-safe inactivity timeout check: activity slightly newer than tick timestamp must NEVER underflow
+  TEST_ASSERT_FALSE(isMirrorSessionIdle(10000U, 10002U, 20000U));
+  TEST_ASSERT_FALSE(isMirrorSessionIdle(10000U, 10250U, 20000U));
+  TEST_ASSERT_FALSE(isMirrorSessionIdle(29999U, 10000U, 20000U));
+  TEST_ASSERT_TRUE(isMirrorSessionIdle(30000U, 10000U, 20000U));
+  // 32-bit millis() wraparound (49.7 days)
+  TEST_ASSERT_FALSE(isMirrorSessionIdle(0x00000010U, 0xFFFFFFF0U, 20000U));
+  TEST_ASSERT_TRUE(isMirrorSessionIdle(0x00004E20U, 0xFFFFFFF0U, 20000U));
 }
 
 void test_ota_esp32s3_header_and_sha256_validation() {

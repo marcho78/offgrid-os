@@ -1,6 +1,7 @@
 #include "lily/ui/components.hpp"
 
 #include <cstdio>
+#include <cstring>
 
 namespace lily::ui {
 
@@ -59,6 +60,13 @@ void clearContainerChrome(lv_obj_t* obj) {
 void StatusBar::create(lv_obj_t* parent, VoidCallback onTap, void* tapCtx) {
   onTap_ = onTap;
   tapCtx_ = tapCtx;
+  lastTime_[0] = '\0';
+  lastBatPct_ = 0xFF;
+  lastBatCharging_ = false;
+  lastSigBars_ = 0xFF;
+  lastGpsState_ = 0xFF;
+  lastPillMode_ = 0xFF;
+  lastPillText_[0] = '\0';
 
   root_ = lv_obj_create(parent);
   clearContainerChrome(root_);
@@ -175,13 +183,17 @@ void StatusBar::onClicked(lv_event_t* e) {
 }
 
 void StatusBar::setTime(const char* hhmm) {
-  if (timeLabel_ != nullptr && hhmm != nullptr) {
-    lv_label_set_text(timeLabel_, hhmm);
-  }
+  if (timeLabel_ == nullptr || hhmm == nullptr) return;
+  if (std::strcmp(lastTime_, hhmm) == 0) return;
+  snprintf(lastTime_, sizeof(lastTime_), "%s", hhmm);
+  lv_label_set_text(timeLabel_, hhmm);
 }
 
 void StatusBar::setBattery(uint8_t percent, bool charging) {
   const uint8_t p = percent > 100 ? 100 : percent;
+  if (p == lastBatPct_ && charging == lastBatCharging_) return;
+  lastBatPct_ = p;
+  lastBatCharging_ = charging;
   if (batLabel_ != nullptr) {
     char buf[8];
     snprintf(buf, sizeof(buf), "%u%%", p);
@@ -204,6 +216,8 @@ void StatusBar::setBattery(uint8_t percent, bool charging) {
 
 void StatusBar::setSignalBars(uint8_t bars0to4) {
   const uint8_t b = bars0to4 > 4 ? 4 : bars0to4;
+  if (b == lastSigBars_) return;
+  lastSigBars_ = b;
   for (int i = 0; i < 4; ++i) {
     if (sigBars_[i] != nullptr) {
       lv_obj_set_style_bg_color(
@@ -216,6 +230,9 @@ void StatusBar::setGpsState(bool enabled, bool hasFix) {
   if (gpsIcon_ == nullptr) {
     return;
   }
+  const uint8_t st = !enabled ? 0U : (hasFix ? 2U : 1U);
+  if (st == lastGpsState_) return;
+  lastGpsState_ = st;
   if (!enabled) {
     lv_obj_set_hidden(gpsIcon_, true);
     return;
@@ -229,12 +246,20 @@ void StatusBar::setLivePill(LivePillMode mode, const char* text) {
   if (pill_ == nullptr) {
     return;
   }
-  if (mode == LivePillMode::Hidden || text == nullptr || text[0] == '\0') {
+  const bool hide = (mode == LivePillMode::Hidden || text == nullptr || text[0] == '\0');
+  const uint8_t effMode = hide ? 0U : static_cast<uint8_t>(mode);
+  const char* effText = hide ? "" : text;
+  if (effMode == lastPillMode_ && std::strcmp(lastPillText_, effText) == 0) {
+    return;
+  }
+  lastPillMode_ = effMode;
+  snprintf(lastPillText_, sizeof(lastPillText_), "%s", effText);
+  if (hide) {
     lv_obj_set_hidden(pill_, true);
     return;
   }
   lv_obj_set_hidden(pill_, false);
-  lv_label_set_text(pillLabel_, text);
+  lv_label_set_text(pillLabel_, effText);
   if (mode == LivePillMode::Tx) {
     lv_obj_set_style_bg_color(pill_, lv_color_hex(colors::kTxBg), 0);
     lv_obj_set_style_bg_color(pillDot_, lv_color_hex(colors::kTx), 0);

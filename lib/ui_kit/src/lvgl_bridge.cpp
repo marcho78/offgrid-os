@@ -96,7 +96,9 @@ void LvglBridge::flushCb(lv_display_t* disp, const lv_area_t* area, uint8_t* pxM
                       static_cast<size_t>(copyW) * sizeof(uint16_t));
         }
       }
-      ++self->mirrorFrameSeq_;
+      if (lv_display_flush_is_last(disp)) {
+        ++self->mirrorFrameSeq_;
+      }
     }
     self->bsp_->display().flushRect(area->x1, area->y1, w, h, src, /*swapBytes=*/true);
   }
@@ -121,9 +123,17 @@ bool LvglBridge::setMirrorCaptureEnabled(bool enabled) {
       std::memset(mirrorFb_, 0, kFbBytes);
     }
     mirrorEnabled_ = true;
-    ++mirrorFrameSeq_;
+    const uint32_t prevSeq = mirrorFrameSeq_;
     if (lv_screen_active() != nullptr) lv_obj_invalidate(lv_screen_active());
     if (lv_layer_top() != nullptr) lv_obj_invalidate(lv_layer_top());
+    // Force an immediate full LVGL render pass right now (ignoring LV_DEF_REFR_PERIOD)
+    // so mirrorFb_ is 100% populated before the very first frame is encoded — zero black flashes.
+    if (display_ != nullptr) {
+      lv_refr_now(display_);
+    }
+    if (mirrorFrameSeq_ == prevSeq) {
+      ++mirrorFrameSeq_;
+    }
     return true;
   }
 
@@ -164,7 +174,7 @@ void LvglBridge::injectRemoteTouch(int16_t x, int16_t y, bool pressed, uint32_t 
       remotePendingRelease_ = true;
     } else {
       remoteTouch_.pressed = false;
-      remoteTouchActive_ = false;
+      // Keep remoteTouchActive_ = true until pointerReadCb delivers RELEASED at (x, y)
       remotePendingRelease_ = false;
       handleTouchPullGesture(remoteTouch_, prevPressed);
     }
@@ -220,6 +230,9 @@ void LvglBridge::pointerReadCb(lv_indev_t* indev, lv_indev_data_t* data) {
     data->state = self->remoteTouch_.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
     if (self->remoteTouch_.pressed) {
       self->remotePressPolled_ = true;
+    } else {
+      // LVGL has observed RELEASED at the exact remote coordinates; hand back to physical touch.
+      self->remoteTouchActive_ = false;
     }
     return;
   }
@@ -384,22 +397,19 @@ void LvglBridge::tick(uint32_t nowMs) {
     lastTouch_ = pt;
   }
 
-  if (remoteTouchActive_) {
+  if (remoteTouchActive_ && remoteTouch_.pressed) {
     if (remotePendingRelease_ && remotePressPolled_) {
       remoteTouch_.pressed = false;
-      remoteTouchActive_ = false;
       remotePendingRelease_ = false;
       handleTouchPullGesture(remoteTouch_, true);
     } else if (remoteTapReleaseAtMs_ != 0 &&
                static_cast<int32_t>(nowMs - remoteTapReleaseAtMs_) >= 0 && remotePressPolled_) {
       remoteTapReleaseAtMs_ = 0;
       remoteTouch_.pressed = false;
-      remoteTouchActive_ = false;
       handleTouchPullGesture(remoteTouch_, true);
     } else if ((nowMs - remoteTouchAtMs_) >= 2500U) {
       // Safety auto-release if browser disconnects mid-drag
       remoteTouch_.pressed = false;
-      remoteTouchActive_ = false;
       remotePendingRelease_ = false;
       remoteTapReleaseAtMs_ = 0;
       handleTouchPullGesture(remoteTouch_, true);
