@@ -1,10 +1,13 @@
 #include "lily/conn/conn_screens.hpp"
 
 #include <Arduino.h>
+#include <Preferences.h>
 #include <SD.h>
 #include <cstdio>
 #include <cstring>
+#include <esp_app_format.h>
 #include <esp_heap_caps.h>
+#include <esp_image_format.h>
 #include <esp_ota_ops.h>
 #include <lgfx/utility/lgfx_qrcode.h>
 #include "lily/core/connectivity_types.hpp"
@@ -798,10 +801,38 @@ class LiveAboutScreen final : public ui::IScreen {
 
     addKvRow(card, "OS", core::kOsTitleVersion, false, false, group);
     const esp_partition_t* runPart = esp_ota_get_running_partition();
+    const esp_partition_t* otherPart = esp_ota_get_next_update_partition(nullptr);
     char slotBuf[32];
     snprintf(slotBuf, sizeof(slotBuf), "%s · %s", runPart ? runPart->label : "app0",
              core::kOsBuildDate);
     addKvRow(card, "OTA Slot", slotBuf, true, true, group);
+
+    // On-device firmware rollback row (works with zero Wi-Fi / BLE / PC!)
+    otherPart_ = nullptr;
+    otherLabel_[0] = '\0';
+    otherVer_[0] = '\0';
+    if (otherPart != nullptr && isStandbyBootable(otherPart)) {
+      otherPart_ = otherPart;
+      snprintf(otherLabel_, sizeof(otherLabel_), "%s", otherPart->label);
+      readSlotVersion(otherPart, otherVer_, sizeof(otherVer_));
+      char rbSub[48];
+      snprintf(rbSub, sizeof(rbSub), "Switch to %s (%s) · Offline", otherLabel_, otherVer_);
+      ui::ListRowSpec rbRow{};
+      rbRow.title = "Rollback Firmware";
+      rbRow.subtitle = rbSub;
+      rbRow.value = "Switch";
+      rbRow.icon = &lily_icon_info;
+      rbRow.hue = ui::colors::kHueRadio;
+      rbRow.rightKind = ui::RowRightKind::ValueChevron;
+      rbRow.showTopDivider = true;
+      rbRow.onClick = [](void* c) {
+        static_cast<LiveAboutScreen*>(c)->openRollbackModal();
+      };
+      rbRow.ctx = this;
+      ui::addListRow(card, rbRow, group);
+    } else {
+      addKvRow(card, "Standby", "Empty (ready for OTA)", false, true, group);
+    }
     addKvRow(card, "Device", "LILYGO T-Deck Plus", false, true, group);
     addKvRow(card, "SoC", "ESP32-S3 · 240 MHz", true, true, group);
 
@@ -832,9 +863,16 @@ class LiveAboutScreen final : public ui::IScreen {
 
   void onShow(ui::ScreenManager&) override { refreshLive(); }
 
-  void onDestroy() override { closeQrModal(); }
+  void onDestroy() override {
+    closeQrModal();
+    closeRollbackModal();
+  }
 
   bool onCaptureRawKey(uint8_t ascii, ui::ScreenManager&) override {
+    if (rbModal_ != nullptr && ascii == 0x1B) {
+      closeRollbackModal();
+      return true;
+    }
     if (qrModal_ != nullptr && (ascii == 0x1B || ascii == '\r' || ascii == '\n')) {
       closeQrModal();
       return true;
@@ -980,6 +1018,113 @@ class LiveAboutScreen final : public ui::IScreen {
     }
   }
 
+  static bool isStandbyBootable(const esp_partition_t* part) {
+    if (part == nullptr) return false;
+    esp_ota_img_states_t st = ESP_OTA_IMG_UNDEFINED;
+    esp_ota_get_state_partition(part, &st);
+    if (st == ESP_OTA_IMG_INVALID || st == ESP_OTA_IMG_ABORTED) return false;
+    esp_app_desc_t desc{};
+    if (esp_ota_get_partition_description(part, &desc) != ESP_OK) return false;
+    auto* meta = static_cast<esp_image_metadata_t*>(
+        heap_caps_calloc(1, sizeof(esp_image_metadata_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (meta == nullptr) return false;
+    const esp_partition_pos_t pos{part->address, part->size};
+    const esp_err_t err = esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, meta);
+    free(meta);
+    return err == ESP_OK;
+  }
+
+  static void readSlotVersion(const esp_partition_t* part, char* out, size_t cap) {
+    snprintf(out, cap, "prev build");
+    if (part == nullptr) return;
+    Preferences prefs;
+    if (!prefs.begin(core::kOtaNvsNamespace, true)) return;
+    const char* key = (part->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_1) ? "slot1" : "slot0";
+    core::OtaSlotMeta m{};
+    if (prefs.isKey(key) && prefs.getBytes(key, &m, sizeof(m)) == sizeof(m) &&
+        m.magic == core::kOtaSlotMetaMagic && m.version[0] != '\0') {
+      snprintf(out, cap, "v%s", m.version);
+    }
+    prefs.end();
+  }
+
+  void openRollbackModal() {
+    closeRollbackModal();
+    if (root_ == nullptr || otherPart_ == nullptr) return;
+
+    rbModal_ = lv_obj_create(root_);
+    clearChrome(rbModal_);
+    lv_obj_set_size(rbModal_, ui::layout::kScreenW, ui::layout::kScreenH - ui::layout::kStatusBarH);
+    lv_obj_set_pos(rbModal_, 0, 0);
+    lv_obj_set_style_bg_color(rbModal_, lv_color_hex(0x000000U), 0);
+    lv_obj_set_style_bg_opa(rbModal_, LV_OPA_80, 0);
+    lv_obj_add_flag(rbModal_, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t* sheet = lv_obj_create(rbModal_);
+    clearChrome(sheet);
+    lv_obj_set_size(sheet, 276, LV_SIZE_CONTENT);
+    lv_obj_center(sheet);
+    lv_obj_set_style_radius(sheet, 16, 0);
+    lv_obj_set_style_bg_color(sheet, lv_color_hex(ui::colors::kGroup), 0);
+    lv_obj_set_style_bg_opa(sheet, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(sheet, lv_color_hex(ui::colors::kDivider), 0);
+    lv_obj_set_style_border_width(sheet, 1, 0);
+    lv_obj_set_style_pad_all(sheet, 14, 0);
+    lv_obj_set_flex_flow(sheet, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(sheet, 8, 0);
+
+    char hdr[48];
+    snprintf(hdr, sizeof(hdr), "Rollback to %s (%s)?", otherLabel_, otherVer_);
+    lv_obj_t* tLbl = lv_label_create(sheet);
+    lv_label_set_text(tLbl, hdr);
+    lv_obj_set_style_text_font(tLbl, ui::Theme::fontTitle15(), 0);
+    lv_obj_set_style_text_color(tLbl, lv_color_hex(ui::colors::kTextPrimary), 0);
+
+    lv_obj_t* sLbl = lv_label_create(sheet);
+    lv_label_set_text(sLbl, "Your Wi-Fi, BLE, keys, channels, and maps stay intact.");
+    lv_label_set_long_mode(sLbl, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(sLbl, 246);
+    lv_obj_set_style_text_font(sLbl, ui::Theme::fontSecondary11(), 0);
+    lv_obj_set_style_text_color(sLbl, lv_color_hex(ui::colors::kTextSecondary), 0);
+
+    lv_obj_t* btnRow = lv_obj_create(sheet);
+    clearChrome(btnRow);
+    lv_obj_set_size(btnRow, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(btnRow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(btnRow, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(btnRow, 8, 0);
+
+    lv_obj_t* cancelBtn = ui::createActionPill(
+        btnRow, nullptr, "Cancel", "Esc", ui::colors::kTile, ui::colors::kTextPrimary,
+        [](void* c) { static_cast<LiveAboutScreen*>(c)->closeRollbackModal(); }, this, group_);
+    ui::createActionPill(
+        btnRow, nullptr, "Rollback", nullptr, ui::colors::kAlert, ui::colors::kWhite,
+        [](void* c) { static_cast<LiveAboutScreen*>(c)->executeRollback(); }, this, group_);
+    if (cancelBtn != nullptr && group_ != nullptr) {
+      lv_group_focus_obj(cancelBtn);
+    }
+  }
+
+  void closeRollbackModal() {
+    if (rbModal_ != nullptr) {
+      lv_obj_delete(rbModal_);
+      rbModal_ = nullptr;
+    }
+  }
+
+  void executeRollback() {
+    if (otherPart_ == nullptr) return;
+    if (esp_ota_set_boot_partition(otherPart_) != ESP_OK) {
+      closeRollbackModal();
+      if (mgr_ != nullptr) mgr_->showToast("Rollback failed", ui::ToastTone::Alert);
+      return;
+    }
+    if (gSysMesh != nullptr) gSysMesh->flushPersistence();
+    Serial.printf("[OTA] On-device rollback -> %s (%s), rebooting...\n", otherLabel_, otherVer_);
+    delay(60);
+    ESP.restart();
+  }
+
   void refreshLive() {
     char buf[40];
     snprintf(buf, sizeof(buf), "%luK int · %luK PS",
@@ -1031,7 +1176,11 @@ class LiveAboutScreen final : public ui::IScreen {
   lv_obj_t* connLbl_ = nullptr;
   lv_obj_t* uptimeLbl_ = nullptr;
   lv_obj_t* qrModal_ = nullptr;
+  lv_obj_t* rbModal_ = nullptr;
   uint16_t* qrBuf_ = nullptr;
+  const esp_partition_t* otherPart_ = nullptr;
+  char otherLabel_[12]{};
+  char otherVer_[24]{};
   uint32_t lastMs_ = 0;
 };
 

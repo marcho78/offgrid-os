@@ -72,6 +72,7 @@ uint32_t gLastWifiRev = 0;
 uint32_t gLastBleRev = 0;
 bool gPrintedDelayedBanner = false;
 bool gOtaBootConfirmed = false;
+bool gOtaBootPendingVerify = false;
 bool gHadGpsLockChime = false;
 lily::core::RadioProfile gLastSyncedRadioProfile = lily::core::RadioProfile::Meshtastic;
 lily::core::ScreenId gLastLoggedScreen = lily::core::ScreenId::Home;
@@ -447,6 +448,12 @@ const char* otaStateName(esp_ota_img_states_t s) {
 void recordRunningOtaSlotMeta() {
   const esp_partition_t* run = esp_ota_get_running_partition();
   if (run == nullptr) return;
+  esp_ota_img_states_t st = ESP_OTA_IMG_UNDEFINED;
+  if (esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
+    gOtaBootPendingVerify = true;
+    Serial.printf("[OTA] Running %s (v%s) in PENDING_VERIFY — waiting for health gate\n",
+                  run->label, lily::core::kOsVersion);
+  }
   const char* key = (run->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_1) ? "slot1" : "slot0";
   Preferences prefs;
   if (!prefs.begin(lily::core::kOtaNvsNamespace, false)) return;
@@ -475,15 +482,48 @@ void recordRunningOtaSlotMeta() {
 }
 
 void confirmOtaBootIfPending(uint32_t nowMs) {
-  if (gOtaBootConfirmed || (nowMs - gBootMs) < 8000U) return;
-  gOtaBootConfirmed = true;
+  if (gOtaBootConfirmed || !gOtaBootPendingVerify) return;
+  const uint32_t elapsed = nowMs - gBootMs;
+  if (elapsed < 8000U) return;  // Minimum 8s soak before confirming any new OTA image
+
+  const size_t freeDram = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  const bool coreHealthy = gDiag.displayOk && gDiag.storage.littlefsMounted &&
+                           gRadio.metrics().initialized && (freeDram >= 60U * 1024U);
+
+  // If Wi-Fi is enabled, require Wi-Fi (STA or SoftAP) + Web Console HTTP server to come up
+  // before confirming VALID so a broken Wi-Fi stack can never lock the user out of wireless OTA.
+  bool connHealthy = true;
+  if (gWifi != nullptr && gWifi->isEnabled()) {
+    const bool netUp = gWifi->hasConsoleNetwork();
+    const bool webUp =
+        (gWebConsole == nullptr) || !gWebConsole->config().enabled || gWebConsole->isRunning();
+    connHealthy = netUp && webUp;
+  }
+
   const esp_partition_t* run = esp_ota_get_running_partition();
-  if (run == nullptr) return;
-  esp_ota_img_states_t st = ESP_OTA_IMG_UNDEFINED;
-  if (esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
+  if (coreHealthy && connHealthy) {
+    gOtaBootConfirmed = true;
+    gOtaBootPendingVerify = false;
     const esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
-    Serial.printf("[OTA] Confirmed slot=%s (%s) valid -> err=%d (auto-rollback cancelled)\n",
-                  run->label, lily::core::kOsVersion, static_cast<int>(err));
+    Serial.printf(
+        "[OTA] Health gate PASSED (slot=%s v%s DRAM=%luKB wifi=%d web=%d) -> VALID (err=%d)\n",
+        run ? run->label : "?", lily::core::kOsVersion,
+        static_cast<unsigned long>(freeDram / 1024UL),
+        (gWifi && gWifi->hasConsoleNetwork()) ? 1 : 0,
+        (gWebConsole && gWebConsole->isRunning()) ? 1 : 0, static_cast<int>(err));
+    return;
+  }
+
+  // Fail-safe: if health gate still hasn't passed after 45s, auto-rollback to previous slot!
+  if (elapsed >= 45000U) {
+    gOtaBootConfirmed = true;
+    gOtaBootPendingVerify = false;
+    Serial.printf(
+        "[OTA] HEALTH GATE TIMEOUT (45s, core=%d conn=%d DRAM=%luKB) — auto-rolling back!\n",
+        coreHealthy ? 1 : 0, connHealthy ? 1 : 0, static_cast<unsigned long>(freeDram / 1024UL));
+    if (gMesh != nullptr) gMesh->flushPersistence();
+    delay(150);
+    esp_ota_mark_app_invalid_rollback_and_reboot();
   }
 }
 
