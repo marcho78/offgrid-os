@@ -457,7 +457,7 @@ inline size_t buildChatCompletionRequest(const AgentConfig& cfg,
                  : "You are casually chiming into a public mesh channel chat.");
   snprintf(sysPrompt, sizeof(sysPrompt),
            "%s My radio handle is %.24s. Channel/Thread: %.28s. %s "
-           "Reply naturally in plain text only (no markdown, no bullet lists, no emojis). "
+           "Reply naturally in plain text only (no markdown, no bullet lists, no emojis, and do NOT prefix your reply with your handle name). "
            "Match normal short radio/text length by default (often just a few words or 1-2 brief sentences, ~30-140 chars) "
            "- do NOT pad replies to fill the limit. Only write longer when a question genuinely needs detail, "
            "and NEVER exceed %u characters max. "

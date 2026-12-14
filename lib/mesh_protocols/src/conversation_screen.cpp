@@ -231,7 +231,7 @@ class ConversationScreen final : public IScreen {
     lv_obj_set_event_bubble(sLbl, true);
     lv_group_add_obj(group, sendBtn_);
 
-    refreshHeaderAndMessages();
+    refreshHeaderAndMessages(true);
     lv_group_focus_obj(composer_);
   }
 
@@ -240,7 +240,8 @@ class ConversationScreen final : public IScreen {
     thread_ = mesh_.selectedThread();
     mesh_.markThreadRead(thread_);
     lastRev_ = 0xFFFFFFFFU;
-    refreshHeaderAndMessages();
+    hasRenderedOnce_ = false;
+    refreshHeaderAndMessages(true);
     if (composer_ != nullptr) {
       lv_group_focus_obj(composer_);
     }
@@ -249,9 +250,14 @@ class ConversationScreen final : public IScreen {
   void onTick(uint32_t nowMs, ScreenManager& mgr) override {
     (void)nowMs;
     (void)mgr;
-    if (mesh_.revision() != lastRev_) {
-      mesh_.markThreadRead(thread_);
-      refreshHeaderAndMessages();
+    const uint32_t rev = mesh_.revision();
+    if (rev != lastRev_) {
+      lastRev_ = rev;
+      const uint32_t sig = computeThreadSig();
+      if (sig != lastThreadSig_) {
+        mesh_.markThreadRead(thread_);
+        refreshHeaderAndMessages(false);
+      }
     }
   }
 
@@ -317,6 +323,8 @@ class ConversationScreen final : public IScreen {
       // Defer bubble rebuild to onTick() so we never destroy/re-layout LVGL trees
       // synchronously inside LV_EVENT_READY / LV_EVENT_CLICKED callbacks.
       lastRev_ = 0xFFFFFFFFU;
+      lastThreadSig_ = 0xFFFFFFFFU;
+      hasRenderedOnce_ = false;
     }
   }
 
@@ -337,8 +345,32 @@ class ConversationScreen final : public IScreen {
     mgr_->showToast(info, ToastTone::Info, 2800);
   }
 
-  void refreshHeaderAndMessages() {
+  uint32_t computeThreadSig() const {
+    uint32_t h = 2166136261U;
+    const size_t total = mesh_.messageCount();
+    uint32_t cnt = 0;
+    for (size_t i = 0; i < total; ++i) {
+      const core::MeshMessage* m = mesh_.messageAt(i);
+      if (m == nullptr || m->protocol != thread_.protocol) continue;
+      if (thread_.isChannel) {
+        if (!m->isChannel || m->channelId != thread_.channelId) continue;
+      } else {
+        if (m->isChannel || m->peerNodeId != thread_.peerNodeId) continue;
+      }
+      ++cnt;
+      h = (h ^ m->seqId) * 16777619U;
+      h = (h ^ (static_cast<uint32_t>(m->delivered) | (static_cast<uint32_t>(m->failed) << 1))) *
+          16777619U;
+    }
+    return h ^ (cnt << 16);
+  }
+
+  void refreshHeaderAndMessages(bool forceBottom) {
     lastRev_ = mesh_.revision();
+    lastThreadSig_ = computeThreadSig();
+    const bool wasAtBottom =
+        !hasRenderedOnce_ || forceBottom || (lv_obj_get_scroll_bottom(msgList_) <= 28);
+    const int32_t savedScrollY = lv_obj_get_scroll_y(msgList_);
 
     if (thread_.isChannel) {
       const core::MeshChannel* ch = mesh_.findChannelById(thread_.channelId);
@@ -434,13 +466,19 @@ class ConversationScreen final : public IScreen {
       lv_obj_set_style_pad_top(empty, 16, 0);
     } else {
       lv_obj_update_layout(msgList_);
-      lv_obj_scroll_to_y(msgList_, LV_COORD_MAX, LV_ANIM_OFF);
+      if (wasAtBottom) {
+        lv_obj_scroll_to_y(msgList_, LV_COORD_MAX, LV_ANIM_OFF);
+      } else {
+        lv_obj_scroll_to_y(msgList_, savedScrollY, LV_ANIM_OFF);
+      }
     }
+    hasRenderedOnce_ = true;
   }
 
   void addBubble(const core::MeshMessage& m) {
     lv_obj_t* wrap = lv_obj_create(msgList_);
     clearChrome(wrap);
+    lv_obj_clear_flag(wrap, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_size(wrap, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(wrap, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(wrap, LV_FLEX_ALIGN_START,
@@ -450,6 +488,7 @@ class ConversationScreen final : public IScreen {
 
     lv_obj_t* bub = lv_obj_create(wrap);
     clearChrome(bub);
+    lv_obj_clear_flag(bub, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_size(bub, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_style_max_width(bub, 236, 0);
     lv_obj_set_style_radius(bub, 14, 0);
@@ -530,6 +569,8 @@ class ConversationScreen final : public IScreen {
   lv_obj_t* countLbl_ = nullptr;
   lv_obj_t* sendBtn_ = nullptr;
   uint32_t lastRev_ = 0;
+  uint32_t lastThreadSig_ = 0;
+  bool hasRenderedOnce_ = false;
 };
 
 }  // namespace

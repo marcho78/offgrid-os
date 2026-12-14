@@ -8,7 +8,7 @@ namespace lily::core {
 inline constexpr const char* kOsName = "Off Grid OS";
 inline constexpr const char* kOsAuthor = "Devsec AI";
 inline constexpr const char* kOsHandle = "@devsec_ai";
-inline constexpr const char* kOsVersion = "0.11.3";
+inline constexpr const char* kOsVersion = "0.11.4";
 inline constexpr const char* kOsTitleVersion = "Off Grid OS 0.11.0";
 inline constexpr const char* kOsBuildDate = __DATE__;
 inline constexpr const char* kOsBuildTime = __TIME__;
