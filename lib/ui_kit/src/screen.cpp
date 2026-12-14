@@ -289,6 +289,7 @@ void ScreenManager::openQuickControls() {
   }
   closeUniversalSearch();
   closeShortcuts();
+  quickControlsOpenedAtMs_ = lv_tick_get();
   quickControls_->open();
   bridge_->setActiveGroup(quickControls_->focusGroup());
 }
@@ -430,6 +431,9 @@ void ScreenManager::onStatusBarTap(void* ctx) {
     return;
   }
   if (self->isQuickControlsOpen()) {
+    if ((lv_tick_get() - self->quickControlsOpenedAtMs_) < 300U) {
+      return;
+    }
     self->closeQuickControls();
   } else {
     self->openQuickControls();

@@ -169,7 +169,7 @@ void QuickControlsOverlay::create(lv_obj_t* topLayer, ScreenManager& mgr) {
   lv_obj_set_size(hdrLeft, LV_SIZE_CONTENT, 24);
   lv_obj_set_flex_flow(hdrLeft, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(hdrLeft, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_column(hdrLeft, 7, 0);
+  lv_obj_set_style_pad_column(hdrLeft, 5, 0);
 
   timeLbl_ = lv_label_create(hdrLeft);
   lv_label_set_text(timeLbl_, "10:24");
@@ -187,7 +187,7 @@ void QuickControlsOverlay::create(lv_obj_t* topLayer, ScreenManager& mgr) {
   lv_obj_set_size(hdrRight, LV_SIZE_CONTENT, 24);
   lv_obj_set_flex_flow(hdrRight, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(hdrRight, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_column(hdrRight, 6, 0);
+  lv_obj_set_style_pad_column(hdrRight, 4, 0);
 
   // 1-tap Meshtastic <-> MeshCore switcher pill right in Quick Controls header
   netBtn_ = lv_button_create(hdrRight);
@@ -198,8 +198,8 @@ void QuickControlsOverlay::create(lv_obj_t* topLayer, ScreenManager& mgr) {
   lv_obj_set_style_bg_opa(netBtn_, LV_OPA_COVER, 0);
   lv_obj_set_style_border_color(netBtn_, lv_color_hex(colors::kPrimary), 0);
   lv_obj_set_style_border_width(netBtn_, 1, 0);
-  lv_obj_set_style_pad_left(netBtn_, 8, 0);
-  lv_obj_set_style_pad_right(netBtn_, 8, 0);
+  lv_obj_set_style_pad_left(netBtn_, 6, 0);
+  lv_obj_set_style_pad_right(netBtn_, 6, 0);
   lv_obj_set_style_outline_color(netBtn_, lv_color_hex(colors::kWhite), LV_STATE_FOCUS_KEY);
   lv_obj_set_style_outline_width(netBtn_, 2, LV_STATE_FOCUS_KEY);
   lv_obj_set_style_outline_pad(netBtn_, 1, LV_STATE_FOCUS_KEY);
@@ -224,8 +224,8 @@ void QuickControlsOverlay::create(lv_obj_t* topLayer, ScreenManager& mgr) {
   lv_obj_set_style_bg_opa(agentBtn_, LV_OPA_COVER, 0);
   lv_obj_set_style_border_color(agentBtn_, lv_color_hex(colors::kDivider), 0);
   lv_obj_set_style_border_width(agentBtn_, 1, 0);
-  lv_obj_set_style_pad_left(agentBtn_, 7, 0);
-  lv_obj_set_style_pad_right(agentBtn_, 7, 0);
+  lv_obj_set_style_pad_left(agentBtn_, 6, 0);
+  lv_obj_set_style_pad_right(agentBtn_, 6, 0);
   lv_obj_set_style_outline_color(agentBtn_, lv_color_hex(colors::kWhite), LV_STATE_FOCUS_KEY);
   lv_obj_set_style_outline_width(agentBtn_, 2, LV_STATE_FOCUS_KEY);
   lv_obj_set_style_outline_pad(agentBtn_, 1, LV_STATE_FOCUS_KEY);
@@ -372,9 +372,11 @@ void QuickControlsOverlay::create(lv_obj_t* topLayer, ScreenManager& mgr) {
   focusOrder_[8] = closeHandleBtn_;
   focusOrder_[9] = settingsBtn_;
   focusOrder_[10] = netBtn_;
+  focusOrder_[11] = agentBtn_;
   lv_group_add_obj(group_, closeHandleBtn_);
   lv_group_add_obj(group_, settingsBtn_);
   lv_group_add_obj(group_, netBtn_);
+  lv_group_add_obj(group_, agentBtn_);
 
   syncFromState();
 }
@@ -526,7 +528,7 @@ void QuickControlsOverlay::toggleByIndex(size_t idx) {
 
 int32_t QuickControlsOverlay::currentFocusIdx() const {
   lv_obj_t* focused = lv_group_get_focused(group_);
-  for (int32_t i = 0; i < 11; ++i) {
+  for (int32_t i = 0; i < 12; ++i) {
     if (focusOrder_[i] == focused) {
       return i;
     }
@@ -535,7 +537,7 @@ int32_t QuickControlsOverlay::currentFocusIdx() const {
 }
 
 void QuickControlsOverlay::focusByIndex(int32_t idx) {
-  if (idx < 0 || idx >= 11 || focusOrder_[idx] == nullptr) {
+  if (idx < 0 || idx >= 12 || focusOrder_[idx] == nullptr) {
     return;
   }
   lv_group_focus_obj(focusOrder_[idx]);
@@ -602,7 +604,7 @@ bool QuickControlsOverlay::handleTrackball(core::TrackballAction action, uint8_t
       return true;
     }
     if (action == core::TrackballAction::Left) {
-      focusByIndex(10);
+      focusByIndex(11);
       return true;
     }
     if (action == core::TrackballAction::Click) {
@@ -615,11 +617,28 @@ bool QuickControlsOverlay::handleTrackball(core::TrackballAction action, uint8_t
       return true;
     }
     if (action == core::TrackballAction::Right) {
-      focusByIndex(9);
+      focusByIndex(11);
       return true;
     }
     if (action == core::TrackballAction::Click) {
       onNetSwitchClick(this);
+      return true;
+    }
+  } else if (cur == 11) {  // Agent Mode pill
+    if (action == core::TrackballAction::Down) {
+      focusByIndex(1);
+      return true;
+    }
+    if (action == core::TrackballAction::Left) {
+      focusByIndex(10);
+      return true;
+    }
+    if (action == core::TrackballAction::Right) {
+      focusByIndex(9);
+      return true;
+    }
+    if (action == core::TrackballAction::Click) {
+      onAgentToggleClick(this);
       return true;
     }
   }

@@ -62,7 +62,7 @@ class QuickControlsOverlay {
   ExpressiveSlider brightnessSlider_{};
   ExpressiveSlider volumeSlider_{};
   lv_group_t* group_ = nullptr;
-  lv_obj_t* focusOrder_[11]{};  // [0..5]=pills, [6]=brightness, [7]=volume, [8]=close, [9]=settings, [10]=netSwitch
+  lv_obj_t* focusOrder_[12]{};  // [0..5]=pills, [6]=brightness, [7]=volume, [8]=close, [9]=settings, [10]=netSwitch, [11]=agentBtn
   bool open_ = false;
   bool dirtySettings_ = false;
 };

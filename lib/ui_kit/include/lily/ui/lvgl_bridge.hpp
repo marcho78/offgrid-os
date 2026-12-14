@@ -69,6 +69,7 @@ class LvglBridge {
   bool touchTrackingPull_ = false;
   int16_t touchStartY_ = 0;
   bool pullFired_ = false;
+  bool suppressTouchUntilRelease_ = false;
 
   static constexpr size_t kKeyQueueCap = 48;
   uint32_t keyQueue_[kKeyQueueCap]{};

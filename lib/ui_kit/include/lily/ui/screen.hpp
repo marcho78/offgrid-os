@@ -209,6 +209,7 @@ class ScreenManager : public IInputInterceptor {
   LivePillMode transientPillMode_ = LivePillMode::Hidden;
   char transientPillText_[24] = "";
   uint32_t transientPillExpireMs_ = 0;
+  uint32_t quickControlsOpenedAtMs_ = 0;
 
   PendingNavKind pendingNav_ = PendingNavKind::None;
   core::ScreenId pendingTarget_ = core::ScreenId::Home;

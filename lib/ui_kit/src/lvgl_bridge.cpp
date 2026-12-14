@@ -204,17 +204,25 @@ void LvglBridge::injectStatusBarPullDown() {
 
 void LvglBridge::handleTouchPullGesture(const bsp::TouchPoint& pt, bool prevPressed) {
   if (pt.pressed && !prevPressed) {
-    touchTrackingPull_ = (pt.y <= layout::kStatusBarH + 6);
+    // Recessed T-Deck bezel: start tracking slightly below status bar too
+    touchTrackingPull_ = (pt.y <= layout::kStatusBarH + 14);
     touchStartY_ = pt.y;
     pullFired_ = false;
-  } else if (pt.pressed && touchTrackingPull_ && !pullFired_ && (pt.y - touchStartY_) >= 26) {
+  } else if (pt.pressed && touchTrackingPull_ && !pullFired_ && (pt.y - touchStartY_) >= 24) {
     pullFired_ = true;
+    suppressTouchUntilRelease_ = true;
+    if (pointerIndev_ != nullptr) {
+      // Cancel the active press on StatusBar so lifting the finger after swiping down
+      // does NOT emit LV_EVENT_CLICKED on StatusBar (which would immediately close Quick Controls).
+      lv_indev_reset(pointerIndev_, nullptr);
+    }
     if (interceptor_ != nullptr) {
       interceptor_->onStatusBarPullDown();
     }
   } else if (!pt.pressed) {
     touchTrackingPull_ = false;
     pullFired_ = false;
+    suppressTouchUntilRelease_ = false;
   }
 }
 
@@ -222,6 +230,16 @@ void LvglBridge::pointerReadCb(lv_indev_t* indev, lv_indev_data_t* data) {
   auto* self = static_cast<LvglBridge*>(lv_indev_get_user_data(indev));
   if (self == nullptr) {
     data->state = LV_INDEV_STATE_RELEASED;
+    return;
+  }
+  if (self->suppressTouchUntilRelease_) {
+    data->state = LV_INDEV_STATE_RELEASED;
+    if (self->remoteTouchActive_) {
+      self->remotePressPolled_ = true;
+      if (!self->remoteTouch_.pressed) {
+        self->remoteTouchActive_ = false;
+      }
+    }
     return;
   }
   if (self->remoteTouchActive_) {
