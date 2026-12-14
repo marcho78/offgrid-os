@@ -29,6 +29,7 @@ struct ShellHooks {
   void* audioCtx = nullptr;
   void (*onWifiEnabledChanged)(bool enabled, void* ctx) = nullptr;
   void (*onBluetoothEnabledChanged)(bool enabled, void* ctx) = nullptr;
+  void (*onAgentModeChanged)(bool enabled, void* ctx) = nullptr;
   void* connCtx = nullptr;
   size_t (*onQueryLuaApps)(const char* query,
                            char outTitles[][36],
@@ -50,6 +51,7 @@ struct ShellState {
   bool bleHidActive = false;
   bool bleHidConnected = false;
   bool silent = false;
+  bool agentModeOn = false;
   char wifiSsid[33] = "";
   char bleLabel[20] = "MeshCore";
 

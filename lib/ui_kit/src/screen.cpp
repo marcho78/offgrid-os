@@ -391,6 +391,8 @@ void ScreenManager::refreshStatusBar() {
     char buf[24];
     snprintf(buf, sizeof(buf), "%u unread", state_.unreadMessages);
     statusBar_.setLivePill(LivePillMode::Message, buf);
+  } else if (state_.agentModeOn) {
+    statusBar_.setLivePill(LivePillMode::Rx, "AGENT ON");
   } else {
     statusBar_.setLivePill(LivePillMode::Hidden, "");
   }

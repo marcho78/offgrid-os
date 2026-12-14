@@ -215,6 +215,32 @@ void QuickControlsOverlay::create(lv_obj_t* topLayer, ScreenManager& mgr) {
   lv_obj_center(netLbl_);
   lv_obj_set_event_bubble(netLbl_, true);
 
+  // 1-tap Agent Mode pill right next to network switcher
+  agentBtn_ = lv_button_create(hdrRight);
+  clearChrome(agentBtn_);
+  lv_obj_set_size(agentBtn_, LV_SIZE_CONTENT, 22);
+  lv_obj_set_style_radius(agentBtn_, 11, 0);
+  lv_obj_set_style_bg_color(agentBtn_, lv_color_hex(colors::kTile), 0);
+  lv_obj_set_style_bg_opa(agentBtn_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_color(agentBtn_, lv_color_hex(colors::kDivider), 0);
+  lv_obj_set_style_border_width(agentBtn_, 1, 0);
+  lv_obj_set_style_pad_left(agentBtn_, 7, 0);
+  lv_obj_set_style_pad_right(agentBtn_, 7, 0);
+  lv_obj_set_style_outline_color(agentBtn_, lv_color_hex(colors::kWhite), LV_STATE_FOCUS_KEY);
+  lv_obj_set_style_outline_width(agentBtn_, 2, LV_STATE_FOCUS_KEY);
+  lv_obj_set_style_outline_pad(agentBtn_, 1, LV_STATE_FOCUS_KEY);
+  lv_obj_add_event_cb(
+      agentBtn_,
+      [](lv_event_t* e) { onAgentToggleClick(lv_event_get_user_data(e)); },
+      LV_EVENT_CLICKED, this);
+
+  agentLbl_ = lv_label_create(agentBtn_);
+  lv_label_set_text(agentLbl_, "AI");
+  lv_obj_set_style_text_font(agentLbl_, Theme::fontLabel10(), 0);
+  lv_obj_set_style_text_color(agentLbl_, lv_color_hex(colors::kTextSecondary), 0);
+  lv_obj_center(agentLbl_);
+  lv_obj_set_event_bubble(agentLbl_, true);
+
   batLbl_ = lv_label_create(hdrRight);
   lv_label_set_text(batLbl_, "100%");
   lv_obj_set_style_text_font(batLbl_, Theme::fontLabel10(), 0);
@@ -400,6 +426,15 @@ void QuickControlsOverlay::syncFromState() {
   lv_label_set_text(dateLbl_, st.dateStr);
   if (netLbl_ != nullptr) {
     lv_label_set_text(netLbl_, st.loraProfile == 1U ? "MeshCore" : "Meshtastic");
+  }
+  if (agentBtn_ != nullptr && agentLbl_ != nullptr) {
+    lv_obj_set_style_bg_color(agentBtn_, lv_color_hex(st.agentModeOn ? colors::kPrimary : colors::kTile),
+                              0);
+    lv_obj_set_style_border_color(
+        agentBtn_, lv_color_hex(st.agentModeOn ? colors::kPrimary : colors::kDivider), 0);
+    lv_label_set_text(agentLbl_, st.agentModeOn ? "AI ON" : "AI");
+    lv_obj_set_style_text_color(
+        agentLbl_, lv_color_hex(st.agentModeOn ? colors::kOnPrimary : colors::kTextSecondary), 0);
   }
   char batBuf[10];
   snprintf(batBuf, sizeof(batBuf), "%u%%", st.batteryPct);
@@ -605,6 +640,10 @@ bool QuickControlsOverlay::handleKey(uint8_t ascii) {
     mgr_->openShortcuts();
     return true;
   }
+  if (ascii == 'a' || ascii == 'A') {
+    onAgentToggleClick(this);
+    return true;
+  }
   return false;
 }
 
@@ -631,6 +670,18 @@ void QuickControlsOverlay::onNetSwitchClick(void* ctx) {
     self->mgr_->hooks().onRadioProfileSwitched(next, self->mgr_->hooks().radioCtx);
     self->syncFromState();
   }
+}
+
+void QuickControlsOverlay::onAgentToggleClick(void* ctx) {
+  auto* self = static_cast<QuickControlsOverlay*>(ctx);
+  if (self == nullptr || self->mgr_ == nullptr) return;
+  const bool next = !self->mgr_->state().agentModeOn;
+  self->mgr_->state().agentModeOn = next;
+  if (self->mgr_->hooks().onAgentModeChanged != nullptr) {
+    self->mgr_->hooks().onAgentModeChanged(next, self->mgr_->hooks().connCtx);
+  }
+  self->syncFromState();
+  self->mgr_->refreshStatusBar();
 }
 
 void QuickControlsOverlay::onCloseClick(void* ctx) {

@@ -6,6 +6,7 @@
 #include <esp_ota_ops.h>
 #include "lily/audio/audio_service.hpp"
 #include "lily/bsp/bsp.hpp"
+#include "lily/conn/agent_service.hpp"
 #include "lily/conn/ble_service.hpp"
 #include "lily/conn/companion_bridge.hpp"
 #include "lily/conn/wifi_service.hpp"
@@ -37,6 +38,8 @@ struct WebConsoleHooks {
   void (*onLuaRescan)(void* ctx) = nullptr;
   ui::LvglBridge* lvgl = nullptr;
   mesh::SecureNoteService* secNotes = nullptr;
+  AgentService* agent = nullptr;
+  void (*onAgentStateUpdated)(void* ctx) = nullptr;
   void* ctx = nullptr;
 };
 
@@ -143,6 +146,10 @@ class WebConsoleServer {
   void handleSecNoteOpen();
   void handleSecNoteBurn();
   void handleSecNoteImport();
+  void handleAgentState();
+  void handleAgentConfig();
+  void handleAgentTest();
+  void handleAgentClearLog();
   void releaseMirrorResources();
 
   struct MapStyleEntry {
@@ -216,9 +223,14 @@ class WebConsoleServer {
   char otaErr_[96]{};
   uint8_t otaSdBuf_[4096]{};
 
-  // Large JSON serialization & secure note scratch buffers in PSRAM (zero loopTask stack usage)
+  // Large JSON serialization, secure note & Agent Mode scratch buffers in PSRAM
+  // (zero loopTask stack usage)
   char secTextBuf_[3200]{};
   char jsonBuf_[49152]{};
+  core::agent::AgentConfig agentCfgScratch_{};
+  AgentRuntimeSnapshot agentSnapScratch_{};
+  AgentTestStatus agentTestScratch_{};
+  AgentLogEntry agentLogScratch_{};
 };
 
 }  // namespace lily::conn

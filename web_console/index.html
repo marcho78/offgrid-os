@@ -348,6 +348,18 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 .ota-prog-wrap.show{display:block}
 .ota-bar{height:8px;border-radius:999px;background:var(--border);overflow:hidden;margin:8px 0 6px}
 .ota-bar-fill{height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,var(--accent),#5ea8ff);transition:width .18s ease}
+.agent-hero{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:18px 20px;background:var(--card);border:1px solid var(--border);border-radius:var(--r-lg);margin-bottom:14px;transition:border-color .2s,box-shadow .2s}
+.agent-hero.armed{border-color:color-mix(in srgb,var(--ok) 55%,var(--border));box-shadow:0 0 0 1px color-mix(in srgb,var(--ok) 22%,transparent),0 8px 28px color-mix(in srgb,var(--ok) 12%,transparent)}
+.agent-err{display:none;margin-bottom:14px;padding:11px 14px;border-radius:12px;border:1px solid color-mix(in srgb,var(--danger) 48%,var(--border));background:color-mix(in srgb,var(--danger) 11%,var(--card));color:var(--danger);font-size:13px;line-height:1.45}
+.agent-err.show{display:block}
+.agent-test-box{margin-top:10px;padding:12px 14px;border-radius:12px;background:var(--card-2);border:1px solid var(--border);font-size:13.5px;line-height:1.5;display:none}
+.agent-test-box.show{display:block}
+.agent-log-item{padding:12px 16px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:6px}
+.agent-log-item:last-child{border-bottom:0}
+.agent-log-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text-2)}
+.agent-log-in{font-size:13px;color:var(--text-2);background:var(--card-2);border-left:2.5px solid var(--border-strong);padding:6px 10px;border-radius:6px;white-space:pre-wrap;word-break:break-word}
+.agent-log-out{font-size:13.5px;color:var(--text);background:var(--accent-bg);border-left:2.5px solid var(--accent);padding:7px 10px;border-radius:6px;white-space:pre-wrap;word-break:break-word}
+.nav-badge.ok-pill{background:var(--ok);color:#04120B}
 </style>
 </head>
 <body>
@@ -380,6 +392,11 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
         Mesh &amp; Chat
         <span class="nav-badge num" id="sideUnread">0</span>
+      </button>
+      <button class="nav-btn" data-tab="agent">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="8" width="18" height="11" rx="3"/><path d="M12 2v6M8 13h.01M16 13h.01M9 16.5c1.5 1 4.5 1 6 0"/></svg>
+        Agent Mode
+        <span class="nav-badge ok-pill" id="sideAgentBadge">ON</span>
       </button>
       <button class="nav-btn" data-tab="map">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
@@ -447,6 +464,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
     <main class="content">
       <!-- Mobile-only sub-navigation for Device tabs -->
       <div class="mob-subnav" id="mobDeviceSub" role="tablist" aria-label="Device configuration sections">
+        <button data-devtab="agent" onclick="setTab('agent')">Agent</button>
         <button data-devtab="radio" onclick="setTab('radio')">Radio</button>
         <button data-devtab="network" onclick="setTab('network')">Network</button>
         <button data-devtab="settings" onclick="setTab('settings')">Settings</button>
@@ -465,6 +483,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <a class="btn btn-primary btn-sm" href="/chat" style="text-decoration:none">Chat App ↗</a>
+              <button class="btn btn-sm" id="ovAgentBtn" onclick="setTab('agent')">Agent: Off</button>
               <button class="btn btn-sm" onclick="setTab('map')">Map</button>
               <button class="btn btn-sm" onclick="setTab('mirror')">Mirror</button>
               <button class="btn btn-sm" onclick="sendMeshAction('announce')">Announce</button>
@@ -1459,6 +1478,206 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
         <div class="group" id="fsList"></div>
         </div>
       </section>
+
+      <!-- TAB 9: AGENT MODE (AI LO-RA AUTO-RESPONDER) -->
+      <section class="tab-pane" id="tab-agent">
+        <div class="agent-hero" id="agentHero">
+          <div style="display:flex;flex-direction:column;gap:5px;min-width:0;flex:1">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="tag" id="agentStatusPill">Standby</span>
+              <span class="tag num" id="agentBudgetPill">0 / 20 this hr</span>
+              <span class="tag" id="agentWifiPill">Wi-Fi</span>
+            </div>
+            <div style="font-size:18px;font-weight:700;letter-spacing:-.01em">Agent Mode — Away Auto-Responder</div>
+            <div class="row-sub" id="agentHeroSub">Replies over LoRa on your behalf while you are away, using Grok or ChatGPT over Wi-Fi (or offline away fallback).</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px">
+            <span style="font-size:13px;font-weight:700" id="agentArmLabel">Off</span>
+            <label class="switch" aria-label="Arm or disarm Agent Mode"><input type="checkbox" id="agEn" onchange="toggleAgentArmed(this.checked)"><span class="slider"></span></label>
+          </div>
+        </div>
+
+        <div class="agent-err" id="agentErrBox"></div>
+
+        <div class="sec-label">AI Provider &amp; Secure API Key</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">Model Provider</div>
+              <div class="row-sub mono" id="agEndpointSub">https://api.x.ai/v1/chat/completions</div>
+            </div>
+            <div class="seg-bar" id="agProvSeg">
+              <button type="button" class="seg-opt active" data-p="0" onclick="selectAgentProvider(0)">Grok (xAI)</button>
+              <button type="button" class="seg-opt" data-p="1" onclick="selectAgentProvider(1)">ChatGPT</button>
+              <button type="button" class="seg-opt" data-p="2" onclick="selectAgentProvider(2)">Custom</button>
+            </div>
+          </div>
+          <div class="row row-col">
+            <div class="row-col-top">
+              <div class="row-info">
+                <div class="row-title">Model ID</div>
+                <div class="row-sub">Pick a fast preset or type any model supported by your provider</div>
+              </div>
+              <input class="input mono" id="agModel" maxlength="43" style="width:200px" placeholder="grok-3-mini" oninput="markAgentDirty()">
+            </div>
+            <div class="chip-row" id="agModelChips"></div>
+          </div>
+          <div class="row row-col" id="agCustomUrlRow" style="display:none">
+            <div class="row-info">
+              <div class="row-title">Custom OpenAI-Compatible Endpoint URL</div>
+              <div class="row-sub">Must be https:// (or http:// on local LAN 192.168.x.x / 10.x.x.x / .local, e.g. Ollama or LM Studio)</div>
+            </div>
+            <input class="input mono" id="agCustomUrl" maxlength="127" style="width:100%" placeholder="http://192.168.1.50:11434/v1/chat/completions" oninput="markAgentDirty()">
+          </div>
+          <div class="row row-col">
+            <div class="row-col-top">
+              <div class="row-info">
+                <div class="row-title">API Key <span class="tag mono" id="agKeyBadge" style="margin-left:6px">Not set</span></div>
+                <div class="row-sub">Stored privately in device NVS · Never echoed in API responses, backups, or serial logs</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;width:100%;flex-wrap:wrap">
+              <input class="input mono" id="agApiKey" type="password" autocomplete="new-password" style="flex:1;min-width:200px" placeholder="Paste Grok (xai-...) or OpenAI (sk-...) API key">
+              <button type="button" class="btn btn-primary btn-sm" onclick="saveAgentApiKey()">Save Key</button>
+              <button type="button" class="btn btn-danger btn-sm" id="agClearKeyBtn" onclick="clearAgentApiKey()" style="display:none">Clear Key</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec-label">Persona &amp; Reply Style</div>
+        <div class="group">
+          <div class="row row-col">
+            <div class="row-col-top">
+              <div class="row-info">
+                <div class="row-title">Persona / System Instructions</div>
+                <div class="row-sub">Tell the agent how to sound when replying on your behalf</div>
+              </div>
+              <span class="row-sub num" id="agPersonaCnt">0 / 279</span>
+            </div>
+            <textarea class="input" id="agPersona" rows="3" maxlength="279" style="width:100%;height:auto;padding:10px 12px;resize:vertical;line-height:1.45" oninput="updateAgentCounters();markAgentDirty()"></textarea>
+          </div>
+          <div class="row row-col">
+            <div class="row-col-top">
+              <div class="row-info">
+                <div class="row-title">Maximum Reply Length</div>
+                <div class="row-sub">Keeps answers concise; replies over 154 chars auto-split cleanly into paced LoRa packets</div>
+              </div>
+              <span class="range-val num" id="agMaxCharsVal">500 chars</span>
+            </div>
+            <div class="range-wrap"><input type="range" id="agMaxChars" min="80" max="500" step="10" value="500" oninput="updateAgentCounters();markAgentDirty()"></div>
+          </div>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">Prepend <span class="mono">[Auto]</span> Tag</div>
+              <div class="row-sub">Off = reply naturally as you · On = transparently marks replies with [Auto]</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="agAutoTag" onchange="markAgentDirty()"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">Offline Away Fallback (DMs)</div>
+              <div class="row-sub">If Wi-Fi is disconnected or no key is set, reply to DMs with your away message</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="agOfflineEn" onchange="markAgentDirty()"><span class="slider"></span></label>
+          </div>
+          <div class="row row-col">
+            <div class="row-info">
+              <div class="row-title">Offline Away Message</div>
+              <div class="row-sub">Sent automatically to incoming DMs while off-grid</div>
+            </div>
+            <input class="input" id="agOfflineMsg" maxlength="139" style="width:100%" placeholder="Away from my radio right now - will reply when I am back." oninput="markAgentDirty()">
+          </div>
+        </div>
+
+        <div class="sec-label">Triggers &amp; Anti-Loop Guardrails</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">Direct Messages (DMs)</div>
+              <div class="row-sub">Automatically respond to 1-on-1 messages on active MeshCore / Meshtastic network</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="agTrigDm" onchange="markAgentDirty()"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">@Mentions in Public Channels</div>
+              <div class="row-sub">Respond when someone calls your node name in a channel</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="agTrigMention" onchange="markAgentDirty()"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">Random Public Channel Replies</div>
+              <div class="row-sub">Occasionally chime in naturally on active channel conversations</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="agTrigPub" onchange="markAgentDirty()"><span class="slider"></span></label>
+          </div>
+          <div class="row row-col">
+            <div class="row-col-top">
+              <div class="row-info">
+                <div class="row-title">Random Public Reply Chance</div>
+                <div class="row-sub">Probability of chiming in on an unmentioned channel message</div>
+              </div>
+              <span class="range-val num" id="agPubPctVal">15%</span>
+            </div>
+            <div class="range-wrap"><input type="range" id="agPubPct" min="0" max="100" step="5" value="15" oninput="updateAgentCounters();markAgentDirty()"></div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Per-Peer Cooldown</div><div class="row-sub">Minimum seconds between replies to the same person</div></div>
+            <input class="input input-sm num" id="agPeerCd" type="number" min="15" max="600" oninput="markAgentDirty()">
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Public Channel Cooldown</div><div class="row-sub">Minimum seconds between any channel replies</div></div>
+            <input class="input input-sm num" id="agPubCd" type="number" min="30" max="1800" oninput="markAgentDirty()">
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Max Consecutive Replies / Peer</div><div class="row-sub">Stops bot-to-bot loops until you send a message or 15 min pass</div></div>
+            <input class="input input-sm num" id="agMaxConsec" type="number" min="1" max="20" oninput="markAgentDirty()">
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Hourly Airtime Cap</div><div class="row-sub">Maximum total Agent replies allowed per rolling hour</div></div>
+            <input class="input input-sm num" id="agMaxHr" type="number" min="1" max="120" oninput="markAgentDirty()">
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Apply Configuration</div><div class="row-sub">Saves provider, model, persona, triggers, and guardrails to NVS</div></div>
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveAgentConfig()">Save Agent Settings</button>
+          </div>
+        </div>
+
+        <div class="save-dock" id="agentDock">
+          <div><strong>Unsaved Agent changes</strong><div class="row-sub">Save settings to device NVS</div></div>
+          <div style="display:flex;gap:8px">
+            <button type="button" class="btn btn-sm" onclick="revertAgentForm()">Revert</button>
+            <button type="button" class="btn btn-sm btn-primary" onclick="saveAgentConfig()">Save Settings</button>
+          </div>
+        </div>
+
+        <div class="sec-label">Dry-Run Test (Zero LoRa TX)</div>
+        <div class="group">
+          <div class="row row-col">
+            <div class="row-info">
+              <div class="row-title">Verify API Key, TLS &amp; Persona</div>
+              <div class="row-sub">Calls your configured Grok / ChatGPT endpoint live from the T-Deck without transmitting anything over LoRa</div>
+            </div>
+            <div style="display:flex;gap:8px;width:100%;flex-wrap:wrap">
+              <input class="input" id="agTestPrompt" maxlength="175" style="flex:1;min-width:200px" value="Hey! Are you around right now? Checking signal on the mesh." onkeydown="if(event.key==='Enter'){event.preventDefault();runAgentTest();}">
+              <button type="button" class="btn btn-primary btn-sm" id="agTestBtn" onclick="runAgentTest()">Run Dry-Run Test</button>
+            </div>
+            <div class="agent-test-box" id="agTestOut"></div>
+          </div>
+        </div>
+
+        <div class="sec-label" style="display:flex;align-items:center;justify-content:space-between;margin-right:4px">
+          <span>While You Were Away <span class="num" id="agentLogCnt">(0)</span></span>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="btn btn-sm" onclick="loadAgentState(true)">Refresh</button>
+            <button type="button" class="btn btn-sm btn-danger" onclick="clearAgentLog()">Clear Log</button>
+          </div>
+        </div>
+        <div class="group" id="agentLogList">
+          <div class="row"><div class="row-sub">No Agent activity yet. Arm Agent Mode or run a Dry-Run Test above.</div></div>
+        </div>
+      </section>
     </main>
   </div>
 </div>
@@ -1606,8 +1825,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 <script>
 const $=id=>document.getElementById(id);
 let S=null, META=null, M=null, meshRev=0, meshSub='chat', selThread=null, addChProto=1, addChHashtag=true, lastDeviceTab='settings', activeTab='overview', radioDirty=false, radioStagedProf=1, gpsMask=15, wifiTargetSsid='', pinBuf='', authTok=sessionStorage.getItem('og_tok')||'';
-const TAB_TITLES={overview:'Overview',mesh:'Mesh & Chat',map:'Off-Grid Map',mirror:'Screen Mirror',studio:'Lua Studio',files:'Files & Notes',radio:'Radio & RF',network:'Connectivity',settings:'Settings'};
-const DEV_TABS=['radio','network','settings','studio','files'];
+const TAB_TITLES={overview:'Overview',mesh:'Mesh & Chat',agent:'Agent Mode',map:'Off-Grid Map',mirror:'Screen Mirror',studio:'Lua Studio',files:'Files & Notes',radio:'Radio & RF',network:'Connectivity',settings:'Settings'};
+const DEV_TABS=['agent','radio','network','settings','studio','files'];
 let mirEnabled=true, mirSeq=0, mirLoopRunning=false, mirInFlight=false, mirWantFast=false, mirTimer=null, mirKbArmed=false, mirFrames=0, mirFpsTs=performance.now(), mirFps=0, mirLastBytes=0, mirLastStats='';
 
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -1643,6 +1862,7 @@ function setTab(tab){
   $('mobDeviceSub').classList.toggle('show',isDev);
   document.querySelectorAll('#mobDeviceSub [data-devtab]').forEach(b=>b.classList.toggle('active',b.dataset.devtab===tab));
   if(tab==='mesh')loadMeshState(false);
+  if(tab==='agent')loadAgentState(false);
   if(tab==='map'){initMapView();loadMapMeta(false);}
   if(tab==='studio')loadLuaApps();
   if(tab==='files'){loadSecNotes(true);if(filesSub==='fs')loadFsDir(fsPath);}
@@ -1867,6 +2087,13 @@ function render(s){
   const snUn=sn.unread||0;
   if($('sideSecUnread')){$('sideSecUnread').textContent=snUn>99?'99+':String(snUn);$('sideSecUnread').classList.toggle('show',snUn>0);}
   if(sn.revision&&sn.revision!==secNotesRev&&activeTab==='files'){loadSecNotes(false);}
+  const ag=s.agent||{};
+  if($('sideAgentBadge'))$('sideAgentBadge').classList.toggle('show',!!ag.enabled);
+  if($('ovAgentBtn')){
+    $('ovAgentBtn').textContent=ag.enabled?'Agent: ON':'Agent: Off';
+    $('ovAgentBtn').classList.toggle('btn-primary',!!ag.enabled);
+  }
+  if(activeTab==='agent'&&((ag.revision&&ag.revision!==agentRev)||agentTestPolling)){loadAgentState(false);}
   const protoChanged=M&&(M.activeProtocol!==s.mesh.activeProtocol);
   if((s.mesh.revision&&s.mesh.revision!==meshRev)||protoChanged){
     if(protoChanged)selThread=null;
@@ -3877,6 +4104,265 @@ async function otaRollback(){
 async function otaConfirmNow(){
   try{await api('/api/v1/ota/confirm',{});toast('Running firmware confirmed valid','ok');loadOtaStatus();pollStatus();}
   catch(e){toast(e.message,'err');}
+}
+
+// ============================================================================
+// Agent Mode (Grok / ChatGPT / Custom OpenAI-Compat LoRa Auto-Responder)
+// ============================================================================
+let AG=null, agentRev=0, agentDirty=false, agentStagedProv=0, agentTestPolling=false;
+const AGENT_MODEL_PRESETS={
+  0:['grok-3-mini','grok-3','grok-4-fast'],
+  1:['gpt-4o-mini','gpt-4.1-mini','gpt-4o'],
+  2:['llama3.2','qwen2.5:3b','mistral']
+};
+const AGENT_ENDPOINTS={
+  0:'https://api.x.ai/v1/chat/completions',
+  1:'https://api.openai.com/v1/chat/completions',
+  2:'Custom OpenAI-compatible URL'
+};
+
+function markAgentDirty(){
+  agentDirty=true;
+  if($('agentDock'))$('agentDock').classList.add('show');
+}
+function clearAgentDirty(){
+  agentDirty=false;
+  if($('agentDock'))$('agentDock').classList.remove('show');
+}
+function updateAgentCounters(){
+  const p=$('agPersona')?$('agPersona').value:'';
+  if($('agPersonaCnt'))$('agPersonaCnt').textContent=`${p.length} / 279`;
+  const mc=+($('agMaxChars')?$('agMaxChars').value:500);
+  const pkts=Math.min(4,Math.max(1,Math.ceil(mc/154)));
+  if($('agMaxCharsVal'))$('agMaxCharsVal').textContent=`${mc} chars · up to ${pkts} LoRa pkt${pkts>1?'s':''}`;
+  const pct=+($('agPubPct')?$('agPubPct').value:15);
+  if($('agPubPctVal'))$('agPubPctVal').textContent=pct+'%';
+}
+function renderAgentModelChips(prov,curModel){
+  const row=$('agModelChips');if(!row)return;
+  const list=AGENT_MODEL_PRESETS[prov]||AGENT_MODEL_PRESETS[0];
+  row.innerHTML=list.map(m=>`<button type="button" class="chip ${curModel===m?'active':''}" onclick="pickAgentModel('${m}')">${esc(m)}</button>`).join('');
+}
+function pickAgentModel(m){
+  $('agModel').value=m;
+  renderAgentModelChips(agentStagedProv,m);
+  markAgentDirty();
+}
+function selectAgentProvider(p){
+  agentStagedProv=p;
+  document.querySelectorAll('#agProvSeg .seg-opt').forEach(b=>b.classList.toggle('active',+b.dataset.p===p));
+  $('agCustomUrlRow').style.display=(p===2)?'flex':'none';
+  $('agEndpointSub').textContent=(p===2)?($('agCustomUrl').value.trim()||AGENT_ENDPOINTS[2]):AGENT_ENDPOINTS[p];
+  const presets=AGENT_MODEL_PRESETS[p]||[];
+  const cur=$('agModel').value.trim();
+  const allDefaults=[...AGENT_MODEL_PRESETS[0],...AGENT_MODEL_PRESETS[1],...AGENT_MODEL_PRESETS[2]];
+  if(!cur||allDefaults.includes(cur)){
+    $('agModel').value=presets[0]||'grok-3-mini';
+  }
+  renderAgentModelChips(p,$('agModel').value.trim());
+  markAgentDirty();
+}
+function syncAgentFormFromState(d){
+  const c=d.config||{};
+  agentStagedProv=c.provider||0;
+  document.querySelectorAll('#agProvSeg .seg-opt').forEach(b=>b.classList.toggle('active',+b.dataset.p===agentStagedProv));
+  $('agCustomUrlRow').style.display=(agentStagedProv===2)?'flex':'none';
+  $('agEndpointSub').textContent=c.endpointUrl||AGENT_ENDPOINTS[agentStagedProv];
+  $('agModel').value=c.model||'grok-3-mini';
+  renderAgentModelChips(agentStagedProv,$('agModel').value);
+  $('agCustomUrl').value=c.customUrl||'';
+  $('agPersona').value=c.persona||'';
+  $('agMaxChars').value=String(c.maxReplyChars||500);
+  $('agAutoTag').checked=!!c.addAutoTag;
+  $('agOfflineEn').checked=!!c.offlineFallback;
+  $('agOfflineMsg').value=c.offlineAwayMsg||'';
+  $('agTrigDm').checked=!!c.replyDms;
+  $('agTrigMention').checked=!!c.replyMentions;
+  $('agTrigPub').checked=!!c.replyPublicRandom;
+  $('agPubPct').value=String(c.publicRandomPct??15);
+  $('agPeerCd').value=String(c.peerCooldownSec||45);
+  $('agPubCd').value=String(c.publicCooldownSec||120);
+  $('agMaxConsec').value=String(c.maxConsecutivePeer||4);
+  $('agMaxHr').value=String(c.maxRepliesPerHour||20);
+  updateAgentCounters();
+  clearAgentDirty();
+}
+function renderAgentState(d){
+  AG=d;agentRev=d.revision||0;
+  const rt=d.runtime||{}, cfg=d.config||{}, ts=d.test||{}, log=d.log||[];
+  $('agentHero').classList.toggle('armed',!!rt.enabled);
+  $('agEn').checked=!!rt.enabled;
+  $('agentArmLabel').textContent=rt.enabled?'ARMED':'Off';
+  $('agentArmLabel').style.color=rt.enabled?'var(--ok)':'var(--text-2)';
+  $('agentStatusPill').textContent=rt.status||(rt.enabled?'Armed':'Standby');
+  $('agentStatusPill').className='tag '+(rt.busy?'accent':(rt.enabled?'ok':''));
+  $('agentBudgetPill').textContent=`${rt.hourlyUsed||0} / ${rt.hourlyLimit||20} this hr · ${rt.totalReplies||0} total`;
+  $('agentWifiPill').textContent=rt.wifiOnline?'Wi-Fi Online':'Offline (Fallback)';
+  $('agentWifiPill').className='tag '+(rt.wifiOnline?'ok':'warn');
+  $('agentHeroSub').textContent=`${cfg.providerName||'Grok (xAI)'} · ${cfg.model||'grok-3-mini'} · Max ${cfg.maxReplyChars||500} chars${cfg.addAutoTag?' · [Auto] tag':' · Natural style'}`;
+
+  const errBox=$('agentErrBox');
+  if(rt.lastError){errBox.textContent='Last Agent notice: '+rt.lastError;errBox.classList.add('show');}
+  else{errBox.textContent='';errBox.classList.remove('show');}
+
+  const kb=$('agKeyBadge');
+  if(rt.hasApiKey){
+    kb.textContent='Saved: '+(rt.maskedKey||'****');
+    kb.className='tag ok mono';
+    $('agClearKeyBtn').style.display='inline-flex';
+  }else{
+    kb.textContent='Not set';
+    kb.className='tag warn mono';
+    $('agClearKeyBtn').style.display='none';
+  }
+
+  if(!agentDirty)syncAgentFormFromState(d);
+
+  // Dry-Run Test Panel
+  agentTestPolling=!!ts.running;
+  $('agTestBtn').disabled=!!ts.running;
+  $('agTestBtn').textContent=ts.running?'Testing...':'Run Dry-Run Test';
+  const box=$('agTestOut');
+  if(ts.running){
+    box.className='agent-test-box show';
+    box.innerHTML=`<div style="display:flex;align-items:center;gap:8px"><span class="tag accent">Running</span><span>Calling ${esc(cfg.providerName||'AI')} (${esc(cfg.model||'')}) over verified TLS...</span></div>`;
+  }else if(ts.hasResult){
+    box.className='agent-test-box show';
+    if(ts.ok){
+      box.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+        <span class="tag ok">Dry-Run Passed · Zero LoRa TX</span>
+        <span class="row-sub num">${ts.latencyMs||0} ms · ${ts.chunkCount||1} LoRa pkt${(ts.chunkCount||1)>1?'s':''}</span>
+      </div>
+      <div class="agent-log-out">${esc(ts.reply||'')}</div>`;
+    }else{
+      box.innerHTML=`<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px"><span class="tag danger">Dry-Run Failed</span><span class="row-sub num">${ts.latencyMs||0} ms</span></div>
+      <div style="color:var(--danger)">${esc(ts.error||'Unknown error')}</div>`;
+    }
+  }else{
+    box.className='agent-test-box';
+  }
+
+  // Activity Log
+  $('agentLogCnt').textContent=`(${log.length})`;
+  const list=$('agentLogList');
+  if(!log.length){
+    list.innerHTML='<div class="row"><div class="row-sub">No Agent activity yet. Arm Agent Mode or run a Dry-Run Test above.</div></div>';
+  }else{
+    list.innerHTML=log.map(it=>{
+      const badgeCls=it.dryRun?'accent':(it.offlineFallback?'warn':'ok');
+      const net=it.protocol===0?'MT':'MC';
+      return `<div class="agent-log-item">
+        <div class="agent-log-top">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="tag ${badgeCls}">${esc(it.triggerName||'AUTO')}</span>
+            <strong style="color:var(--text)">${esc(it.thread||it.sender||'Mesh')}</strong>
+            <span>from ${esc(it.sender||'Peer')}</span>
+            <span class="tag">${net}</span>
+          </div>
+          <span class="num">${esc(it.model||'')}${it.latencyMs?(' · '+it.latencyMs+' ms'):''} · ${it.chunks||1} pkt${(it.chunks||1)>1?'s':''}</span>
+        </div>
+        <div class="agent-log-in">${esc(it.incoming||'')}</div>
+        <div class="agent-log-out">${esc(it.reply||'')}</div>
+      </div>`;
+    }).join('');
+  }
+}
+async function loadAgentState(forceForm){
+  try{
+    if(forceForm)clearAgentDirty();
+    const d=await api('/api/v1/agent/state');
+    renderAgentState(d);
+  }catch(_){}
+}
+function revertAgentForm(){
+  if(AG)syncAgentFormFromState(AG);
+  toast('Reverted Agent changes');
+}
+async function toggleAgentArmed(en){
+  try{
+    await api('/api/v1/agent/config',{enabled:!!en});
+    toast(en?'Agent Mode ARMED':'Agent Mode turned off','ok');
+    await loadAgentState(false);
+    pollStatus();
+  }catch(e){
+    $('agEn').checked=!en;
+    toast(e.message,'err');
+  }
+}
+async function saveAgentApiKey(){
+  const raw=($('agApiKey').value||'').trim();
+  if(!raw){toast('Paste an API key first','err');return;}
+  try{
+    const r=await api('/api/v1/agent/config',{provider:agentStagedProv,apiKey:raw});
+    $('agApiKey').value='';
+    toast('API key saved securely in NVS ('+(r.maskedKey||'saved')+')','ok');
+    await loadAgentState(false);
+    pollStatus();
+  }catch(e){toast(e.message,'err');}
+}
+async function clearAgentApiKey(){
+  if(!confirm('Remove saved API key from device NVS?'))return;
+  try{
+    await api('/api/v1/agent/config',{clearApiKey:true});
+    $('agApiKey').value='';
+    toast('API key cleared from NVS','ok');
+    await loadAgentState(false);
+    pollStatus();
+  }catch(e){toast(e.message,'err');}
+}
+async function saveAgentConfig(){
+  const payload={
+    provider:agentStagedProv,
+    model:$('agModel').value.trim(),
+    customUrl:$('agCustomUrl').value.trim(),
+    persona:$('agPersona').value.trim(),
+    maxReplyChars:+$('agMaxChars').value||500,
+    addAutoTag:$('agAutoTag').checked,
+    offlineFallback:$('agOfflineEn').checked,
+    offlineAwayMsg:$('agOfflineMsg').value.trim(),
+    replyDms:$('agTrigDm').checked,
+    replyMentions:$('agTrigMention').checked,
+    replyPublicRandom:$('agTrigPub').checked,
+    publicRandomPct:+$('agPubPct').value||0,
+    peerCooldownSec:+$('agPeerCd').value||45,
+    publicCooldownSec:+$('agPubCd').value||120,
+    maxConsecutivePeer:+$('agMaxConsec').value||4,
+    maxRepliesPerHour:+$('agMaxHr').value||20
+  };
+  const pendingKey=($('agApiKey').value||'').trim();
+  if(pendingKey)payload.apiKey=pendingKey;
+  try{
+    await api('/api/v1/agent/config',payload);
+    $('agApiKey').value='';
+    clearAgentDirty();
+    toast('Agent Mode settings saved','ok');
+    await loadAgentState(true);
+    pollStatus();
+  }catch(e){toast(e.message,'err');}
+}
+async function runAgentTest(){
+  const prompt=($('agTestPrompt').value||'').trim();
+  if(!prompt){toast('Enter a test message first','err');return;}
+  if(agentDirty){
+    const ok=confirm('Save your unsaved Agent settings before running the dry-run test?');
+    if(ok)await saveAgentConfig();
+  }
+  try{
+    await api('/api/v1/agent/test',{prompt});
+    agentTestPolling=true;
+    toast('Dry-run test started (zero LoRa TX)','ok');
+    await loadAgentState(false);
+    setTimeout(()=>{if(agentTestPolling)loadAgentState(false);},900);
+    setTimeout(()=>{if(agentTestPolling)loadAgentState(false);},2200);
+  }catch(e){toast(e.message,'err');await loadAgentState(false);}
+}
+async function clearAgentLog(){
+  if(!confirm('Clear the "While You Were Away" Agent activity log?'))return;
+  try{
+    await api('/api/v1/agent/clear_log',{});
+    toast('Agent activity log cleared','ok');
+    await loadAgentState(false);
+  }catch(e){toast(e.message,'err');}
 }
 
 // Polling Loop

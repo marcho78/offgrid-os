@@ -40,6 +40,7 @@ class QuickControlsOverlay {
   static void onBackdropClick(lv_event_t* e);
   static void onSettingsClick(void* ctx);
   static void onNetSwitchClick(void* ctx);
+  static void onAgentToggleClick(void* ctx);
   static void onCloseClick(void* ctx);
   static void onPillClick(lv_event_t* e);
   static void onBrightnessChange(int32_t val, void* ctx);
@@ -53,6 +54,8 @@ class QuickControlsOverlay {
   lv_obj_t* batLbl_ = nullptr;
   lv_obj_t* netBtn_ = nullptr;
   lv_obj_t* netLbl_ = nullptr;
+  lv_obj_t* agentBtn_ = nullptr;
+  lv_obj_t* agentLbl_ = nullptr;
   lv_obj_t* settingsBtn_ = nullptr;
   lv_obj_t* closeHandleBtn_ = nullptr;
   PillWidget pills_[6]{};

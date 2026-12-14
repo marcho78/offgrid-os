@@ -14,6 +14,7 @@
 #include "lily/audio/audio_service.hpp"
 #include "lily/bsp/bsp.hpp"
 #include "lily/bsp/usb_sd_transfer.hpp"
+#include "lily/conn/agent_service.hpp"
 #include "lily/conn/ble_service.hpp"
 #include "lily/conn/companion_bridge.hpp"
 #include "lily/conn/conn_screens.hpp"
@@ -60,6 +61,7 @@ lily::conn::WifiService* gWifi = nullptr;
 lily::conn::BleService* gBle = nullptr;
 lily::conn::CompanionBridge* gCompanion = nullptr;
 lily::conn::WebConsoleServer* gWebConsole = nullptr;
+lily::conn::AgentService* gAgent = nullptr;
 lily::conn::MapDownloadService* gMapDl = nullptr;
 lily::lua::LuaAppManager* gLuaMgr = nullptr;
 lily::lua::LuaRuntime* gLuaRt = nullptr;
@@ -131,6 +133,9 @@ void onMeshIncoming(const lily::core::MeshMessage& msg, void*) {
   }
   if (gLuaRt != nullptr && gLuaRt->isRunning()) {
     gLuaRt->dispatchMeshMsg(msg);
+  }
+  if (gAgent != nullptr && !msg.outgoing) {
+    gAgent->onIncomingMessage(msg);
   }
   char pill[24];
   snprintf(pill, sizeof(pill), "MSG · %.14s", msg.senderName);
@@ -354,6 +359,22 @@ void onQuickBluetoothToggle(bool on, void*) {
   Serial.printf("[BLE] setEnabled(%d) profile=%s name=%s -> %s\n", on ? 1 : 0,
                 lily::conn::bleProfileName(gBle->profile()), gBle->advertisedName(),
                 lily::core::errorToString(err));
+}
+
+void onQuickAgentToggle(bool on, void*) {
+  if (gAgent == nullptr) return;
+  gAgent->setEnabled(on);
+  gShell.state().agentModeOn = gAgent->config().enabled;
+  gShell.refreshStatusBar();
+  gShell.showToast(on ? "Agent Mode ARMED" : "Agent Mode OFF",
+                   on ? lily::ui::ToastTone::Success : lily::ui::ToastTone::Info, 1800);
+  Serial.printf("[AGENT] Mode -> %s\n", on ? "ON" : "OFF");
+}
+
+void onAgentReplied(const lily::conn::AgentLogEntry& entry, void*) {
+  char pill[24];
+  snprintf(pill, sizeof(pill), "AI · %.14s", entry.senderName[0] ? entry.senderName : "Mesh");
+  gShell.setTransientLivePill(lily::ui::LivePillMode::Tx, pill, 3800);
 }
 
 bool provideLocalHour(uint8_t& outHour, void*) {
@@ -765,6 +786,13 @@ void setup() {
     gMapDl->init(gBsp, *gWifi);
   }
 
+  gAgent = allocInPsram<lily::conn::AgentService>();
+  if (gAgent != nullptr && gMesh != nullptr && gWifi != nullptr) {
+    gAgent->init(gBsp, gRadio, *gMesh, *gWifi);
+    gAgent->setReplyCallback(onAgentReplied, nullptr);
+    gShell.state().agentModeOn = gAgent->config().enabled;
+  }
+
   gLuaMgr = allocInPsram<lily::lua::LuaAppManager>();
   if (gLuaMgr != nullptr) {
     gLuaMgr->init(gBsp);
@@ -806,6 +834,13 @@ void setup() {
     wh.onGoHome = [](void*) { gShell.goHome(); };
     wh.lvgl = &gBridge;
     wh.secNotes = gSecNotes;
+    wh.agent = gAgent;
+    wh.onAgentStateUpdated = [](void*) {
+      if (gAgent != nullptr) {
+        gShell.state().agentModeOn = gAgent->config().enabled;
+        gShell.refreshStatusBar();
+      }
+    };
     wh.onWifiBeforeEnable = [](void*) {
       if (gBle != nullptr && gBle->isEnabled()) {
         gBle->setEnabled(false);
@@ -965,6 +1000,7 @@ void setup() {
   hooks.onKeyPressed = onShellKeyPressed;
   hooks.onWifiEnabledChanged = onQuickWifiToggle;
   hooks.onBluetoothEnabledChanged = onQuickBluetoothToggle;
+  hooks.onAgentModeChanged = onQuickAgentToggle;
   if (gLuaMgr != nullptr) {
     hooks.onQueryLuaApps = lily::lua::queryLuaAppsForSearch;
     hooks.onLaunchLuaApp = lily::lua::launchLuaAppFromSearch;
@@ -1183,6 +1219,9 @@ void loop() {
   }
   if (gSecNotes != nullptr) {
     gSecNotes->tick(now);
+  }
+  if (gAgent != nullptr) {
+    gAgent->tick(now);
   }
   gBootSplash.tick(now);
   gBridge.tick(now);

@@ -288,6 +288,11 @@ void WebConsoleServer::registerRoutes() {
   server_.on("/api/v1/secnotes/burn", HTTP_POST, [this]() { handleSecNoteBurn(); });
   server_.on("/api/v1/secnotes/import", HTTP_POST, [this]() { handleSecNoteImport(); });
 
+  server_.on("/api/v1/agent/state", HTTP_GET, [this]() { handleAgentState(); });
+  server_.on("/api/v1/agent/config", HTTP_POST, [this]() { handleAgentConfig(); });
+  server_.on("/api/v1/agent/test", HTTP_POST, [this]() { handleAgentTest(); });
+  server_.on("/api/v1/agent/clear_log", HTTP_POST, [this]() { handleAgentClearLog(); });
+
   server_.onNotFound([this]() {
     if (server_.uri().startsWith("/api/")) {
       sendErrJson(404, "NOT_FOUND", "Unknown API route");
@@ -766,6 +771,24 @@ void WebConsoleServer::handleStatus() {
   } else {
     j.append("\"count\":0,\"unread\":0,\"revision\":0,\"txActive\":false,\"rxActive\":false,"
              "\"transport\":\"LoRa\"");
+  }
+  j.append("},\"agent\":{");
+  if (hooks_.agent != nullptr) {
+    hooks_.agent->copySnapshot(agentSnapScratch_);
+    j.appendf("\"enabled\":%s,\"busy\":%s,\"txActive\":%s,\"hasApiKey\":%s,"
+              "\"revision\":%lu,\"replies\":%lu,\"hourlyUsed\":%u,\"hourlyLimit\":%u,\"status\":",
+              agentSnapScratch_.enabled ? "true" : "false",
+              agentSnapScratch_.busy ? "true" : "false",
+              agentSnapScratch_.txActive ? "true" : "false",
+              agentSnapScratch_.hasApiKey ? "true" : "false",
+              static_cast<unsigned long>(hooks_.agent->revision()),
+              static_cast<unsigned long>(agentSnapScratch_.totalReplies),
+              static_cast<unsigned>(agentSnapScratch_.hourlyUsed),
+              static_cast<unsigned>(agentSnapScratch_.hourlyLimit));
+    j.appendQuoted(agentSnapScratch_.statusText);
+  } else {
+    j.append("\"enabled\":false,\"busy\":false,\"txActive\":false,\"hasApiKey\":false,"
+             "\"revision\":0,\"replies\":0,\"hourlyUsed\":0,\"hourlyLimit\":20,\"status\":\"Off\"");
   }
   j.append("}}");
 
@@ -1670,6 +1693,9 @@ void WebConsoleServer::handleMeshSend() {
   }
 
   if (err == core::Error::Ok) {
+    if (hooks_.agent != nullptr) {
+      hooks_.agent->notifyUserActivity();
+    }
     JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
     j.appendf("{\"ok\":true,\"revision\":%lu}", static_cast<unsigned long>(mesh_->revision()));
     sendJson(200, jsonBuf_);
@@ -4178,6 +4204,313 @@ void WebConsoleServer::handleSecNoteImport() {
   }
   JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
   j.appendf("{\"ok\":true,\"noteId\":%lu}", static_cast<unsigned long>(noteId));
+  sendJson(200, jsonBuf_);
+}
+
+// ============================================================================
+// Agent Mode API (Grok / ChatGPT / Custom OpenAI-Compat LoRa Auto-Responder)
+// ============================================================================
+
+namespace {
+
+const char* agentTriggerLabel(core::agent::TriggerKind t, bool offlineFallback, bool dryRun) {
+  if (dryRun) return "TEST";
+  if (offlineFallback) return "OFFLINE";
+  switch (t) {
+    case core::agent::TriggerKind::DirectMessage:
+      return "DM";
+    case core::agent::TriggerKind::Mention:
+      return "@MENTION";
+    case core::agent::TriggerKind::PublicRandom:
+      return "PUBLIC";
+    default:
+      return "AUTO";
+  }
+}
+
+}  // namespace
+
+void WebConsoleServer::handleAgentState() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (hooks_.agent == nullptr) {
+    sendErrJson(503, "UNAVAILABLE", "Agent Mode service not ready");
+    return;
+  }
+
+  hooks_.agent->copySnapshot(agentSnapScratch_);
+  hooks_.agent->copyTestStatus(agentTestScratch_);
+  const auto& cfg = hooks_.agent->config();
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"revision\":%lu,\"runtime\":{",
+            static_cast<unsigned long>(hooks_.agent->revision()));
+  j.appendf("\"enabled\":%s,\"busy\":%s,\"txActive\":%s,\"hasApiKey\":%s,\"wifiOnline\":%s,"
+            "\"totalReplies\":%lu,\"hourlyUsed\":%u,\"hourlyLimit\":%u,\"maskedKey\":",
+            agentSnapScratch_.enabled ? "true" : "false",
+            agentSnapScratch_.busy ? "true" : "false",
+            agentSnapScratch_.txActive ? "true" : "false",
+            agentSnapScratch_.hasApiKey ? "true" : "false",
+            agentSnapScratch_.wifiOnline ? "true" : "false",
+            static_cast<unsigned long>(agentSnapScratch_.totalReplies),
+            static_cast<unsigned>(agentSnapScratch_.hourlyUsed),
+            static_cast<unsigned>(agentSnapScratch_.hourlyLimit));
+  j.appendQuoted(agentSnapScratch_.maskedKey);
+  j.append(",\"status\":");
+  j.appendQuoted(agentSnapScratch_.statusText);
+  j.append(",\"lastError\":");
+  j.appendQuoted(agentSnapScratch_.lastError);
+
+  j.append("},\"config\":{");
+  j.appendf("\"enabled\":%s,\"provider\":%u,\"providerName\":", cfg.enabled ? "true" : "false",
+            static_cast<unsigned>(cfg.provider));
+  j.appendQuoted(core::agent::providerName(cfg.provider));
+  j.append(",\"endpointUrl\":");
+  j.appendQuoted(core::agent::resolveEndpointUrl(cfg));
+  j.append(",\"model\":");
+  j.appendQuoted(cfg.model);
+  j.append(",\"customUrl\":");
+  j.appendQuoted(cfg.customUrl);
+  j.append(",\"persona\":");
+  j.appendQuoted(cfg.persona);
+  j.append(",\"offlineAwayMsg\":");
+  j.appendQuoted(cfg.offlineAwayMsg);
+  j.appendf(",\"replyDms\":%s,\"replyMentions\":%s,\"replyPublicRandom\":%s,"
+            "\"publicRandomPct\":%u,\"maxReplyChars\":%u,\"addAutoTag\":%s,"
+            "\"offlineFallback\":%s,\"peerCooldownSec\":%u,\"publicCooldownSec\":%u,"
+            "\"maxConsecutivePeer\":%u,\"maxRepliesPerHour\":%u",
+            cfg.replyDms ? "true" : "false", cfg.replyMentions ? "true" : "false",
+            cfg.replyPublicRandom ? "true" : "false", static_cast<unsigned>(cfg.publicRandomPct),
+            static_cast<unsigned>(cfg.maxReplyChars), cfg.addAutoTag ? "true" : "false",
+            cfg.offlineFallback ? "true" : "false", static_cast<unsigned>(cfg.peerCooldownSec),
+            static_cast<unsigned>(cfg.publicCooldownSec),
+            static_cast<unsigned>(cfg.maxConsecutivePeer),
+            static_cast<unsigned>(cfg.maxRepliesPerHour));
+
+  j.append("},\"test\":{");
+  j.appendf("\"running\":%s,\"hasResult\":%s,\"ok\":%s,\"latencyMs\":%lu,\"chunkCount\":%u,"
+            "\"prompt\":",
+            agentTestScratch_.running ? "true" : "false",
+            agentTestScratch_.hasResult ? "true" : "false",
+            agentTestScratch_.ok ? "true" : "false",
+            static_cast<unsigned long>(agentTestScratch_.latencyMs),
+            static_cast<unsigned>(agentTestScratch_.chunkCount));
+  j.appendQuoted(agentTestScratch_.prompt);
+  j.append(",\"reply\":");
+  j.appendQuoted(agentTestScratch_.reply);
+  j.append(",\"error\":");
+  j.appendQuoted(agentTestScratch_.error);
+
+  j.append("},\"log\":[");
+  const size_t cnt = hooks_.agent->logCount();
+  for (size_t i = 0; i < cnt; ++i) {
+    if (!hooks_.agent->copyLogEntry(i, agentLogScratch_)) continue;
+    const auto& e = agentLogScratch_;
+    j.appendf("%s{\"id\":%lu,\"epochSec\":%lu,\"latencyMs\":%lu,\"protocol\":%u,\"trigger\":%u,"
+              "\"isChannel\":%s,\"offlineFallback\":%s,\"dryRun\":%s,\"chunks\":%u,"
+              "\"triggerName\":",
+              (i > 0) ? "," : "", static_cast<unsigned long>(e.id),
+              static_cast<unsigned long>(e.epochSec), static_cast<unsigned long>(e.latencyMs),
+              static_cast<unsigned>(e.protocol), static_cast<unsigned>(e.trigger),
+              e.isChannel ? "true" : "false", e.offlineFallback ? "true" : "false",
+              e.dryRun ? "true" : "false", static_cast<unsigned>(e.chunksSent));
+    j.appendQuoted(agentTriggerLabel(e.trigger, e.offlineFallback, e.dryRun));
+    j.append(",\"thread\":");
+    j.appendQuoted(e.threadLabel);
+    j.append(",\"sender\":");
+    j.appendQuoted(e.senderName);
+    j.append(",\"incoming\":");
+    j.appendQuoted(e.incomingText);
+    j.append(",\"reply\":");
+    j.appendQuoted(e.replyText);
+    j.append(",\"model\":");
+    j.appendQuoted(e.modelTag);
+    j.append("}");
+  }
+  j.append("]}");
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleAgentConfig() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (hooks_.agent == nullptr) {
+    sendErrJson(503, "UNAVAILABLE", "Agent Mode service not ready");
+    return;
+  }
+
+  const String body = server_.arg("plain");
+  const char* s = body.c_str();
+  const size_t n = body.length();
+
+  agentCfgScratch_ = hooks_.agent->config();
+  auto& cfg = agentCfgScratch_;
+
+  bool bv = false;
+  int64_t iv = 0;
+
+  if (core::web::jsonGetBool(s, n, "enabled", bv)) cfg.enabled = bv;
+  if (core::web::jsonGetInt(s, n, "provider", iv)) {
+    if (iv < 0 || iv > 2) {
+      sendErrJson(422, "VALIDATION_ERROR", "Provider must be 0 (Grok), 1 (OpenAI), or 2 (Custom)");
+      return;
+    }
+    const auto newProv = static_cast<core::agent::AgentProvider>(iv);
+    if (newProv != cfg.provider) {
+      cfg.provider = newProv;
+      // Switch to provider default model if caller did not explicitly provide model
+      char probeModel[core::agent::kMaxModelLen]{};
+      if (!core::web::jsonGetString(s, n, "model", probeModel, sizeof(probeModel))) {
+        snprintf(cfg.model, sizeof(cfg.model), "%s",
+                 core::agent::defaultModelForProvider(cfg.provider));
+      }
+    }
+  }
+  if (core::web::jsonGetString(s, n, "model", cfg.model, sizeof(cfg.model))) {
+    // sanitized below
+  }
+  char urlIn[core::agent::kMaxUrlLen]{};
+  if (core::web::jsonGetString(s, n, "customUrl", urlIn, sizeof(urlIn))) {
+    if (urlIn[0] != '\0' && !core::agent::isSafeEndpointUrl(urlIn)) {
+      sendErrJson(422, "INVALID_URL",
+                  "Custom URL must use https:// (or http:// on private LAN 192.168./10./172./.local)");
+      return;
+    }
+    snprintf(cfg.customUrl, sizeof(cfg.customUrl), "%s", urlIn);
+  }
+  if (cfg.provider == core::agent::AgentProvider::Custom && cfg.customUrl[0] != '\0' &&
+      !core::agent::isSafeEndpointUrl(cfg.customUrl)) {
+    sendErrJson(422, "INVALID_URL", "Custom URL is invalid");
+    return;
+  }
+
+  core::web::jsonGetString(s, n, "persona", cfg.persona, sizeof(cfg.persona));
+  core::web::jsonGetString(s, n, "offlineAwayMsg", cfg.offlineAwayMsg, sizeof(cfg.offlineAwayMsg));
+
+  if (core::web::jsonGetBool(s, n, "replyDms", bv)) cfg.replyDms = bv;
+  if (core::web::jsonGetBool(s, n, "replyMentions", bv)) cfg.replyMentions = bv;
+  if (core::web::jsonGetBool(s, n, "replyPublicRandom", bv)) cfg.replyPublicRandom = bv;
+  if (core::web::jsonGetBool(s, n, "addAutoTag", bv)) cfg.addAutoTag = bv;
+  if (core::web::jsonGetBool(s, n, "offlineFallback", bv)) cfg.offlineFallback = bv;
+
+  if (core::web::jsonGetInt(s, n, "publicRandomPct", iv)) {
+    if (iv < 0) iv = 0;
+    if (iv > 100) iv = 100;
+    cfg.publicRandomPct = static_cast<uint8_t>(iv);
+  }
+  if (core::web::jsonGetInt(s, n, "maxReplyChars", iv)) {
+    if (iv < static_cast<int64_t>(core::agent::kMinReplyChars))
+      iv = core::agent::kMinReplyChars;
+    if (iv > static_cast<int64_t>(core::agent::kMaxReplyChars))
+      iv = core::agent::kMaxReplyChars;
+    cfg.maxReplyChars = static_cast<uint16_t>(iv);
+  }
+  if (core::web::jsonGetInt(s, n, "peerCooldownSec", iv)) {
+    if (iv < 15) iv = 15;
+    if (iv > 600) iv = 600;
+    cfg.peerCooldownSec = static_cast<uint16_t>(iv);
+  }
+  if (core::web::jsonGetInt(s, n, "publicCooldownSec", iv)) {
+    if (iv < 30) iv = 30;
+    if (iv > 1800) iv = 1800;
+    cfg.publicCooldownSec = static_cast<uint16_t>(iv);
+  }
+  if (core::web::jsonGetInt(s, n, "maxConsecutivePeer", iv)) {
+    if (iv < 1) iv = 1;
+    if (iv > 20) iv = 20;
+    cfg.maxConsecutivePeer = static_cast<uint8_t>(iv);
+  }
+  if (core::web::jsonGetInt(s, n, "maxRepliesPerHour", iv)) {
+    if (iv < 1) iv = 1;
+    if (iv > 120) iv = 120;
+    cfg.maxRepliesPerHour = static_cast<uint8_t>(iv);
+  }
+
+  // Handle API key updates strictly in zeroed PSRAM scratch (never echoed or logged!)
+  bool clearKey = false;
+  core::web::jsonGetBool(s, n, "clearApiKey", clearKey);
+  if (clearKey) {
+    hooks_.agent->clearApiKey();
+  } else {
+    core::secnote::secureZero(secTextBuf_, sizeof(secTextBuf_));
+    if (core::web::jsonGetString(s, n, "apiKey", secTextBuf_, core::agent::kMaxApiKeyLen + 2U) &&
+        secTextBuf_[0] != '\0') {
+      const auto kErr = hooks_.agent->setApiKey(secTextBuf_);
+      core::secnote::secureZero(secTextBuf_, sizeof(secTextBuf_));
+      if (kErr != core::Error::Ok) {
+        sendErrJson(422, "INVALID_API_KEY", "API key length invalid");
+        return;
+      }
+    }
+    core::secnote::secureZero(secTextBuf_, sizeof(secTextBuf_));
+  }
+
+  hooks_.agent->applyConfig(cfg, true);
+  if (hooks_.onAgentStateUpdated != nullptr) {
+    hooks_.onAgentStateUpdated(hooks_.ctx);
+  }
+
+  hooks_.agent->copySnapshot(agentSnapScratch_);
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"ok\":true,\"revision\":%lu,\"enabled\":%s,\"hasApiKey\":%s,\"maskedKey\":",
+            static_cast<unsigned long>(hooks_.agent->revision()),
+            agentSnapScratch_.enabled ? "true" : "false",
+            agentSnapScratch_.hasApiKey ? "true" : "false");
+  j.appendQuoted(agentSnapScratch_.maskedKey);
+  j.append("}");
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleAgentTest() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (hooks_.agent == nullptr) {
+    sendErrJson(503, "UNAVAILABLE", "Agent Mode service not ready");
+    return;
+  }
+
+  const String body = server_.arg("plain");
+  char prompt[180]{};
+  if (!core::web::jsonGetString(body.c_str(), body.length(), "prompt", prompt, sizeof(prompt)) ||
+      prompt[0] == '\0') {
+    sendErrJson(422, "VALIDATION_ERROR", "Test prompt cannot be empty");
+    return;
+  }
+
+  const auto err = hooks_.agent->startTestPrompt(prompt);
+  if (err != core::Error::Ok) {
+    hooks_.agent->copySnapshot(agentSnapScratch_);
+    const char* msg = agentSnapScratch_.lastError[0] ? agentSnapScratch_.lastError
+                                                     : "Could not start Agent dry-run test";
+    if (err == core::Error::BusBusy) {
+      sendErrJson(409, "AGENT_BUSY", "Agent is already handling a request");
+    } else if (err == core::Error::Blocked) {
+      sendErrJson(409, "WIFI_OFFLINE", msg);
+    } else if (err == core::Error::OutOfMemory) {
+      sendErrJson(503, "LOW_RAM", msg);
+    } else {
+      sendErrJson(422, "TEST_FAILED", msg);
+    }
+    return;
+  }
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"ok\":true,\"revision\":%lu}",
+            static_cast<unsigned long>(hooks_.agent->revision()));
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleAgentClearLog() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (hooks_.agent == nullptr) {
+    sendErrJson(503, "UNAVAILABLE", "Agent Mode service not ready");
+    return;
+  }
+  hooks_.agent->clearLog();
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"ok\":true,\"revision\":%lu}",
+            static_cast<unsigned long>(hooks_.agent->revision()));
   sendJson(200, jsonBuf_);
 }
 
