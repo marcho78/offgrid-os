@@ -418,6 +418,12 @@ void AgentService::onIncomingMessage(const core::MeshMessage& msg) {
   if (mesh_ != nullptr) mesh_->formatShortName(shortName);
   const char* nodeName = (bsp_ != nullptr) ? bsp_->settings().nodeName : "OffGrid";
 
+  // Ignore MeshCore/Meshtastic repeater echoes of our own node name
+  if (msg.senderName[0] != '\0' && nodeName != nullptr && nodeName[0] != '\0' &&
+      strcasecmp(msg.senderName, nodeName) == 0) {
+    return;
+  }
+
   const uint8_t rng = static_cast<uint8_t>(esp_random() % 100U);
   const auto trig = core::agent::classifyTrigger(msg.isChannel, msg.text, nodeName, shortName,
                                                  config_, rng);

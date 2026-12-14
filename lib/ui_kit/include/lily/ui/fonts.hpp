@@ -16,6 +16,7 @@ LV_FONT_DECLARE(lily_font_inter_20_bold);
 LV_FONT_DECLARE(lily_font_inter_22_bold);
 LV_FONT_DECLARE(lily_font_inter_30_light);
 LV_FONT_DECLARE(lily_font_jbmono_12_med);
+LV_FONT_DECLARE(lily_font_emoji_14);
 
 #ifdef __cplusplus
 }
