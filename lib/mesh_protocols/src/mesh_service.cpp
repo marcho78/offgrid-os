@@ -705,6 +705,16 @@ void MeshService::handleMeshCoreRx(const radio::RadioPacket& pkt) {
                 static_cast<unsigned>(fv.payloadLen), static_cast<double>(pkt.rssiDbm),
                 static_cast<double>(pkt.snrDb));
 
+  if ((fv.payloadType == core::meshcore::PayloadType::GrpData ||
+       fv.payloadType == core::meshcore::PayloadType::RawCustom) &&
+      fv.payload != nullptr && fv.payloadLen > 0) {
+    if (rawDataCb_ != nullptr) {
+      rawDataCb_(core::MeshProtocol::MeshCore, 0U, fv.payload, fv.payloadLen, pkt.rssiDbm,
+                 pkt.snrDb, fv.hopCount, rawDataCtx_);
+    }
+    return;
+  }
+
   const bool ok = core::meshcore::decodePacket(pkt.data, pkt.len, id_.ed25519Scalar, id_.ed25519Pub,
                                                peers_, peerCount_, channels_, channelCount_,
                                                mcDecScratch_);
@@ -954,6 +964,16 @@ void MeshService::handleMeshtasticRx(const radio::RadioPacket& pkt) {
           break;
         }
       }
+    }
+    return;
+  }
+
+  if (meshDecScratch_.port == core::meshtastic::PortNum::PrivateApp &&
+      meshDecScratch_.rawPayloadLen > 0) {
+    if (rawDataCb_ != nullptr) {
+      rawDataCb_(core::MeshProtocol::Meshtastic, meshDecScratch_.header.from,
+                 meshDecScratch_.rawPayload, meshDecScratch_.rawPayloadLen, pkt.rssiDbm, pkt.snrDb,
+                 hops, rawDataCtx_);
     }
     return;
   }

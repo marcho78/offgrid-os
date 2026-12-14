@@ -17,6 +17,8 @@ namespace lily::conn {
 namespace {
 
 audio::AudioService* gFilesAudio = nullptr;
+mesh::MeshService* gNotesMesh = nullptr;
+mesh::SecureNoteService* gNotesSec = nullptr;
 
 void clearChrome(lv_obj_t* obj) {
   lv_obj_set_style_bg_opa(obj, LV_OPA_TRANSP, 0);
@@ -568,17 +570,34 @@ class FilesScreen final : public ui::IScreen {
 };
 
 // ============================================================
-// 2. NotesScreen (Offline /notes/*.txt List + Multi-Line Editor)
+// 2. NotesScreen (Offline /notes/*.txt + LoRa Encrypted Secure Notes Vault)
 // ============================================================
 
 class NotesScreen final : public ui::IScreen {
  public:
   static constexpr size_t kMaxNotes = 32;
   static constexpr size_t kMaxNoteBytes = 2048;
+  static constexpr size_t kMaxRecipients = 34;  // Sealed Drop + Self + up to 32 mesh peers
+
+  enum class ViewMode : uint8_t {
+    LocalList = 0,
+    LocalEditor = 1,
+    SecureList = 2,
+    SecureCompose = 3,
+    SecureReader = 4,
+  };
 
   struct NoteEntry {
     char filename[36]{};
     uint32_t size = 0;
+  };
+
+  struct RecipOption {
+    bool isDrop = false;
+    bool isSelf = false;
+    core::MeshProtocol proto = core::MeshProtocol::MeshCore;
+    uint32_t nodeId = 0;
+    char label[28]{};
   };
 
   core::ScreenId id() const override { return core::ScreenId::NotesApp; }
@@ -594,11 +613,29 @@ class NotesScreen final : public ui::IScreen {
     lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(root, 0, 0);
 
-    const auto hdr = ui::createAppHeader(root, "Notes", false, goBack, &mgr, group);
+    const auto hdr = ui::createAppHeader(root, "Notes", false, onHeaderBack, this, group);
     newBtn_ = makeMiniPill(
         hdr.rightSlot, "New [N]", ui::colors::kPrimary, ui::colors::kOnPrimary,
         [](lv_event_t* e) {
           static_cast<NotesScreen*>(lv_event_get_user_data(e))->openNewNote();
+        },
+        this, group);
+
+    secNewBtn_ = makeMiniPill(
+        hdr.rightSlot, "+ Drop", ui::colors::kPrimary, ui::colors::kOnPrimary,
+        [](lv_event_t* e) {
+          static_cast<NotesScreen*>(lv_event_get_user_data(e))->openSecureCompose("", "");
+        },
+        this, group);
+
+    sendLocalBtn_ = makeMiniPill(
+        hdr.rightSlot, "Send", ui::colors::kHueMessages.bg, ui::colors::kHueMessages.fg,
+        [](lv_event_t* e) {
+          auto* self = static_cast<NotesScreen*>(lv_event_get_user_data(e));
+          if (self != nullptr) {
+            self->openSecureCompose(lv_textarea_get_text(self->titleTa_),
+                                    lv_textarea_get_text(self->contentTa_));
+          }
         },
         this, group);
 
@@ -609,17 +646,50 @@ class NotesScreen final : public ui::IScreen {
         },
         this, group);
 
-    listBackBtn_ = makeMiniPill(
-        hdr.rightSlot, "List", ui::colors::kTile, ui::colors::kTextPrimary,
+    secSendBtn_ = makeMiniPill(
+        hdr.rightSlot, "Encrypt", ui::colors::kPrimary, ui::colors::kOnPrimary,
         [](lv_event_t* e) {
-          static_cast<NotesScreen*>(lv_event_get_user_data(e))->showListMode();
+          static_cast<NotesScreen*>(lv_event_get_user_data(e))->submitSecureSend();
         },
         this, group);
 
-    // ---- List View ----
+    listBackBtn_ = makeMiniPill(
+        hdr.rightSlot, "List", ui::colors::kTile, ui::colors::kTextPrimary,
+        [](lv_event_t* e) {
+          static_cast<NotesScreen*>(lv_event_get_user_data(e))->handleInnerBack();
+        },
+        this, group);
+
+    // ---- Shared Mode Switcher Bar (Local / Secure LoRa Vault) ----
+    tabBar_ = lv_obj_create(root);
+    clearChrome(tabBar_);
+    lv_obj_set_size(tabBar_, ui::layout::kScreenW, 28);
+    lv_obj_set_style_pad_left(tabBar_, 10, 0);
+    lv_obj_set_style_pad_right(tabBar_, 10, 0);
+    lv_obj_set_style_pad_top(tabBar_, 2, 0);
+    lv_obj_set_flex_flow(tabBar_, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(tabBar_, 6, 0);
+
+    tabLocalBtn_ = makeMiniPill(
+        tabBar_, "Local", ui::colors::kPrimary, ui::colors::kOnPrimary,
+        [](lv_event_t* e) {
+          static_cast<NotesScreen*>(lv_event_get_user_data(e))->showLocalList();
+        },
+        this, group);
+    lv_obj_set_flex_grow(tabLocalBtn_, 1);
+
+    tabSecureBtn_ = makeMiniPill(
+        tabBar_, "Secure LoRa", ui::colors::kTile, ui::colors::kTextSecondary,
+        [](lv_event_t* e) {
+          static_cast<NotesScreen*>(lv_event_get_user_data(e))->showSecureList();
+        },
+        this, group);
+    lv_obj_set_flex_grow(tabSecureBtn_, 1);
+
+    // ---- 1. Local Notes List View ----
     listBody_ = lv_obj_create(root);
     clearChrome(listBody_);
-    lv_obj_set_size(listBody_, ui::layout::kScreenW, 186);
+    lv_obj_set_size(listBody_, ui::layout::kScreenW, 158);
     lv_obj_set_scrollable(listBody_, true);
     lv_obj_set_scroll_dir(listBody_, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(listBody_, LV_SCROLLBAR_MODE_AUTO);
@@ -636,7 +706,7 @@ class NotesScreen final : public ui::IScreen {
 
     notesCard_ = ui::createGroupedList(listBody_, 300);
 
-    // ---- Editor View ----
+    // ---- 2. Local Editor View ----
     editBody_ = lv_obj_create(root);
     clearChrome(editBody_);
     lv_obj_set_size(editBody_, ui::layout::kScreenW, 186);
@@ -654,26 +724,9 @@ class NotesScreen final : public ui::IScreen {
     lv_obj_set_flex_align(titleRow, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(titleRow, 6, 0);
 
-    titleTa_ = lv_textarea_create(titleRow);
-    lv_textarea_set_one_line(titleTa_, true);
-    lv_textarea_set_max_length(titleTa_, 28);
-    lv_textarea_set_placeholder_text(titleTa_, "Note title");
+    titleTa_ = createStyledInput(titleRow, "Note title", 28, true, group);
     lv_obj_set_height(titleTa_, 28);
     lv_obj_set_flex_grow(titleTa_, 1);
-    lv_obj_set_style_radius(titleTa_, 8, 0);
-    lv_obj_set_style_bg_color(titleTa_, lv_color_hex(ui::colors::kGroup), 0);
-    lv_obj_set_style_bg_opa(titleTa_, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(titleTa_, 0, 0);
-    lv_obj_set_style_border_width(titleTa_, 1, LV_STATE_FOCUS_KEY);
-    lv_obj_set_style_border_color(titleTa_, lv_color_hex(ui::colors::kPrimary), LV_STATE_FOCUS_KEY);
-    lv_obj_set_style_pad_left(titleTa_, 8, 0);
-    lv_obj_set_style_pad_right(titleTa_, 8, 0);
-    lv_obj_set_style_pad_top(titleTa_, 6, 0);
-    lv_obj_set_style_text_font(titleTa_, ui::Theme::fontBody12(), 0);
-    lv_obj_set_style_text_color(titleTa_, lv_color_hex(ui::colors::kTextPrimary), 0);
-    lv_obj_set_style_text_color(titleTa_, lv_color_hex(ui::colors::kTextMuted),
-                                LV_PART_TEXTAREA_PLACEHOLDER);
-    if (group != nullptr) lv_group_add_obj(group, titleTa_);
 
     delNoteBtn_ = makeMiniPill(
         titleRow, "Del", 0x3B1A24U, 0xFF90ACU,
@@ -682,34 +735,234 @@ class NotesScreen final : public ui::IScreen {
         },
         this, group);
 
-    contentTa_ = lv_textarea_create(editBody_);
-    lv_textarea_set_one_line(contentTa_, false);
-    lv_textarea_set_max_length(contentTa_, kMaxNoteBytes);
-    lv_textarea_set_placeholder_text(contentTa_, "Type your offline note...");
+    contentTa_ = createStyledInput(editBody_, "Type your offline note...", kMaxNoteBytes, false, group);
     lv_obj_set_size(contentTa_, 300, 142);
-    lv_obj_set_style_radius(contentTa_, 10, 0);
-    lv_obj_set_style_bg_color(contentTa_, lv_color_hex(ui::colors::kGroup), 0);
-    lv_obj_set_style_bg_opa(contentTa_, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(contentTa_, 0, 0);
-    lv_obj_set_style_border_width(contentTa_, 1, LV_STATE_FOCUS_KEY);
-    lv_obj_set_style_border_color(contentTa_, lv_color_hex(ui::colors::kPrimary), LV_STATE_FOCUS_KEY);
-    lv_obj_set_style_pad_all(contentTa_, 8, 0);
-    lv_obj_set_style_text_font(contentTa_, ui::Theme::fontBody12(), 0);
-    lv_obj_set_style_text_color(contentTa_, lv_color_hex(ui::colors::kTextPrimary), 0);
-    lv_obj_set_style_text_color(contentTa_, lv_color_hex(ui::colors::kTextMuted),
-                                LV_PART_TEXTAREA_PLACEHOLDER);
-    if (group != nullptr) lv_group_add_obj(group, contentTa_);
 
-    showListMode();
+    // ---- 3. Secure Notes Vault List View ----
+    secListBody_ = lv_obj_create(root);
+    clearChrome(secListBody_);
+    lv_obj_set_size(secListBody_, ui::layout::kScreenW, 158);
+    lv_obj_set_scrollable(secListBody_, true);
+    lv_obj_set_scroll_dir(secListBody_, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(secListBody_, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_style_pad_left(secListBody_, 10, 0);
+    lv_obj_set_style_pad_right(secListBody_, 10, 0);
+    lv_obj_set_style_pad_top(secListBody_, 4, 0);
+    lv_obj_set_style_pad_bottom(secListBody_, 14, 0);
+    lv_obj_set_flex_flow(secListBody_, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(secListBody_, 6, 0);
+
+    secStatusLbl_ = lv_label_create(secListBody_);
+    lv_obj_set_width(secStatusLbl_, 300);
+    lv_obj_set_style_text_font(secStatusLbl_, ui::Theme::fontLabel10(), 0);
+    lv_obj_set_style_text_color(secStatusLbl_, lv_color_hex(ui::colors::kPrimary), 0);
+
+    secVaultCard_ = ui::createGroupedList(secListBody_, 300);
+
+    // ---- 4. Secure Note Compose View ----
+    secComposeBody_ = lv_obj_create(root);
+    clearChrome(secComposeBody_);
+    lv_obj_set_size(secComposeBody_, ui::layout::kScreenW, 186);
+    lv_obj_set_scrollable(secComposeBody_, true);
+    lv_obj_set_scroll_dir(secComposeBody_, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(secComposeBody_, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_style_pad_left(secComposeBody_, 10, 0);
+    lv_obj_set_style_pad_right(secComposeBody_, 10, 0);
+    lv_obj_set_style_pad_top(secComposeBody_, 4, 0);
+    lv_obj_set_style_pad_bottom(secComposeBody_, 12, 0);
+    lv_obj_set_flex_flow(secComposeBody_, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(secComposeBody_, 5, 0);
+
+    // Recipient + options pills
+    lv_obj_t* optRow = lv_obj_create(secComposeBody_);
+    clearChrome(optRow);
+    lv_obj_set_size(optRow, 300, 26);
+    lv_obj_set_flex_flow(optRow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(optRow, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(optRow, 5, 0);
+
+    secRecipBtn_ = makeMiniPill(
+        optRow, "To: Drop", ui::colors::kContainer, ui::colors::kOnContainer,
+        [](lv_event_t* e) {
+          static_cast<NotesScreen*>(lv_event_get_user_data(e))->cycleRecipient();
+        },
+        this, group);
+    lv_obj_set_flex_grow(secRecipBtn_, 1);
+
+    secBurnBtn_ = makeMiniPill(
+        optRow, "Burn:ON", 0x3B1A24U, 0xFF90ACU,
+        [](lv_event_t* e) {
+          static_cast<NotesScreen*>(lv_event_get_user_data(e))->toggleBurnOption();
+        },
+        this, group);
+
+    secTtlBtn_ = makeMiniPill(
+        optRow, "TTL:1h", ui::colors::kTile, ui::colors::kTextPrimary,
+        [](lv_event_t* e) {
+          static_cast<NotesScreen*>(lv_event_get_user_data(e))->cycleTtlOption();
+        },
+        this, group);
+
+    secTitleTa_ = createStyledInput(secComposeBody_, "Note title", 32, true, group);
+    lv_obj_set_size(secTitleTa_, 300, 26);
+
+    secPassTa_ = createStyledInput(secComposeBody_, "Passphrase (required for Drop)", 48, true, group);
+    lv_textarea_set_password_mode(secPassTa_, false);
+    lv_obj_set_size(secPassTa_, 300, 26);
+
+    secBodyTa_ =
+        createStyledInput(secComposeBody_, "Encrypted LoRa note text...", 1200, false, group);
+    lv_obj_set_size(secBodyTa_, 300, 82);
+
+    // ---- 5. Secure Note Unlock & Reader View ----
+    secReadBody_ = lv_obj_create(root);
+    clearChrome(secReadBody_);
+    lv_obj_set_size(secReadBody_, ui::layout::kScreenW, 186);
+    lv_obj_set_scrollable(secReadBody_, true);
+    lv_obj_set_scroll_dir(secReadBody_, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(secReadBody_, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_style_pad_left(secReadBody_, 10, 0);
+    lv_obj_set_style_pad_right(secReadBody_, 10, 0);
+    lv_obj_set_style_pad_top(secReadBody_, 4, 0);
+    lv_obj_set_style_pad_bottom(secReadBody_, 12, 0);
+    lv_obj_set_flex_flow(secReadBody_, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(secReadBody_, 6, 0);
+
+    secReadBanner_ = lv_obj_create(secReadBody_);
+    clearChrome(secReadBanner_);
+    lv_obj_set_size(secReadBanner_, 300, LV_SIZE_CONTENT);
+    lv_obj_set_style_radius(secReadBanner_, 9, 0);
+    lv_obj_set_style_bg_color(secReadBanner_, lv_color_hex(0x3B1A24U), 0);
+    lv_obj_set_style_bg_opa(secReadBanner_, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(secReadBanner_, 6, 0);
+    secReadBannerLbl_ = lv_label_create(secReadBanner_);
+    lv_obj_set_width(secReadBannerLbl_, 288);
+    lv_label_set_long_mode(secReadBannerLbl_, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(secReadBannerLbl_, ui::Theme::fontLabel10(), 0);
+    lv_obj_set_style_text_color(secReadBannerLbl_, lv_color_hex(0xFF90ACU), 0);
+
+    // Locked passphrase prompt box
+    secUnlockBox_ = lv_obj_create(secReadBody_);
+    clearChrome(secUnlockBox_);
+    lv_obj_set_size(secUnlockBox_, 300, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(secUnlockBox_, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(secUnlockBox_, 6, 0);
+
+    secUnlockHintLbl_ = lv_label_create(secUnlockBox_);
+    lv_obj_set_width(secUnlockHintLbl_, 300);
+    lv_label_set_long_mode(secUnlockHintLbl_, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(secUnlockHintLbl_, ui::Theme::fontSecondary11(), 0);
+    lv_obj_set_style_text_color(secUnlockHintLbl_, lv_color_hex(ui::colors::kTextSecondary), 0);
+
+    secUnlockTa_ = createStyledInput(secUnlockBox_, "Enter passphrase to decrypt...", 48, true, group);
+    lv_obj_set_size(secUnlockTa_, 300, 28);
+
+    lv_obj_t* unlockBtns = lv_obj_create(secUnlockBox_);
+    clearChrome(unlockBtns);
+    lv_obj_set_size(unlockBtns, 300, 26);
+    lv_obj_set_flex_flow(unlockBtns, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(unlockBtns, 8, 0);
+
+    makeMiniPill(
+        unlockBtns, "Unlock Note", ui::colors::kPrimary, ui::colors::kOnPrimary,
+        [](lv_event_t* e) {
+          static_cast<NotesScreen*>(lv_event_get_user_data(e))->tryUnlockCurrentSecureNote();
+        },
+        this, group);
+
+    makeMiniPill(
+        unlockBtns, "Wipe / Delete", 0x3B1A24U, 0xFF90ACU,
+        [](lv_event_t* e) {
+          static_cast<NotesScreen*>(lv_event_get_user_data(e))->burnCurrentSecureNote();
+        },
+        this, group);
+
+    // Decrypted plaintext view box
+    secPlainBox_ = lv_obj_create(secReadBody_);
+    clearChrome(secPlainBox_);
+    lv_obj_set_size(secPlainBox_, 300, LV_SIZE_CONTENT);
+    lv_obj_set_style_radius(secPlainBox_, 10, 0);
+    lv_obj_set_style_bg_color(secPlainBox_, lv_color_hex(ui::colors::kGroup), 0);
+    lv_obj_set_style_bg_opa(secPlainBox_, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(secPlainBox_, 9, 0);
+    lv_obj_set_flex_flow(secPlainBox_, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(secPlainBox_, 4, 0);
+
+    secPlainTitleLbl_ = lv_label_create(secPlainBox_);
+    lv_obj_set_width(secPlainTitleLbl_, 282);
+    lv_label_set_long_mode(secPlainTitleLbl_, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(secPlainTitleLbl_, ui::Theme::fontTitle15(), 0);
+    lv_obj_set_style_text_color(secPlainTitleLbl_, lv_color_hex(ui::colors::kTextPrimary), 0);
+
+    secPlainMetaLbl_ = lv_label_create(secPlainBox_);
+    lv_obj_set_width(secPlainMetaLbl_, 282);
+    lv_label_set_long_mode(secPlainMetaLbl_, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(secPlainMetaLbl_, ui::Theme::fontLabel10(), 0);
+    lv_obj_set_style_text_color(secPlainMetaLbl_, lv_color_hex(ui::colors::kPrimary), 0);
+
+    secPlainTextLbl_ = lv_label_create(secPlainBox_);
+    lv_obj_set_width(secPlainTextLbl_, 282);
+    lv_label_set_long_mode(secPlainTextLbl_, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(secPlainTextLbl_, ui::Theme::fontBody12(), 0);
+    lv_obj_set_style_text_color(secPlainTextLbl_, lv_color_hex(ui::colors::kTextPrimary), 0);
+
+    lv_obj_t* readActRow = lv_obj_create(secPlainBox_);
+    clearChrome(readActRow);
+    lv_obj_set_size(readActRow, 282, 26);
+    lv_obj_set_style_pad_top(readActRow, 4, 0);
+    lv_obj_set_flex_flow(readActRow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(readActRow, 8, 0);
+
+    secReadCloseBtn_ = makeMiniPill(
+        readActRow, "Close & Burn", 0x3B1A24U, 0xFF90ACU,
+        [](lv_event_t* e) {
+          static_cast<NotesScreen*>(lv_event_get_user_data(e))->leaveSecureReader(true);
+        },
+        this, group);
+
+    secReadDelBtn_ = makeMiniPill(
+        readActRow, "Delete", 0x3B1A24U, 0xFF90ACU,
+        [](lv_event_t* e) {
+          static_cast<NotesScreen*>(lv_event_get_user_data(e))->burnCurrentSecureNote();
+        },
+        this, group);
+
+    if (gNotesSec != nullptr && gNotesSec->unreadCount() > 0) {
+      showSecureList();
+    } else {
+      showLocalList();
+    }
   }
 
   void onShow(ui::ScreenManager&) override {
-    if (!editing_) {
-      showListMode();
+    updateTabBadges();
+    if (mode_ == ViewMode::LocalList) {
+      scanAndRenderList();
+    } else if (mode_ == ViewMode::SecureList) {
+      renderSecureList();
+    }
+  }
+
+  void onHide(ui::ScreenManager&) override {
+    if (mode_ == ViewMode::SecureReader) {
+      finalizeBurnIfNeeded(false);
+    }
+  }
+
+  void onTick(uint32_t, ui::ScreenManager&) override {
+    if (gNotesSec == nullptr) return;
+    const uint32_t rev = gNotesSec->revision();
+    if (rev != lastSecRev_) {
+      lastSecRev_ = rev;
+      updateTabBadges();
+      if (mode_ == ViewMode::SecureList) {
+        renderSecureList();
+      }
     }
   }
 
   void onDestroy() override {
+    finalizeBurnIfNeeded(false);
     if (textBuf_ != nullptr) {
       heap_caps_free(textBuf_);
       textBuf_ = nullptr;
@@ -717,14 +970,124 @@ class NotesScreen final : public ui::IScreen {
   }
 
   bool onShortcutKey(char ch, ui::ScreenManager&) override {
-    if (!editing_ && (ch == 'n' || ch == 'N')) {
+    if (mode_ == ViewMode::LocalList && (ch == 'n' || ch == 'N')) {
       openNewNote();
+      return true;
+    }
+    if (mode_ == ViewMode::SecureList && (ch == 'n' || ch == 'N')) {
+      openSecureCompose("", "");
       return true;
     }
     return false;
   }
 
  private:
+  static lv_obj_t* createStyledInput(lv_obj_t* parent,
+                                     const char* placeholder,
+                                     uint32_t maxLen,
+                                     bool oneLine,
+                                     lv_group_t* group) {
+    lv_obj_t* ta = lv_textarea_create(parent);
+    lv_textarea_set_one_line(ta, oneLine);
+    lv_textarea_set_max_length(ta, maxLen);
+    lv_textarea_set_placeholder_text(ta, placeholder);
+    lv_obj_set_style_radius(ta, 8, 0);
+    lv_obj_set_style_bg_color(ta, lv_color_hex(ui::colors::kGroup), 0);
+    lv_obj_set_style_bg_opa(ta, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(ta, 0, 0);
+    lv_obj_set_style_border_width(ta, 1, LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_border_color(ta, lv_color_hex(ui::colors::kPrimary), LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_pad_left(ta, 8, 0);
+    lv_obj_set_style_pad_right(ta, 8, 0);
+    lv_obj_set_style_pad_top(ta, oneLine ? 5 : 7, 0);
+    lv_obj_set_style_pad_bottom(ta, oneLine ? 4 : 7, 0);
+    lv_obj_set_style_text_font(ta, ui::Theme::fontBody12(), 0);
+    lv_obj_set_style_text_color(ta, lv_color_hex(ui::colors::kTextPrimary), 0);
+    lv_obj_set_style_text_color(ta, lv_color_hex(ui::colors::kTextMuted),
+                                LV_PART_TEXTAREA_PLACEHOLDER);
+    if (group != nullptr) lv_group_add_obj(group, ta);
+    return ta;
+  }
+
+  static void onHeaderBack(void* ctx) {
+    auto* self = static_cast<NotesScreen*>(ctx);
+    if (self == nullptr) return;
+    if (self->mode_ == ViewMode::LocalList || self->mode_ == ViewMode::SecureList) {
+      if (self->mgr_ != nullptr) self->mgr_->pop();
+    } else {
+      self->handleInnerBack();
+    }
+  }
+
+  void handleInnerBack() {
+    if (mode_ == ViewMode::LocalEditor) {
+      showLocalList();
+    } else if (mode_ == ViewMode::SecureCompose) {
+      showSecureList();
+    } else if (mode_ == ViewMode::SecureReader) {
+      leaveSecureReader(true);
+    }
+  }
+
+  void applyModeVisibility(ViewMode m) {
+    mode_ = m;
+    const bool inList = (m == ViewMode::LocalList || m == ViewMode::SecureList);
+    lv_obj_set_hidden(tabBar_, !inList);
+    lv_obj_set_hidden(listBody_, m != ViewMode::LocalList);
+    lv_obj_set_hidden(editBody_, m != ViewMode::LocalEditor);
+    lv_obj_set_hidden(secListBody_, m != ViewMode::SecureList);
+    lv_obj_set_hidden(secComposeBody_, m != ViewMode::SecureCompose);
+    lv_obj_set_hidden(secReadBody_, m != ViewMode::SecureReader);
+
+    lv_obj_set_hidden(newBtn_, m != ViewMode::LocalList);
+    lv_obj_set_hidden(secNewBtn_, m != ViewMode::SecureList || gNotesSec == nullptr);
+    lv_obj_set_hidden(sendLocalBtn_, m != ViewMode::LocalEditor || gNotesSec == nullptr);
+    lv_obj_set_hidden(saveBtn_, m != ViewMode::LocalEditor);
+    lv_obj_set_hidden(secSendBtn_, m != ViewMode::SecureCompose);
+    lv_obj_set_hidden(listBackBtn_, inList);
+
+    // Highlight active tab pill
+    if (tabLocalBtn_ != nullptr && tabSecureBtn_ != nullptr) {
+      const bool locAct = (m == ViewMode::LocalList);
+      lv_obj_set_style_bg_color(
+          tabLocalBtn_, lv_color_hex(locAct ? ui::colors::kPrimary : ui::colors::kTile), 0);
+      lv_obj_t* l1 = lv_obj_get_child(tabLocalBtn_, 0);
+      if (l1 != nullptr) {
+        lv_obj_set_style_text_color(
+            l1, lv_color_hex(locAct ? ui::colors::kOnPrimary : ui::colors::kTextSecondary), 0);
+      }
+      lv_obj_set_style_bg_color(
+          tabSecureBtn_, lv_color_hex(!locAct ? ui::colors::kPrimary : ui::colors::kTile), 0);
+      lv_obj_t* l2 = lv_obj_get_child(tabSecureBtn_, 0);
+      if (l2 != nullptr) {
+        lv_obj_set_style_text_color(
+            l2, lv_color_hex(!locAct ? ui::colors::kOnPrimary : ui::colors::kTextSecondary), 0);
+      }
+    }
+    updateTabBadges();
+  }
+
+  void updateTabBadges() {
+    if (tabSecureBtn_ == nullptr) return;
+    lv_obj_t* lbl = lv_obj_get_child(tabSecureBtn_, 0);
+    if (lbl == nullptr) return;
+    if (gNotesSec == nullptr) {
+      lv_label_set_text(lbl, "Secure LoRa");
+      return;
+    }
+    const uint16_t unread = gNotesSec->unreadCount();
+    const size_t total = gNotesSec->count();
+    char buf[28];
+    if (unread > 0) {
+      snprintf(buf, sizeof(buf), "Secure (%u new)", static_cast<unsigned>(unread));
+    } else if (total > 0) {
+      snprintf(buf, sizeof(buf), "Secure (%u)", static_cast<unsigned>(total));
+    } else {
+      snprintf(buf, sizeof(buf), "Secure LoRa");
+    }
+    lv_label_set_text(lbl, buf);
+  }
+
   void ensureNotesDir() {
     if (mgr_ == nullptr) return;
     if (useSd_) {
@@ -737,30 +1100,401 @@ class NotesScreen final : public ui::IScreen {
     }
   }
 
-  void showListMode() {
-    editing_ = false;
+  void showLocalList() {
     delConfirm_ = false;
-    lv_obj_set_hidden(listBody_, false);
-    lv_obj_set_hidden(editBody_, true);
-    lv_obj_set_hidden(newBtn_, false);
-    lv_obj_set_hidden(saveBtn_, true);
-    lv_obj_set_hidden(listBackBtn_, true);
+    applyModeVisibility(ViewMode::LocalList);
     scanAndRenderList();
   }
 
   void showEditorMode() {
-    editing_ = true;
     delConfirm_ = false;
-    lv_obj_set_hidden(listBody_, true);
-    lv_obj_set_hidden(editBody_, false);
-    lv_obj_set_hidden(newBtn_, true);
-    lv_obj_set_hidden(saveBtn_, false);
-    lv_obj_set_hidden(listBackBtn_, false);
+    applyModeVisibility(ViewMode::LocalEditor);
     lv_obj_set_hidden(delNoteBtn_, activeFilename_[0] == '\0');
     if (delNoteBtn_ != nullptr) {
       lv_obj_t* lbl = lv_obj_get_child(delNoteBtn_, 0);
       if (lbl != nullptr) lv_label_set_text(lbl, "Del");
     }
+  }
+
+  void showSecureList() {
+    applyModeVisibility(ViewMode::SecureList);
+    renderSecureList();
+  }
+
+  void rebuildRecipients() {
+    recipCount_ = 0;
+    {
+      auto& r = recips_[recipCount_++];
+      r.isDrop = true;
+      snprintf(r.label, sizeof(r.label), "Sealed Drop");
+    }
+    {
+      auto& r = recips_[recipCount_++];
+      r.isSelf = true;
+      snprintf(r.label, sizeof(r.label), "Self (Test)");
+    }
+    if (gNotesMesh != nullptr) {
+      const size_t n = gNotesMesh->peerCount();
+      for (size_t i = 0; i < n && recipCount_ < kMaxRecipients; ++i) {
+        const auto* p = gNotesMesh->peerAt(i);
+        if (p == nullptr || !p->hasPubKey) continue;
+        auto& r = recips_[recipCount_++];
+        r.proto = p->protocol;
+        r.nodeId = p->nodeId;
+        const char* nm = p->longName[0] ? p->longName : p->shortName;
+        snprintf(r.label, sizeof(r.label), "%.18s [%s]", nm[0] ? nm : "Peer",
+                 p->protocol == core::MeshProtocol::MeshCore ? "MC" : "MT");
+      }
+    }
+    if (recipIdx_ >= recipCount_) recipIdx_ = 0;
+  }
+
+  void syncComposeOptionLabels() {
+    if (secRecipBtn_ != nullptr && recipIdx_ < recipCount_) {
+      lv_obj_t* lbl = lv_obj_get_child(secRecipBtn_, 0);
+      char buf[34];
+      snprintf(buf, sizeof(buf), "To: %.24s", recips_[recipIdx_].label);
+      if (lbl != nullptr) lv_label_set_text(lbl, buf);
+      if (secPassTa_ != nullptr) {
+        lv_textarea_set_placeholder_text(
+            secPassTa_, recips_[recipIdx_].isDrop ? "Passphrase (required for Drop)"
+                                                  : "Optional extra PIN / passphrase");
+      }
+    }
+    if (secBurnBtn_ != nullptr) {
+      lv_obj_set_style_bg_color(
+          secBurnBtn_, lv_color_hex(composeBurn_ ? 0x3B1A24U : ui::colors::kTile), 0);
+      lv_obj_t* lbl = lv_obj_get_child(secBurnBtn_, 0);
+      if (lbl != nullptr) {
+        lv_label_set_text(lbl, composeBurn_ ? "Burn:ON" : "Burn:OFF");
+        lv_obj_set_style_text_color(
+            lbl, lv_color_hex(composeBurn_ ? 0xFF90ACU : ui::colors::kTextSecondary), 0);
+      }
+    }
+    if (secTtlBtn_ != nullptr) {
+      static constexpr const char* kTtlLbls[4] = {"TTL:5m", "TTL:1h", "TTL:24h", "TTL:Off"};
+      lv_obj_t* lbl = lv_obj_get_child(secTtlBtn_, 0);
+      if (lbl != nullptr) lv_label_set_text(lbl, kTtlLbls[composeTtlIdx_ & 3U]);
+    }
+  }
+
+  void cycleRecipient() {
+    if (recipCount_ == 0) return;
+    recipIdx_ = (recipIdx_ + 1U) % recipCount_;
+    syncComposeOptionLabels();
+  }
+
+  void toggleBurnOption() {
+    composeBurn_ = !composeBurn_;
+    syncComposeOptionLabels();
+  }
+
+  void cycleTtlOption() {
+    composeTtlIdx_ = (composeTtlIdx_ + 1U) % 4U;
+    syncComposeOptionLabels();
+  }
+
+  void openSecureCompose(const char* initTitle, const char* initBody) {
+    rebuildRecipients();
+    composeBurn_ = true;
+    composeTtlIdx_ = 1U;  // 1h default
+    lv_textarea_set_text(secTitleTa_, (initTitle && initTitle[0]) ? initTitle : "");
+    lv_textarea_set_text(secPassTa_, "");
+    lv_textarea_set_text(secBodyTa_, (initBody && initBody[0]) ? initBody : "");
+    syncComposeOptionLabels();
+    applyModeVisibility(ViewMode::SecureCompose);
+    if (group_ != nullptr) lv_group_focus_obj(secBodyTa_);
+  }
+
+  void submitSecureSend() {
+    if (gNotesSec == nullptr || mgr_ == nullptr || recipIdx_ >= recipCount_) return;
+    const char* body = lv_textarea_get_text(secBodyTa_);
+    if (body == nullptr || body[0] == '\0') {
+      mgr_->showToast("Enter note text first", ui::ToastTone::Warn, 1800);
+      return;
+    }
+    const auto& r = recips_[recipIdx_];
+    const char* pass = lv_textarea_get_text(secPassTa_);
+    if (r.isDrop && (pass == nullptr || pass[0] == '\0')) {
+      mgr_->showToast("Sealed Drop needs a passphrase", ui::ToastTone::Warn, 2000);
+      if (group_ != nullptr) lv_group_focus_obj(secPassTa_);
+      return;
+    }
+
+    static constexpr uint32_t kTtlVals[4] = {300U, 3600U, 86400U, 0U};
+    mesh::SecureSendRequest req{};
+    req.mode = r.isDrop ? core::secnote::KeyMode::SealedDrop : core::secnote::KeyMode::PeerE2EE;
+    req.selfTest = r.isSelf;
+    req.peerProtocol = r.proto;
+    req.peerNodeId = r.nodeId;
+    req.peerLabel = r.label;
+    req.title = lv_textarea_get_text(secTitleTa_);
+    req.body = body;
+    req.passphrase = pass;
+    req.ttlSec = kTtlVals[composeTtlIdx_ & 3U];
+    req.burnAfterRead = composeBurn_;
+    req.transmitOverLora = !r.isSelf;
+
+    uint32_t noteId = 0;
+    const auto err = gNotesSec->sendNote(req, &noteId);
+    // Clear sensitive inputs immediately after sealing!
+    lv_textarea_set_text(secPassTa_, "");
+    if (err == core::Error::Ok) {
+      lv_textarea_set_text(secBodyTa_, "");
+      lv_textarea_set_text(secTitleTa_, "");
+      char msg[56];
+      snprintf(msg, sizeof(msg), r.isSelf ? "Sealed self-test #%04X" : "Encrypting & sending #%04X",
+               static_cast<unsigned>(noteId & 0xFFFFU));
+      mgr_->showToast(msg, ui::ToastTone::Success, 2200);
+      showSecureList();
+    } else if (err == core::Error::BusBusy) {
+      mgr_->showToast("LoRa transfer already in progress", ui::ToastTone::Warn, 2000);
+    } else if (err == core::Error::Unsupported) {
+      mgr_->showToast("Listen-Only mode blocks TX", ui::ToastTone::Warn, 2000);
+    } else {
+      mgr_->showToast("Could not encrypt/send note", ui::ToastTone::Alert, 2000);
+    }
+  }
+
+  void renderSecureList() {
+    if (gNotesSec == nullptr) return;
+    lastSecRev_ = gNotesSec->revision();
+    updateTabBadges();
+
+    const auto tx = gNotesSec->txProgress();
+    const auto rx = gNotesSec->rxProgress();
+    char sbuf[84];
+    if (tx.active) {
+      snprintf(sbuf, sizeof(sbuf), "TX #%04X · %u/%u chunks (%s)...",
+               static_cast<unsigned>(tx.noteId & 0xFFFFU), static_cast<unsigned>(tx.sentChunks),
+               static_cast<unsigned>(tx.totalChunks), mesh::secureTransportTag(tx.transport));
+    } else if (rx.active) {
+      snprintf(sbuf, sizeof(sbuf), "RX #%04X · %u/%u chunks (%s)...",
+               static_cast<unsigned>(rx.noteId & 0xFFFFU), static_cast<unsigned>(rx.receivedChunks),
+               static_cast<unsigned>(rx.totalChunks), mesh::secureTransportTag(rx.transport));
+    } else {
+      snprintf(sbuf, sizeof(sbuf), "LoRa Vault · %s active · %u stored",
+               mesh::secureTransportName(gNotesSec->activeTransport()),
+               static_cast<unsigned>(gNotesSec->count()));
+    }
+    lv_label_set_text(secStatusLbl_, sbuf);
+
+    lv_obj_clean(secVaultCard_);
+    const size_t n = gNotesSec->count();
+    if (n == 0) {
+      lv_obj_t* row = lv_obj_create(secVaultCard_);
+      clearChrome(row);
+      lv_obj_set_size(row, LV_PCT(100), 54);
+      lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+      lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+      lv_obj_t* lbl = lv_label_create(row);
+      lv_label_set_text(lbl, "No secure notes yet · Tap + Drop to send");
+      lv_obj_set_style_text_font(lbl, ui::Theme::fontSecondary11(), 0);
+      lv_obj_set_style_text_color(lbl, lv_color_hex(ui::colors::kTextSecondary), 0);
+      return;
+    }
+
+    const uint32_t nowMs = millis();
+    for (size_t i = 0; i < n; ++i) {
+      const auto* e = gNotesSec->entryAt(i);
+      if (e == nullptr) continue;
+
+      char titleBuf[36]{};
+      if (e->outgoing) {
+        snprintf(titleBuf, sizeof(titleBuf), "To: %.24s",
+                 e->peerLabel[0] ? e->peerLabel : "Peer");
+      } else {
+        snprintf(titleBuf, sizeof(titleBuf), "%s%s", e->unread ? "* " : "",
+                 e->isSealedDrop() ? "Sealed Drop" : "Encrypted Note");
+      }
+
+      char subBuf[56]{};
+      char ttlTag[14]{};
+      if (e->ttlSec > 0) {
+        const uint32_t rem = gNotesSec->remainingTtlSec(*e, nowMs);
+        if (rem >= 3600U) {
+          snprintf(ttlTag, sizeof(ttlTag), " %luh", static_cast<unsigned long>((rem + 3599U) / 3600U));
+        } else {
+          snprintf(ttlTag, sizeof(ttlTag), " %lum", static_cast<unsigned long>((rem + 59U) / 60U));
+        }
+      }
+
+      if (e->outgoing) {
+        const char* st = (e->txState == mesh::SecureTxState::Delivered)
+                             ? "Delivered"
+                             : ((e->txState == mesh::SecureTxState::Sending) ? "Sending" : "Sent");
+        snprintf(subBuf, sizeof(subBuf), "%s · %uch · %s%s%s", st,
+                 static_cast<unsigned>(e->totalChunks), mesh::secureTransportTag(e->transport),
+                 e->isBurnAfterRead() ? " · Burn" : "", ttlTag);
+      } else {
+        snprintf(subBuf, sizeof(subBuf), "%s%s%s · %s",
+                 e->isBurnAfterRead() ? "Burn" : "Vault",
+                 e->needsPassphrase() ? " · PIN" : "", ttlTag,
+                 mesh::secureTransportTag(e->transport));
+      }
+
+      char idTag[10];
+      snprintf(idTag, sizeof(idTag), "#%04X", static_cast<unsigned>(e->noteId & 0xFFFFU));
+
+      ui::ListRowSpec spec{};
+      spec.title = titleBuf;
+      spec.subtitle = subBuf;
+      spec.value = idTag;
+      spec.monoValue = true;
+      spec.icon = &lily_icon_note;
+      spec.hue = e->isBurnAfterRead() ? ui::colors::kHueRadio : ui::colors::kHueMessages;
+      spec.rightKind = ui::RowRightKind::ValueChevron;
+      spec.showTopDivider = (i > 0);
+      const auto parts = ui::addListRow(secVaultCard_, spec, group_);
+      lv_obj_set_user_data(parts.row, reinterpret_cast<void*>(static_cast<uintptr_t>(e->noteId)));
+      lv_obj_add_event_cb(
+          parts.row,
+          [](lv_event_t* ev) {
+            auto* self = static_cast<NotesScreen*>(lv_event_get_user_data(ev));
+            lv_obj_t* r = static_cast<lv_obj_t*>(lv_event_get_current_target(ev));
+            const uint32_t nid =
+                static_cast<uint32_t>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(r)));
+            if (self != nullptr && nid != 0) self->openSecureReader(nid);
+          },
+          LV_EVENT_CLICKED, this);
+    }
+  }
+
+  void openSecureReader(uint32_t noteId) {
+    if (gNotesSec == nullptr || mgr_ == nullptr) return;
+    const auto* e = gNotesSec->findById(noteId);
+    if (e == nullptr) {
+      mgr_->showToast("Note expired or burned", ui::ToastTone::Warn, 1800);
+      showSecureList();
+      return;
+    }
+
+    readerNoteId_ = noteId;
+    readerUnlocked_ = false;
+    readerBurnOnClose_ = false;
+    gNotesSec->clearOpenScratch();
+    lv_textarea_set_text(secUnlockTa_, "");
+    applyModeVisibility(ViewMode::SecureReader);
+
+    if (e->outgoing && !e->isSealedDrop()) {
+      // Forward-secret outgoing PeerE2EE notes cannot be decrypted by sender (ephemeral key wiped)
+      lv_obj_set_hidden(secReadBanner_, false);
+      lv_label_set_text(secReadBannerLbl_, "Forward-secret sent note (ephemeral key wiped)");
+      lv_obj_set_hidden(secUnlockBox_, true);
+      lv_obj_set_hidden(secPlainBox_, false);
+      char tbuf[40];
+      snprintf(tbuf, sizeof(tbuf), "Sent to %.24s", e->peerLabel[0] ? e->peerLabel : "Peer");
+      lv_label_set_text(secPlainTitleLbl_, tbuf);
+      char mbuf[80];
+      snprintf(mbuf, sizeof(mbuf), "ID #%08lX · %s · %u chunks · %s",
+               static_cast<unsigned long>(e->noteId), mesh::secureTransportName(e->transport),
+               static_cast<unsigned>(e->totalChunks),
+               e->txState == mesh::SecureTxState::Delivered ? "Delivered" : "Transmitted");
+      lv_label_set_text(secPlainMetaLbl_, mbuf);
+      lv_label_set_text(
+          secPlainTextLbl_,
+          "Encrypted with a one-time X25519 key for the recipient. Plaintext is not stored on this device.");
+      lv_obj_set_hidden(secReadCloseBtn_, true);
+      lv_obj_set_hidden(secReadDelBtn_, false);
+      return;
+    }
+
+    if (e->needsPassphrase()) {
+      lv_obj_set_hidden(secReadBanner_, !e->isBurnAfterRead());
+      if (e->isBurnAfterRead()) {
+        lv_label_set_text(secReadBannerLbl_, "BURN-AFTER-READ · Wipes permanently after closing");
+      }
+      char hbuf[80];
+      snprintf(hbuf, sizeof(hbuf), "%s #%04X · Enter passphrase to unlock",
+               e->isSealedDrop() ? "Sealed Drop" : "Locked Note",
+               static_cast<unsigned>(e->noteId & 0xFFFFU));
+      lv_label_set_text(secUnlockHintLbl_, hbuf);
+      lv_obj_set_hidden(secUnlockBox_, false);
+      lv_obj_set_hidden(secPlainBox_, true);
+      if (group_ != nullptr) lv_group_focus_obj(secUnlockTa_);
+    } else {
+      // Auto-decrypt using our device X25519/Ed25519 identity key!
+      tryUnlockCurrentSecureNote();
+    }
+  }
+
+  void tryUnlockCurrentSecureNote() {
+    if (gNotesSec == nullptr || mgr_ == nullptr || readerNoteId_ == 0) return;
+    const auto* e = gNotesSec->findById(readerNoteId_);
+    if (e == nullptr) {
+      mgr_->showToast("Note expired", ui::ToastTone::Warn, 1800);
+      showSecureList();
+      return;
+    }
+    const char* pass = lv_textarea_get_text(secUnlockTa_);
+    auto& opened = gNotesSec->openScratch();
+    const auto err = gNotesSec->openNote(readerNoteId_, pass, opened, false);
+    lv_textarea_set_text(secUnlockTa_, "");
+    if (err != core::Error::Ok) {
+      mgr_->showToast("Wrong passphrase or tampered note", ui::ToastTone::Alert, 2200);
+      return;
+    }
+
+    readerUnlocked_ = true;
+    readerBurnOnClose_ = opened.header.isBurnAfterRead();
+
+    lv_obj_set_hidden(secUnlockBox_, true);
+    lv_obj_set_hidden(secPlainBox_, false);
+    lv_obj_set_hidden(secReadBanner_, !readerBurnOnClose_);
+    if (readerBurnOnClose_) {
+      lv_label_set_text(secReadBannerLbl_,
+                        "BURN-AFTER-READ · Plaintext in RAM only, wipes on close");
+    }
+
+    lv_label_set_text(secPlainTitleLbl_, opened.title[0] ? opened.title : "Secure Note");
+    char mbuf[88];
+    snprintf(mbuf, sizeof(mbuf), "%s%s · %s",
+             opened.signatureValid ? "Verified · " : (opened.signaturePresent ? "Bad Sig · " : ""),
+             opened.senderName[0] ? opened.senderName : "Anonymous",
+             mesh::secureTransportName(e->transport));
+    lv_label_set_text(secPlainMetaLbl_, mbuf);
+    lv_label_set_text(secPlainTextLbl_, opened.body);
+
+    lv_obj_set_hidden(secReadCloseBtn_, !readerBurnOnClose_);
+    lv_obj_set_hidden(secReadDelBtn_, readerBurnOnClose_);
+  }
+
+  void finalizeBurnIfNeeded(bool showToast) {
+    if (gNotesSec == nullptr) return;
+    gNotesSec->clearOpenScratch();
+    if (secPlainTextLbl_ != nullptr) lv_label_set_text(secPlainTextLbl_, "");
+    if (secPlainTitleLbl_ != nullptr) lv_label_set_text(secPlainTitleLbl_, "");
+    if (readerUnlocked_ && readerBurnOnClose_ && readerNoteId_ != 0) {
+      const uint32_t bid = readerNoteId_;
+      readerUnlocked_ = false;
+      readerBurnOnClose_ = false;
+      readerNoteId_ = 0;
+      gNotesSec->burnNote(bid);
+      if (showToast && mgr_ != nullptr) {
+        mgr_->showToast("Note burned & wiped", ui::ToastTone::Info, 1800);
+      }
+    } else {
+      readerUnlocked_ = false;
+      readerBurnOnClose_ = false;
+      readerNoteId_ = 0;
+    }
+  }
+
+  void leaveSecureReader(bool showToast) {
+    finalizeBurnIfNeeded(showToast);
+    showSecureList();
+  }
+
+  void burnCurrentSecureNote() {
+    if (gNotesSec == nullptr || readerNoteId_ == 0) return;
+    const uint32_t nid = readerNoteId_;
+    readerUnlocked_ = false;
+    readerBurnOnClose_ = false;
+    readerNoteId_ = 0;
+    gNotesSec->burnNote(nid);
+    if (secPlainTextLbl_ != nullptr) lv_label_set_text(secPlainTextLbl_, "");
+    if (mgr_ != nullptr) mgr_->showToast("Secure note wiped", ui::ToastTone::Info, 1600);
+    showSecureList();
   }
 
   void openNewNote() {
@@ -888,7 +1622,7 @@ class NotesScreen final : public ui::IScreen {
     if (ok) {
       activeFilename_[0] = '\0';
       mgr_->showToast("Note deleted", ui::ToastTone::Info, 1500);
-      showListMode();
+      showLocalList();
     } else {
       mgr_->showToast("Delete failed", ui::ToastTone::Alert, 1800);
     }
@@ -980,8 +1714,15 @@ class NotesScreen final : public ui::IScreen {
   ui::ScreenManager* mgr_ = nullptr;
   lv_group_t* group_ = nullptr;
   lv_obj_t* newBtn_ = nullptr;
+  lv_obj_t* secNewBtn_ = nullptr;
+  lv_obj_t* sendLocalBtn_ = nullptr;
   lv_obj_t* saveBtn_ = nullptr;
+  lv_obj_t* secSendBtn_ = nullptr;
   lv_obj_t* listBackBtn_ = nullptr;
+  lv_obj_t* tabBar_ = nullptr;
+  lv_obj_t* tabLocalBtn_ = nullptr;
+  lv_obj_t* tabSecureBtn_ = nullptr;
+
   lv_obj_t* listBody_ = nullptr;
   lv_obj_t* locLbl_ = nullptr;
   lv_obj_t* notesCard_ = nullptr;
@@ -990,19 +1731,59 @@ class NotesScreen final : public ui::IScreen {
   lv_obj_t* contentTa_ = nullptr;
   lv_obj_t* delNoteBtn_ = nullptr;
 
+  lv_obj_t* secListBody_ = nullptr;
+  lv_obj_t* secStatusLbl_ = nullptr;
+  lv_obj_t* secVaultCard_ = nullptr;
+
+  lv_obj_t* secComposeBody_ = nullptr;
+  lv_obj_t* secRecipBtn_ = nullptr;
+  lv_obj_t* secBurnBtn_ = nullptr;
+  lv_obj_t* secTtlBtn_ = nullptr;
+  lv_obj_t* secTitleTa_ = nullptr;
+  lv_obj_t* secPassTa_ = nullptr;
+  lv_obj_t* secBodyTa_ = nullptr;
+
+  lv_obj_t* secReadBody_ = nullptr;
+  lv_obj_t* secReadBanner_ = nullptr;
+  lv_obj_t* secReadBannerLbl_ = nullptr;
+  lv_obj_t* secUnlockBox_ = nullptr;
+  lv_obj_t* secUnlockHintLbl_ = nullptr;
+  lv_obj_t* secUnlockTa_ = nullptr;
+  lv_obj_t* secPlainBox_ = nullptr;
+  lv_obj_t* secPlainTitleLbl_ = nullptr;
+  lv_obj_t* secPlainMetaLbl_ = nullptr;
+  lv_obj_t* secPlainTextLbl_ = nullptr;
+  lv_obj_t* secReadCloseBtn_ = nullptr;
+  lv_obj_t* secReadDelBtn_ = nullptr;
+
   NoteEntry notes_[kMaxNotes]{};
   size_t noteCount_ = 0;
+  RecipOption recips_[kMaxRecipients]{};
+  size_t recipCount_ = 0;
+  size_t recipIdx_ = 0;
+  bool composeBurn_ = true;
+  uint8_t composeTtlIdx_ = 1U;
+  uint32_t readerNoteId_ = 0;
+  bool readerUnlocked_ = false;
+  bool readerBurnOnClose_ = false;
+  uint32_t lastSecRev_ = 0;
+
   char* textBuf_ = nullptr;
   char activeFilename_[36]{};
   bool useSd_ = true;
-  bool editing_ = false;
+  ViewMode mode_ = ViewMode::LocalList;
   bool delConfirm_ = false;
 };
 
 }  // namespace
 
-void registerFilesAndNotesScreens(ui::ScreenManager& mgr, audio::AudioService& audio) {
+void registerFilesAndNotesScreens(ui::ScreenManager& mgr,
+                                  audio::AudioService& audio,
+                                  mesh::MeshService* mesh,
+                                  mesh::SecureNoteService* secNotes) {
   gFilesAudio = &audio;
+  gNotesMesh = mesh;
+  gNotesSec = secNotes;
   mgr.registerScreen(core::ScreenId::FilesApp,
                      []() -> ui::IScreen* { return new FilesScreen(); });
   mgr.registerScreen(core::ScreenId::NotesApp,

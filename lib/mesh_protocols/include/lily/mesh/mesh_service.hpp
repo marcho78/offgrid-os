@@ -13,6 +13,14 @@ namespace lily::mesh {
 
 using PositionProviderFn = bool (*)(core::PositionSample& out, void* ctx);
 using MeshMessageCallback = void (*)(const core::MeshMessage& msg, void* ctx);
+using MeshRawDataCallback = void (*)(core::MeshProtocol proto,
+                                     uint32_t fromNode,
+                                     const uint8_t* data,
+                                     size_t len,
+                                     float rssiDbm,
+                                     float snrDb,
+                                     uint8_t hops,
+                                     void* ctx);
 
 struct MeshIdentity {
   static constexpr uint16_t kVersion = 1;
@@ -69,6 +77,13 @@ class MeshService {
     msgCb_ = cb;
     msgCtx_ = ctx;
   }
+
+  void setRawDataCallback(MeshRawDataCallback cb, void* ctx) {
+    rawDataCb_ = cb;
+    rawDataCtx_ = ctx;
+  }
+
+  uint32_t nextExternalPacketId() { return nextPacketId(); }
 
   // Identity & node naming
   const MeshIdentity& identity() const { return id_; }
@@ -191,6 +206,8 @@ class MeshService {
   void* posCtx_ = nullptr;
   MeshMessageCallback msgCb_ = nullptr;
   void* msgCtx_ = nullptr;
+  MeshRawDataCallback rawDataCb_ = nullptr;
+  void* rawDataCtx_ = nullptr;
 
   // Scratch buffers kept off loopTask stack
   uint8_t txWire_[255]{};

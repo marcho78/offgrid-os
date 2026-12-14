@@ -282,6 +282,12 @@ void WebConsoleServer::registerRoutes() {
   server_.on("/api/v1/ota/rollback", HTTP_POST, [this]() { handleOtaRollback(); });
   server_.on("/api/v1/ota/confirm", HTTP_POST, [this]() { handleOtaConfirm(); });
 
+  server_.on("/api/v1/secnotes/list", HTTP_GET, [this]() { handleSecNoteList(); });
+  server_.on("/api/v1/secnotes/send", HTTP_POST, [this]() { handleSecNoteSend(); });
+  server_.on("/api/v1/secnotes/open", HTTP_POST, [this]() { handleSecNoteOpen(); });
+  server_.on("/api/v1/secnotes/burn", HTTP_POST, [this]() { handleSecNoteBurn(); });
+  server_.on("/api/v1/secnotes/import", HTTP_POST, [this]() { handleSecNoteImport(); });
+
   server_.onNotFound([this]() {
     if (server_.uri().startsWith("/api/")) {
       sendErrJson(404, "NOT_FOUND", "Unknown API route");
@@ -361,6 +367,9 @@ void WebConsoleServer::tick(uint32_t nowMs) {
     pendingReboot_ = false;
     if (mesh_ != nullptr) {
       mesh_->flushPersistence();
+    }
+    if (hooks_.secNotes != nullptr) {
+      hooks_.secNotes->flushPersistence();
     }
     Serial.println("[WEB] Rebooting T-Deck Plus...");
     delay(40);
@@ -743,6 +752,21 @@ void WebConsoleServer::handleStatus() {
             static_cast<unsigned>(st.volumePct), st.keyClicks ? "true" : "false",
             st.quietHours ? "true" : "false");
   j.appendQuoted(st.nodeName);
+  j.append("},\"secNotes\":{");
+  if (hooks_.secNotes != nullptr) {
+    const auto tx = hooks_.secNotes->txProgress();
+    const auto rx = hooks_.secNotes->rxProgress();
+    j.appendf("\"count\":%u,\"unread\":%u,\"revision\":%lu,\"txActive\":%s,\"rxActive\":%s,"
+              "\"transport\":",
+              static_cast<unsigned>(hooks_.secNotes->count()),
+              static_cast<unsigned>(hooks_.secNotes->unreadCount()),
+              static_cast<unsigned long>(hooks_.secNotes->revision()),
+              tx.active ? "true" : "false", rx.active ? "true" : "false");
+    j.appendQuoted(mesh::secureTransportName(hooks_.secNotes->activeTransport()));
+  } else {
+    j.append("\"count\":0,\"unread\":0,\"revision\":0,\"txActive\":false,\"rxActive\":false,"
+             "\"transport\":\"LoRa\"");
+  }
   j.append("}}");
 
   sendJson(200, jsonBuf_);
@@ -3588,6 +3612,9 @@ void WebConsoleServer::handleOtaUploadData() {
     if (mesh_ != nullptr) {
       mesh_->flushPersistence();
     }
+    if (hooks_.secNotes != nullptr) {
+      hooks_.secNotes->flushPersistence();
+    }
     otaFinished_ = true;
     pendingReboot_ = true;
     rebootAtMs_ = millis() + 900U;
@@ -3811,6 +3838,347 @@ void WebConsoleServer::handleOtaConfirm() {
     return;
   }
   sendJson(200, "{\"ok\":true,\"state\":\"VALID\"}");
+}
+
+// ============================================================================
+// Secure Notes over LoRa (OGSN v1 Vault, Chunked TX/RX, Unlock, Burn, Import)
+// ============================================================================
+
+void WebConsoleServer::handleSecNoteList() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (hooks_.secNotes == nullptr || mesh_ == nullptr) {
+    sendErrJson(503, "UNAVAILABLE", "Secure Notes service not ready");
+    return;
+  }
+
+  auto* sn = hooks_.secNotes;
+  const uint32_t nowMs = millis();
+  const auto tx = sn->txProgress();
+  const auto rx = sn->rxProgress();
+
+  char xPubHex[65]{};
+  bytesToHex(mesh_->identity().x25519Pub, 32, xPubHex, sizeof(xPubHex));
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.append("{\"revision\":");
+  j.appendf("%lu,\"unread\":%u,\"transport\":", static_cast<unsigned long>(sn->revision()),
+            static_cast<unsigned>(sn->unreadCount()));
+  j.appendQuoted(mesh::secureTransportName(sn->activeTransport()));
+  j.append(",\"transportTag\":");
+  j.appendQuoted(mesh::secureTransportTag(sn->activeTransport()));
+  j.append(",\"myX25519PubHex\":");
+  j.appendQuoted(xPubHex);
+  j.appendf(",\"tx\":{\"active\":%s,\"noteId\":%lu,\"sent\":%u,\"acked\":%u,\"total\":%u,"
+            "\"retry\":%u,\"transport\":",
+            tx.active ? "true" : "false", static_cast<unsigned long>(tx.noteId),
+            static_cast<unsigned>(tx.sentChunks), static_cast<unsigned>(tx.ackedChunks),
+            static_cast<unsigned>(tx.totalChunks), static_cast<unsigned>(tx.retryRound));
+  j.appendQuoted(mesh::secureTransportName(tx.transport));
+  j.appendf("},\"rx\":{\"active\":%s,\"noteId\":%lu,\"received\":%u,\"total\":%u,\"transport\":",
+            rx.active ? "true" : "false", static_cast<unsigned long>(rx.noteId),
+            static_cast<unsigned>(rx.receivedChunks), static_cast<unsigned>(rx.totalChunks));
+  j.appendQuoted(mesh::secureTransportName(rx.transport));
+  j.append("},\"peers\":[");
+
+  bool firstPeer = true;
+  for (size_t i = 0; i < mesh_->peerCount(); ++i) {
+    const auto* p = mesh_->peerAt(i);
+    if (p == nullptr || !p->hasPubKey) continue;
+    if (!firstPeer) j.append(",");
+    firstPeer = false;
+    j.appendf("{\"protocol\":%u,\"nodeId\":%lu,\"name\":", static_cast<unsigned>(p->protocol),
+              static_cast<unsigned long>(p->nodeId));
+    j.appendQuoted(p->longName[0] ? p->longName : p->shortName);
+    j.append(",\"shortName\":");
+    j.appendQuoted(p->shortName);
+    j.appendf(",\"rssi\":%.1f}", static_cast<double>(p->lastRssiDbm));
+  }
+
+  j.append("],\"notes\":[");
+  const size_t cnt = sn->count();
+  for (size_t i = 0; i < cnt; ++i) {
+    const auto* e = sn->entryAt(i);
+    if (e == nullptr) continue;
+    if (i > 0) j.append(",");
+    const char* txStateStr = "none";
+    switch (e->txState) {
+      case mesh::SecureTxState::Sending:
+        txStateStr = "sending";
+        break;
+      case mesh::SecureTxState::Sent:
+        txStateStr = "sent";
+        break;
+      case mesh::SecureTxState::Delivered:
+        txStateStr = "delivered";
+        break;
+      case mesh::SecureTxState::Failed:
+        txStateStr = "failed";
+        break;
+      default:
+        break;
+    }
+    const uint32_t remTtl = sn->remainingTtlSec(*e, nowMs);
+    char idHex[10]{};
+    snprintf(idHex, sizeof(idHex), "%08lX", static_cast<unsigned long>(e->noteId));
+    j.appendf("{\"noteId\":%lu,\"idHex\":", static_cast<unsigned long>(e->noteId));
+    j.appendQuoted(idHex);
+    j.appendf(",\"outgoing\":%s,\"unread\":%s,\"openedOnce\":%s,\"sealedDrop\":%s,"
+              "\"needsPassphrase\":%s,\"burnAfterRead\":%s,\"signed\":%s,"
+              "\"ttlSec\":%lu,\"remTtlSec\":%lu,\"bytes\":%u,\"chunks\":%u,\"ackedChunks\":%u,"
+              "\"rssi\":%.1f,\"snr\":%.1f,\"hops\":%u,\"txState\":",
+              e->outgoing ? "true" : "false", e->unread ? "true" : "false",
+              e->openedOnce ? "true" : "false", e->isSealedDrop() ? "true" : "false",
+              e->needsPassphrase() ? "true" : "false", e->isBurnAfterRead() ? "true" : "false",
+              e->isSigned() ? "true" : "false", static_cast<unsigned long>(e->ttlSec),
+              static_cast<unsigned long>(remTtl), static_cast<unsigned>(e->blobLen),
+              static_cast<unsigned>(e->totalChunks), static_cast<unsigned>(e->ackedChunks),
+              static_cast<double>(e->rssiDbm), static_cast<double>(e->snrDb),
+              static_cast<unsigned>(e->hops));
+    j.appendQuoted(txStateStr);
+    j.append(",\"transport\":");
+    j.appendQuoted(mesh::secureTransportName(e->transport));
+    j.append(",\"transportTag\":");
+    j.appendQuoted(mesh::secureTransportTag(e->transport));
+    j.append(",\"peerLabel\":");
+    j.appendQuoted(e->peerLabel);
+    j.append(",\"canOpen\":");
+    j.append((!e->outgoing || e->isSealedDrop()) ? "true" : "false");
+    j.append("}");
+  }
+  j.append("]}");
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleSecNoteSend() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (hooks_.secNotes == nullptr) {
+    sendErrJson(503, "UNAVAILABLE", "Secure Notes service not ready");
+    return;
+  }
+
+  const String body = server_.arg("plain");
+  const char* s = body.c_str();
+  const size_t n = body.length();
+
+  char modeStr[16]{};
+  char title[36]{};
+  char pass[64]{};
+  int64_t peerProto = 1;
+  int64_t peerNodeId = 0;
+  int64_t ttlSec = 3600;
+  bool burn = true;
+  bool selfTest = false;
+  bool txLora = true;
+
+  core::web::jsonGetString(s, n, "mode", modeStr, sizeof(modeStr));
+  core::web::jsonGetString(s, n, "title", title, sizeof(title));
+  core::web::jsonGetString(s, n, "passphrase", pass, sizeof(pass));
+  core::web::jsonGetInt(s, n, "peerProtocol", peerProto);
+  core::web::jsonGetInt(s, n, "peerNodeId", peerNodeId);
+  core::web::jsonGetInt(s, n, "ttlSec", ttlSec);
+  core::web::jsonGetBool(s, n, "burnAfterRead", burn);
+  core::web::jsonGetBool(s, n, "selfTest", selfTest);
+  core::web::jsonGetBool(s, n, "transmit", txLora);
+
+  core::secnote::secureZero(secTextBuf_, sizeof(secTextBuf_));
+  if (!core::web::jsonGetString(s, n, "body", secTextBuf_, core::secnote::kMaxBodyLen + 1U) ||
+      secTextBuf_[0] == '\0') {
+    core::secnote::secureZero(pass, sizeof(pass));
+    sendErrJson(422, "VALIDATION_ERROR", "Note body is required (1..1400 chars)");
+    return;
+  }
+
+  const bool isDrop = (std::strcmp(modeStr, "drop") == 0);
+  if (isDrop && pass[0] == '\0') {
+    core::secnote::secureZero(secTextBuf_, sizeof(secTextBuf_));
+    sendErrJson(422, "VALIDATION_ERROR", "Sealed Drop mode requires a passphrase");
+    return;
+  }
+
+  if (ttlSec < 0) ttlSec = 0;
+  if (ttlSec > 604800) ttlSec = 604800;
+
+  mesh::SecureSendRequest req{};
+  req.mode = isDrop ? core::secnote::KeyMode::SealedDrop : core::secnote::KeyMode::PeerE2EE;
+  req.selfTest = selfTest;
+  req.peerProtocol =
+      (peerProto == 0) ? core::MeshProtocol::Meshtastic : core::MeshProtocol::MeshCore;
+  req.peerNodeId = static_cast<uint32_t>(peerNodeId);
+  req.title = title;
+  req.body = secTextBuf_;
+  req.passphrase = pass[0] ? pass : nullptr;
+  req.ttlSec = static_cast<uint32_t>(ttlSec);
+  req.burnAfterRead = burn;
+  req.transmitOverLora = txLora && !selfTest;
+
+  uint32_t noteId = 0;
+  const auto err = hooks_.secNotes->sendNote(req, &noteId);
+  core::secnote::secureZero(pass, sizeof(pass));
+  core::secnote::secureZero(secTextBuf_, sizeof(secTextBuf_));
+
+  if (err != core::Error::Ok) {
+    if (err == core::Error::BusBusy) {
+      sendErrJson(409, "TX_BUSY", "A Secure Note LoRa transfer is already in progress");
+    } else if (err == core::Error::Unsupported) {
+      sendErrJson(409, "LISTEN_ONLY", "Listen-Only mode blocks LoRa transmission");
+    } else if (err == core::Error::NotFound) {
+      sendErrJson(404, "PEER_NO_KEY", "Selected peer has no advertised public key");
+    } else {
+      sendErrJson(422, "SEND_FAILED", "Could not seal or transmit note");
+    }
+    return;
+  }
+
+  const auto* e = hooks_.secNotes->findById(noteId);
+  const size_t armorLen =
+      hooks_.secNotes->exportArmored(noteId, secTextBuf_, sizeof(secTextBuf_));
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"ok\":true,\"noteId\":%lu,\"chunks\":%u,\"bytes\":%u,\"transport\":",
+            static_cast<unsigned long>(noteId),
+            static_cast<unsigned>(e ? e->totalChunks : 0U),
+            static_cast<unsigned>(e ? e->blobLen : 0U));
+  j.appendQuoted(e ? mesh::secureTransportName(e->transport) : "LoRa");
+  j.append(",\"armored\":");
+  j.appendQuoted(armorLen > 0 ? secTextBuf_ : "");
+  j.append("}");
+  core::secnote::secureZero(secTextBuf_, sizeof(secTextBuf_));
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleSecNoteOpen() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (hooks_.secNotes == nullptr) {
+    sendErrJson(503, "UNAVAILABLE", "Secure Notes service not ready");
+    return;
+  }
+
+  const String body = server_.arg("plain");
+  const char* s = body.c_str();
+  const size_t n = body.length();
+
+  int64_t noteIdVal = 0;
+  char pass[64]{};
+  bool burnNow = false;
+  bool exportOnly = false;
+  if (!core::web::jsonGetInt(s, n, "noteId", noteIdVal) || noteIdVal <= 0) {
+    sendErrJson(422, "VALIDATION_ERROR", "Valid noteId is required");
+    return;
+  }
+  core::web::jsonGetString(s, n, "passphrase", pass, sizeof(pass));
+  core::web::jsonGetBool(s, n, "burnNow", burnNow);
+  core::web::jsonGetBool(s, n, "exportOnly", exportOnly);
+
+  const uint32_t noteId = static_cast<uint32_t>(noteIdVal);
+  if (exportOnly) {
+    core::secnote::secureZero(pass, sizeof(pass));
+    const size_t aLen = hooks_.secNotes->exportArmored(noteId, secTextBuf_, sizeof(secTextBuf_));
+    if (aLen == 0) {
+      sendErrJson(404, "NOT_FOUND", "Secure note not found or already burned");
+      return;
+    }
+    JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+    j.appendf("{\"ok\":true,\"noteId\":%lu,\"armored\":", static_cast<unsigned long>(noteId));
+    j.appendQuoted(secTextBuf_);
+    j.append("}");
+    core::secnote::secureZero(secTextBuf_, sizeof(secTextBuf_));
+    sendJson(200, jsonBuf_);
+    return;
+  }
+
+  auto& opened = hooks_.secNotes->openScratch();
+  const auto err = hooks_.secNotes->openNote(noteId, pass[0] ? pass : nullptr, opened, burnNow);
+  core::secnote::secureZero(pass, sizeof(pass));
+  if (err == core::Error::NotFound) {
+    hooks_.secNotes->clearOpenScratch();
+    sendErrJson(404, "NOT_FOUND", "Secure note expired or already burned");
+    return;
+  }
+  if (err != core::Error::Ok) {
+    hooks_.secNotes->clearOpenScratch();
+    sendErrJson(403, "DECRYPT_FAILED", "Wrong passphrase, wrong key, or tampered note");
+    return;
+  }
+
+  char sigPubHex[65]{};
+  if (opened.signaturePresent) {
+    bytesToHex(opened.senderEdPub32, 32, sigPubHex, sizeof(sigPubHex));
+  }
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"ok\":true,\"noteId\":%lu,\"burnAfterRead\":%s,\"burnedNow\":%s,"
+            "\"sealedDrop\":%s,\"signaturePresent\":%s,\"signatureValid\":%s,\"ttlSec\":%lu,"
+            "\"title\":",
+            static_cast<unsigned long>(noteId),
+            opened.header.isBurnAfterRead() ? "true" : "false",
+            (burnNow && opened.header.isBurnAfterRead()) ? "true" : "false",
+            opened.header.isSealedDrop() ? "true" : "false",
+            opened.signaturePresent ? "true" : "false",
+            opened.signatureValid ? "true" : "false",
+            static_cast<unsigned long>(opened.header.ttlSec));
+  j.appendQuoted(opened.title);
+  j.append(",\"senderName\":");
+  j.appendQuoted(opened.senderName);
+  j.append(",\"senderEdPubHex\":");
+  j.appendQuoted(sigPubHex);
+  j.append(",\"body\":");
+  j.appendQuoted(opened.body);
+  j.append("}");
+
+  hooks_.secNotes->clearOpenScratch();
+  sendJson(200, jsonBuf_);
+  core::secnote::secureZero(jsonBuf_, j.pos);
+}
+
+void WebConsoleServer::handleSecNoteBurn() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (hooks_.secNotes == nullptr) {
+    sendErrJson(503, "UNAVAILABLE", "Secure Notes service not ready");
+    return;
+  }
+  const String body = server_.arg("plain");
+  int64_t noteIdVal = 0;
+  if (!core::web::jsonGetInt(body.c_str(), body.length(), "noteId", noteIdVal) || noteIdVal <= 0) {
+    sendErrJson(422, "VALIDATION_ERROR", "Valid noteId is required");
+    return;
+  }
+  const auto err = hooks_.secNotes->burnNote(static_cast<uint32_t>(noteIdVal));
+  if (err == core::Error::NotFound) {
+    sendErrJson(404, "NOT_FOUND", "Note already burned or not found");
+    return;
+  }
+  sendOkJson();
+}
+
+void WebConsoleServer::handleSecNoteImport() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (hooks_.secNotes == nullptr) {
+    sendErrJson(503, "UNAVAILABLE", "Secure Notes service not ready");
+    return;
+  }
+  const String body = server_.arg("plain");
+  core::secnote::secureZero(secTextBuf_, sizeof(secTextBuf_));
+  if (!core::web::jsonGetString(body.c_str(), body.length(), "armored", secTextBuf_,
+                                sizeof(secTextBuf_)) ||
+      secTextBuf_[0] == '\0') {
+    sendErrJson(422, "VALIDATION_ERROR", "Armored OGSN1:... string is required");
+    return;
+  }
+  uint32_t noteId = 0;
+  const auto err = hooks_.secNotes->importArmoredNote(secTextBuf_, &noteId);
+  core::secnote::secureZero(secTextBuf_, sizeof(secTextBuf_));
+  if (err != core::Error::Ok) {
+    sendErrJson(422, "INVALID_BLOB", "Not a valid OGSN1 encrypted note drop");
+    return;
+  }
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"ok\":true,\"noteId\":%lu}", static_cast<unsigned long>(noteId));
+  sendJson(200, jsonBuf_);
 }
 
 }  // namespace lily::conn

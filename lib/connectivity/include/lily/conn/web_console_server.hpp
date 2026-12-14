@@ -14,6 +14,7 @@
 #include "lily/core/web_console_types.hpp"
 #include "lily/gps/gps_service.hpp"
 #include "lily/mesh/mesh_service.hpp"
+#include "lily/mesh/secure_note_service.hpp"
 #include "lily/radio/radio_service.hpp"
 #include "lily/ui/lvgl_bridge.hpp"
 
@@ -35,6 +36,7 @@ struct WebConsoleHooks {
   size_t (*onLuaInstallStarters)(bool overwrite, void* ctx) = nullptr;
   void (*onLuaRescan)(void* ctx) = nullptr;
   ui::LvglBridge* lvgl = nullptr;
+  mesh::SecureNoteService* secNotes = nullptr;
   void* ctx = nullptr;
 };
 
@@ -136,6 +138,11 @@ class WebConsoleServer {
   void handleOtaFromSd();
   void handleOtaRollback();
   void handleOtaConfirm();
+  void handleSecNoteList();
+  void handleSecNoteSend();
+  void handleSecNoteOpen();
+  void handleSecNoteBurn();
+  void handleSecNoteImport();
   void releaseMirrorResources();
 
   struct MapStyleEntry {
@@ -209,7 +216,8 @@ class WebConsoleServer {
   char otaErr_[96]{};
   uint8_t otaSdBuf_[4096]{};
 
-  // Large JSON serialization buffer in PSRAM (zero loopTask stack usage)
+  // Large JSON serialization & secure note scratch buffers in PSRAM (zero loopTask stack usage)
+  char secTextBuf_[3200]{};
   char jsonBuf_[49152]{};
 };
 

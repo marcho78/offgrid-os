@@ -396,6 +396,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
       <button class="nav-btn" data-tab="files">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
         Files &amp; Notes
+        <span class="nav-badge num" id="sideSecUnread">0</span>
       </button>
       <button class="nav-btn" data-tab="radio">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.4M19.1 4.9c3.9 3.9 3.9 10.3 0 14.2M16.2 7.8c2.3 2.3 2.3 6.1 0 8.4"/><circle cx="12" cy="12" r="2"/></svg>
@@ -1317,8 +1318,108 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
         </div>
       </section>
 
-      <!-- TAB 6: SD & FLASH FILES & NOTES MANAGER -->
+      <!-- TAB 6: SD & FLASH FILES & SECURE LORA NOTES -->
       <section class="tab-pane" id="tab-files">
+        <div class="fs-toolbar" style="margin-bottom:14px">
+          <div class="seg-bar" id="filesSubSeg">
+            <button class="seg-opt active" data-fsub="sec" onclick="setFilesSub('sec')">Secure LoRa Notes <span id="secTabCnt"></span></button>
+            <button class="seg-opt" data-fsub="fs" onclick="setFilesSub('fs')">Files &amp; Local Notes</button>
+          </div>
+          <span class="tag accent num" id="secTrTag">LoRa · E2EE</span>
+        </div>
+
+        <!-- SUB 1: SECURE LORA NOTES VAULT -->
+        <div id="fsub-sec">
+          <div class="card" id="secTxBanner" style="display:none;margin-bottom:14px;border-color:var(--accent)">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+              <strong id="secTxTitle">Transmitting encrypted chunks...</strong>
+              <span class="tag accent num" id="secTxStat">0 / 0</span>
+            </div>
+            <div class="ota-bar" style="margin:8px 0 2px"><div class="ota-bar-fill" id="secTxBar"></div></div>
+            <div class="row-sub num" id="secTxSub">Paced LoRa delivery with selective ACK</div>
+          </div>
+
+          <div class="sec-label">Compose Encrypted LoRa Note</div>
+          <div class="group" style="margin-bottom:16px">
+            <div class="row">
+              <div class="row-info">
+                <div class="row-title">Encryption Mode</div>
+                <div class="row-sub" id="secModeSub">Forward-secret ephemeral X25519 + AES-256-CCM + Ed25519 signature</div>
+              </div>
+              <div class="seg-bar" id="secModeSeg">
+                <button class="seg-opt active" data-sm="peer" onclick="setSecMode('peer')">Peer E2EE</button>
+                <button class="seg-opt" data-sm="drop" onclick="setSecMode('drop')">Sealed Drop</button>
+                <button class="seg-opt" data-sm="self" onclick="setSecMode('self')">Self Test</button>
+              </div>
+            </div>
+            <div class="row" id="secPeerRow">
+              <div class="row-info">
+                <div class="row-title">Recipient Node</div>
+                <div class="row-sub">Nodes with advertised X25519 / Ed25519 public keys</div>
+              </div>
+              <select class="select" id="secPeerSel" style="max-width:240px"></select>
+            </div>
+            <div class="row">
+              <div class="row-info"><div class="row-title">Note Title</div></div>
+              <input class="input" id="secTitleIn" maxlength="32" placeholder="Field Rendezvous" style="width:240px">
+            </div>
+            <div class="row row-col">
+              <div class="row-col-top">
+                <div class="row-info">
+                  <div class="row-title">Encrypted Message Body</div>
+                  <div class="row-sub">Compressed &amp; chunked automatically across MeshCore, Meshtastic, or Raw LoRa</div>
+                </div>
+                <span class="row-sub num" id="secEstLbl">0 B · 0 chunks</span>
+              </div>
+              <textarea class="code-area" id="secBodyIn" maxlength="1400" style="min-height:110px;border:1px solid var(--border);border-radius:12px;font-family:var(--font);font-size:14px" placeholder="Write your confidential off-grid note..." oninput="updateSecEstimate()"></textarea>
+            </div>
+            <div class="row">
+              <div class="row-info">
+                <div class="row-title">Burn After Reading</div>
+                <div class="row-sub">Decrypted in RAM only; permanently wiped as soon as reader closes</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="secBurnIn" checked><span class="slider"></span></label>
+            </div>
+            <div class="row">
+              <div class="row-info">
+                <div class="row-title">Auto-Expiry Timer</div>
+                <div class="row-sub">Unread notes self-destruct automatically on device</div>
+              </div>
+              <select class="select num" id="secTtlIn">
+                <option value="300">5 minutes</option>
+                <option value="3600" selected>1 hour</option>
+                <option value="86400">24 hours</option>
+                <option value="0">Never</option>
+              </select>
+            </div>
+            <div class="row">
+              <div class="row-info">
+                <div class="row-title" id="secPassTitle">Optional Passphrase / PIN</div>
+                <div class="row-sub" id="secPassSub">Adds PBKDF2-HMAC-SHA256 second factor on top of X25519</div>
+              </div>
+              <input class="input" id="secPassIn" type="password" maxlength="48" placeholder="Optional PIN/passphrase" style="width:220px" autocomplete="new-password">
+            </div>
+            <div class="row">
+              <div class="row-info"><div class="row-sub num" id="secSendHint">Travels over active LoRa mode (relayed by repeaters on mesh, point-to-point in Raw)</div></div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn btn-sm" onclick="sendSecNote(false)" title="Seal without LoRa TX and copy OGSN1 armored drop">Seal Drop Only</button>
+                <button class="btn btn-primary btn-sm" id="secSendBtn" onclick="sendSecNote(true)">Encrypt &amp; Send over LoRa</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="sec-label" style="display:flex;align-items:center;justify-content:space-between;margin-right:4px">
+            <span>Secure Vault (Ciphertext-Only Storage)</span>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-sm" onclick="openSecImportModal()">Import Drop</button>
+              <button class="btn btn-sm" onclick="loadSecNotes(true)">Refresh</button>
+            </div>
+          </div>
+          <div class="group" id="secVaultList"><div class="row"><div class="row-sub">Loading secure vault...</div></div></div>
+        </div>
+
+        <!-- SUB 2: SD & FLASH FILES & LOCAL NOTES -->
+        <div id="fsub-fs" style="display:none">
         <div class="fs-toolbar">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <div class="seg-bar" id="fsRootSeg">
@@ -1356,6 +1457,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
         </div>
 
         <div class="group" id="fsList"></div>
+        </div>
       </section>
     </main>
   </div>
@@ -1442,6 +1544,45 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
   </div>
 </div>
 
+<!-- Secure Note Unlock / Burn-After-Read Modal -->
+<div class="modal-bg" id="secReadModal" onclick="if(event.target===this)closeSecReadModal()">
+  <div class="modal modal-lg" role="dialog" aria-modal="true">
+    <h3 id="srTitle">Secure Note</h3>
+    <p id="srMeta" class="mono" style="font-size:12px">--</p>
+    <div id="srBurnWarn" style="display:none;padding:10px 12px;border-radius:10px;background:var(--danger-bg);color:var(--danger);font-size:13px;font-weight:600;margin-bottom:12px">
+      Burn-After-Read active — plaintext is held in RAM only and will be permanently wiped when you close this dialog.
+    </div>
+    <div id="srLockPane" style="display:none">
+      <p>Enter the note passphrase to decrypt and verify authenticity:</p>
+      <input class="input" id="srPassIn" type="password" style="width:100%" placeholder="Passphrase..." autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault();submitSecUnlock();}">
+      <div class="modal-actions">
+        <button class="btn" onclick="closeSecReadModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="submitSecUnlock()">Unlock &amp; Decrypt</button>
+      </div>
+    </div>
+    <div id="srPlainPane" style="display:none">
+      <div id="srBody" style="white-space:pre-wrap;word-break:break-word;padding:14px 16px;border-radius:12px;background:var(--card-2);border:1px solid var(--border);max-height:320px;overflow-y:auto;font-size:14.5px;line-height:1.5"></div>
+      <div class="modal-actions">
+        <button class="btn btn-danger" id="srBurnCloseBtn" style="display:none" onclick="closeSecReadModal()">Close &amp; Burn Permanently</button>
+        <button class="btn btn-primary" id="srNormalCloseBtn" onclick="closeSecReadModal()">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Import Armored OGSN1 Drop Modal -->
+<div class="modal-bg" id="secImportModal" onclick="if(event.target===this)$('secImportModal').classList.remove('open')">
+  <div class="modal modal-lg" role="dialog" aria-modal="true">
+    <h3>Import Armored Secure Drop</h3>
+    <p>Paste an <span class="mono">OGSN1:...</span> encrypted note string to add it to your T-Deck Secure Vault.</p>
+    <textarea class="code-area" id="secImpIn" style="min-height:140px;border:1px solid var(--border);border-radius:12px" placeholder="OGSN1:..."></textarea>
+    <div class="modal-actions">
+      <button class="btn" onclick="$('secImportModal').classList.remove('open')">Cancel</button>
+      <button class="btn btn-primary" onclick="submitSecImport()">Import to Vault</button>
+    </div>
+  </div>
+</div>
+
 <!-- PIN Unlock Gate -->
 <div class="pin-gate" id="pinGate">
   <div class="pin-box">
@@ -1504,7 +1645,7 @@ function setTab(tab){
   if(tab==='mesh')loadMeshState(false);
   if(tab==='map'){initMapView();loadMapMeta(false);}
   if(tab==='studio')loadLuaApps();
-  if(tab==='files')loadFsDir(fsPath);
+  if(tab==='files'){loadSecNotes(true);if(filesSub==='fs')loadFsDir(fsPath);}
   if(tab==='radio')loadPackets();
   if(tab==='network')loadWifiScan();
   if(tab==='settings')loadOtaStatus();
@@ -1717,11 +1858,15 @@ function render(s){
   $('gpsClk').checked=!!g.config.syncClockFromGps;
   $('gpsTz').value=String(g.config.tzOffsetMinutes);
 
-  // Live Unread Badges + Change-Driven Mesh / Map Sync
+  // Live Unread Badges + Change-Driven Mesh / Map / Secure Notes Sync
   const un=s.mesh.unread||0;
   $('sideUnread').textContent=un>99?'99+':String(un);
   $('sideUnread').classList.toggle('show',un>0);
   $('mobUnread').classList.toggle('show',un>0);
+  const sn=s.secNotes||{};
+  const snUn=sn.unread||0;
+  if($('sideSecUnread')){$('sideSecUnread').textContent=snUn>99?'99+':String(snUn);$('sideSecUnread').classList.toggle('show',snUn>0);}
+  if(sn.revision&&sn.revision!==secNotesRev&&activeTab==='files'){loadSecNotes(false);}
   const protoChanged=M&&(M.activeProtocol!==s.mesh.activeProtocol);
   if((s.mesh.revision&&s.mesh.revision!==meshRev)||protoChanged){
     if(protoChanged)selThread=null;
@@ -3262,6 +3407,256 @@ async function uploadFsFile(inp){
     if(!r.ok)throw new Error((j.error&&j.error.message)||'Upload failed');
     toast(`Uploaded ${f.name} (${fmtBytes(j.bytes||f.size)})`,'ok');
     loadFsDir(fsPath);
+  }catch(e){toast(e.message,'err');}
+}
+
+// ============================================================================
+// Secure LoRa Notes Vault (OGSN v1)
+// ============================================================================
+let filesSub='sec', secMode='peer', SEC_DATA=null, secNotesRev=0, srActiveId=0, srUnlocked=false, srBurnOnClose=false;
+
+function setFilesSub(sub){
+  filesSub=sub;
+  document.querySelectorAll('#filesSubSeg .seg-opt').forEach(b=>b.classList.toggle('active',b.dataset.fsub===sub));
+  $('fsub-sec').style.display=(sub==='sec')?'block':'none';
+  $('fsub-fs').style.display=(sub==='fs')?'block':'none';
+  if(sub==='sec')loadSecNotes(false);
+  else loadFsDir(fsPath);
+}
+
+function setSecMode(mode){
+  secMode=mode;
+  document.querySelectorAll('#secModeSeg .seg-opt').forEach(b=>b.classList.toggle('active',b.dataset.sm===mode));
+  $('secPeerRow').style.display=(mode==='peer')?'flex':'none';
+  if(mode==='drop'){
+    $('secModeSub').textContent='Passphrase-only broadcast drop — works without exchanging public keys first';
+    $('secPassTitle').textContent='Shared Passphrase (Required)';
+    $('secPassSub').textContent='PBKDF2-HMAC-SHA256 (4096 rounds) + header-bound AES-256-CCM';
+    $('secPassIn').placeholder='Enter shared passphrase...';
+    $('secSendBtn').textContent='Encrypt & Broadcast Drop';
+  }else if(mode==='self'){
+    $('secModeSub').textContent='Encrypts locally to this T-Deck\'s X25519 key (no RF transmission) — great for testing unlock & burn';
+    $('secPassTitle').textContent='Optional Passphrase / PIN';
+    $('secPassSub').textContent='Test optional second-factor passphrase lock';
+    $('secPassIn').placeholder='Optional PIN/passphrase';
+    $('secSendBtn').textContent='Seal into Local Vault';
+  }else{
+    $('secModeSub').textContent='Forward-secret ephemeral X25519 + AES-256-CCM + sealed Ed25519 sender signature';
+    $('secPassTitle').textContent='Optional Passphrase / PIN';
+    $('secPassSub').textContent='Adds PBKDF2-HMAC-SHA256 second factor on top of X25519';
+    $('secPassIn').placeholder='Optional PIN/passphrase';
+    $('secSendBtn').textContent='Encrypt & Send over LoRa';
+  }
+}
+
+function updateSecEstimate(){
+  const b=($('secBodyIn').value||'').length;
+  const estEnv=b?(170+b):0;
+  const ch=estEnv?Math.min(16,Math.ceil(estEnv/128)):0;
+  $('secEstLbl').textContent=`${b} / 1400 B · ~${ch} LoRa chunk${ch===1?'':'s'}`;
+}
+
+function fmtTtlRem(sec){
+  if(!sec)return 'Expiring';
+  if(sec>=3600)return Math.ceil(sec/3600)+'h left';
+  if(sec>=60)return Math.ceil(sec/60)+'m left';
+  return sec+'s left';
+}
+
+async function loadSecNotes(force=false){
+  try{
+    const d=await api('/api/v1/secnotes/list');
+    SEC_DATA=d;
+    secNotesRev=d.revision||0;
+    $('secTrTag').textContent=`${d.transport} · OGSN v1`;
+    const cnt=(d.notes||[]).length;
+    $('secTabCnt').textContent=d.unread?`(${d.unread} new)`:(cnt?`(${cnt})`:'');
+
+    // TX / RX live progress banner
+    const tx=d.tx||{}, rx=d.rx||{};
+    if(tx.active){
+      $('secTxBanner').style.display='block';
+      $('secTxTitle').textContent=`Transmitting Secure Note #${(tx.noteId>>>0).toString(16).toUpperCase().slice(-4)} via ${tx.transport}`;
+      $('secTxStat').textContent=`${tx.sent} / ${tx.total} chunks`;
+      $('secTxBar').style.width=Math.round((tx.sent/Math.max(1,tx.total))*100)+'%';
+      $('secTxSub').textContent=tx.acked?`${tx.acked}/${tx.total} chunks ACKed · retry round ${tx.retry}`:'Paced LoRa transmission with automatic selective ACK';
+    }else if(rx.active){
+      $('secTxBanner').style.display='block';
+      $('secTxTitle').textContent=`Receiving Secure Note #${(rx.noteId>>>0).toString(16).toUpperCase().slice(-4)} via ${rx.transport}`;
+      $('secTxStat').textContent=`${rx.received} / ${rx.total} chunks`;
+      $('secTxBar').style.width=Math.round((rx.received/Math.max(1,rx.total))*100)+'%';
+      $('secTxSub').textContent='Reassembling encrypted chunks off air...';
+    }else{
+      $('secTxBanner').style.display='none';
+    }
+
+    // Populate peer selector (preserve selection when possible)
+    const sel=$('secPeerSel');
+    const prevVal=sel.value;
+    const peers=d.peers||[];
+    if(!peers.length){
+      sel.innerHTML='<option value="">No peers with public keys heard yet (use Sealed Drop)</option>';
+    }else{
+      sel.innerHTML=peers.map(p=>`<option value="${p.protocol}:${p.nodeId}">${esc(p.name)} (${p.protocol===1?'MC':'MT'} · ${p.rssi.toFixed(0)} dBm)</option>`).join('');
+      if(prevVal&&Array.from(sel.options).some(o=>o.value===prevVal))sel.value=prevVal;
+    }
+
+    // Render Vault list
+    const box=$('secVaultList');
+    const notes=d.notes||[];
+    if(!notes.length){
+      box.innerHTML='<div class="row"><div class="row-sub">No encrypted notes in vault yet. Compose one above or import an OGSN1 drop.</div></div>';
+      return;
+    }
+    box.innerHTML=notes.map(n=>{
+      const tags=[];
+      if(n.unread)tags.push('<span class="tag accent">NEW</span>');
+      tags.push(`<span class="tag">${esc(n.transportTag)}</span>`);
+      if(n.sealedDrop)tags.push('<span class="tag warn">DROP</span>');
+      if(n.burnAfterRead)tags.push('<span class="tag danger">BURN</span>');
+      if(n.needsPassphrase)tags.push('<span class="tag">PIN</span>');
+      if(n.ttlSec>0)tags.push(`<span class="tag num">${esc(fmtTtlRem(n.remTtlSec))}</span>`);
+      if(n.outgoing){
+        const stCls=n.txState==='delivered'?'ok':(n.txState==='sending'?'accent':'');
+        tags.push(`<span class="tag ${stCls}">${esc(n.txState.toUpperCase())}</span>`);
+      }
+      const title=n.outgoing?('To: '+(n.peerLabel||'Peer')):(n.sealedDrop?'Sealed Drop':'Encrypted Note');
+      const sub=`#${esc(n.idHex.slice(-4))} · ${n.chunks} ch (${n.bytes} B)`+(n.rssi?` · ${n.rssi.toFixed(0)} dBm`:'');
+      return `<div class="row">
+        <div class="row-info">
+          <div class="row-title" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span>${esc(title)}</span>${tags.join('')}</div>
+          <div class="row-sub num">${sub}</div>
+        </div>
+        <div class="row-ctrl">
+          ${n.canOpen?`<button class="btn btn-primary btn-sm" onclick="startSecOpen(${n.noteId})">${n.needsPassphrase?'Unlock':'Open'}</button>`:''}
+          <button class="btn btn-sm" onclick="copySecArmored(${n.noteId})" title="Copy encrypted OGSN1 blob">Blob</button>
+          <button class="btn btn-sm btn-danger" onclick="burnSecNote(${n.noteId})">Wipe</button>
+        </div>
+      </div>`;
+    }).join('');
+  }catch(e){if(force&&e.message!=='PIN required')toast(e.message,'err');}
+}
+
+async function sendSecNote(transmit){
+  const body=$('secBodyIn').value||'';
+  if(!body.trim()){toast('Enter note text first','err');return;}
+  const pass=$('secPassIn').value||'';
+  if(secMode==='drop'&&!pass){toast('Sealed Drop requires a shared passphrase','err');$('secPassIn').focus();return;}
+  let peerProtocol=1, peerNodeId=0;
+  if(secMode==='peer'){
+    const v=$('secPeerSel').value||'';
+    if(!v){toast('No peer with public key selected — switch to Sealed Drop or Self Test','err');return;}
+    const parts=v.split(':');peerProtocol=+parts[0];peerNodeId=+parts[1];
+  }
+  try{
+    $('secSendBtn').disabled=true;
+    const r=await api('/api/v1/secnotes/send',{
+      mode:secMode==='drop'?'drop':'peer',
+      selfTest:secMode==='self',
+      peerProtocol,peerNodeId,
+      title:$('secTitleIn').value||'',
+      body,passphrase:pass,
+      ttlSec:+$('secTtlIn').value||0,
+      burnAfterRead:$('secBurnIn').checked,
+      transmit:!!transmit&&(secMode!=='self')
+    });
+    $('secPassIn').value='';
+    $('secBodyIn').value='';
+    $('secTitleIn').value='';
+    updateSecEstimate();
+    if(!transmit&&r.armored){copyText(r.armored);toast(`Sealed (${r.chunks} ch) & copied OGSN1 drop`,'ok');}
+    else if(secMode==='self'){toast(`Sealed into local vault (${r.bytes} B)`,'ok');}
+    else{toast(`Encrypting & sending ${r.chunks} chunk(s) over ${r.transport}`,'ok');}
+    await loadSecNotes(true);
+  }catch(e){toast(e.message,'err');}
+  finally{$('secSendBtn').disabled=false;}
+}
+
+function startSecOpen(noteId){
+  if(!SEC_DATA)return;
+  const n=(SEC_DATA.notes||[]).find(x=>x.noteId===noteId);
+  if(!n)return;
+  srActiveId=noteId;srUnlocked=false;srBurnOnClose=false;
+  $('srTitle').textContent=n.sealedDrop?'Unlock Sealed Drop':'Open Encrypted Note';
+  $('srMeta').textContent=`Note #${n.idHex} · ${n.transport} · ${n.bytes} B`;
+  $('srBurnWarn').style.display=n.burnAfterRead?'block':'none';
+  $('srPassIn').value='';
+  $('srBody').textContent='';
+  $('secReadModal').classList.add('open');
+  if(n.needsPassphrase){
+    $('srLockPane').style.display='block';
+    $('srPlainPane').style.display='none';
+    setTimeout(()=>$('srPassIn').focus(),40);
+  }else{
+    $('srLockPane').style.display='none';
+    $('srPlainPane').style.display='none';
+    submitSecUnlock();
+  }
+}
+
+async function submitSecUnlock(){
+  if(!srActiveId)return;
+  try{
+    const r=await api('/api/v1/secnotes/open',{noteId:srActiveId,passphrase:$('srPassIn').value||'',burnNow:false});
+    $('srPassIn').value='';
+    srUnlocked=true;
+    srBurnOnClose=!!r.burnAfterRead;
+    $('srTitle').textContent=r.title||'Secure Note';
+    const sigTxt=r.signaturePresent?(r.signatureValid?'Verified Ed25519':'Invalid Signature'):'Unsigned';
+    $('srMeta').textContent=`From: ${r.senderName||'Anonymous'} · ${sigTxt}`+(r.senderEdPubHex?` · Key ${r.senderEdPubHex.slice(0,12)}`:'');
+    $('srBurnWarn').style.display=srBurnOnClose?'block':'none';
+    $('srBody').textContent=r.body||'';
+    $('srLockPane').style.display='none';
+    $('srPlainPane').style.display='block';
+    $('srBurnCloseBtn').style.display=srBurnOnClose?'inline-flex':'none';
+    $('srNormalCloseBtn').style.display=srBurnOnClose?'none':'inline-flex';
+  }catch(e){
+    $('srPassIn').value='';
+    toast(e.message,'err');
+    if($('srLockPane').style.display==='none')closeSecReadModal();
+  }
+}
+
+async function closeSecReadModal(){
+  const id=srActiveId, doBurn=srUnlocked&&srBurnOnClose;
+  srActiveId=0;srUnlocked=false;srBurnOnClose=false;
+  $('srBody').textContent='';
+  $('srPassIn').value='';
+  $('secReadModal').classList.remove('open');
+  if(doBurn&&id){
+    try{await api('/api/v1/secnotes/burn',{noteId:id});toast('Note permanently burned & wiped','ok');}
+    catch(_){}
+    loadSecNotes(false);
+  }
+}
+
+async function burnSecNote(noteId){
+  if(!confirm('Permanently wipe this encrypted note from the T-Deck?'))return;
+  try{await api('/api/v1/secnotes/burn',{noteId});toast('Note wiped','ok');loadSecNotes(true);}
+  catch(e){toast(e.message,'err');}
+}
+
+async function copySecArmored(noteId){
+  try{
+    const r=await api('/api/v1/secnotes/open',{noteId,exportOnly:true});
+    if(r.armored)copyText(r.armored);
+  }catch(e){toast(e.message,'err');}
+}
+
+function openSecImportModal(){
+  $('secImpIn').value='';
+  $('secImportModal').classList.add('open');
+  setTimeout(()=>$('secImpIn').focus(),40);
+}
+
+async function submitSecImport(){
+  const raw=($('secImpIn').value||'').trim();
+  if(!raw){toast('Paste an OGSN1:... string','err');return;}
+  try{
+    await api('/api/v1/secnotes/import',{armored:raw});
+    $('secImportModal').classList.remove('open');
+    toast('Encrypted drop imported to vault','ok');
+    loadSecNotes(true);
   }catch(e){toast(e.message,'err');}
 }
 

@@ -28,6 +28,7 @@ enum class PortNum : uint32_t {
   NodeInfo = 4,
   Routing = 5,
   Telemetry = 67,
+  PrivateApp = 256,
 };
 
 // Default Meshtastic AQ== 16-byte PSK
@@ -73,6 +74,10 @@ struct DecodedPacket {
   int32_t lonE7 = 0;
   int32_t altMeters = 0;
   uint32_t posTimeSec = 0;
+
+  // PrivateApp (PortNum::PrivateApp = 256, e.g. Off Grid OS Secure Notes chunks/ACKs)
+  uint8_t rawPayload[160]{};
+  size_t rawPayloadLen = 0;
 };
 
 namespace detail {
@@ -363,6 +368,12 @@ inline bool decodeDataPb(const uint8_t* buf, size_t len, DecodedPacket& out) {
   if (out.port == PortNum::Routing) {
     return payload == nullptr || decodeRoutingPb(payload, payloadLen, out);
   }
+  if (out.port == PortNum::PrivateApp) {
+    if (payload == nullptr || payloadLen == 0 || payloadLen > sizeof(out.rawPayload)) return false;
+    std::memcpy(out.rawPayload, payload, payloadLen);
+    out.rawPayloadLen = payloadLen;
+    return true;
+  }
   return true;  // Valid protobuf Data for other known portnum (e.g., Telemetry)
 }
 
@@ -613,6 +624,29 @@ inline size_t encodeAckPacket(uint32_t fromNode,
   h.channelHash = ch.hashByte;
   return encodeChannelDataPacket(h, PortNum::Routing, routingPb, routingLen, requestId, ch.psk,
                                  ch.pskLen, outBuf, outCap);
+}
+
+// Meshtastic PRIVATE_APP (PortNum 256) opaque binary carrier (relayed by Meshtastic repeaters,
+// ignored by chat UIs — used for Off Grid OS end-to-end encrypted Secure Note chunks & ACKs).
+inline size_t encodePrivateAppPacket(uint32_t fromNode,
+                                     uint32_t toNode,
+                                     uint32_t packetId,
+                                     const MeshChannel& ch,
+                                     const uint8_t* data,
+                                     size_t dataLen,
+                                     uint8_t* outBuf,
+                                     size_t outCap) {
+  if (data == nullptr || dataLen == 0 || dataLen > 160U) return 0;
+  PacketHeader h{};
+  h.to = toNode;
+  h.from = fromNode;
+  h.id = packetId;
+  h.hopLimit = 3;
+  h.hopStart = 3;
+  h.wantAck = false;
+  h.channelHash = ch.hashByte;
+  return encodeChannelDataPacket(h, PortNum::PrivateApp, data, dataLen, 0, ch.psk, ch.pskLen,
+                                 outBuf, outCap, false);
 }
 
 // Meshtastic 2.5+ PKI Direct Message (X25519 + SHA-256 + AES-256-CCM, channel == 0)

@@ -29,6 +29,7 @@
 #include "lily/lua/lua_screens.hpp"
 #include "lily/mesh/mesh_screens.hpp"
 #include "lily/mesh/mesh_service.hpp"
+#include "lily/mesh/secure_note_service.hpp"
 #include "lily/radio/radio_screens.hpp"
 #include "lily/radio/radio_service.hpp"
 #include "lily/ui/boot_splash.hpp"
@@ -52,6 +53,7 @@ lily::bsp::BspDiagReport gDiag{};
 lily::bsp::UsbSdTransfer gUsbTransfer;
 lily::radio::RadioService gRadio;
 lily::mesh::MeshService* gMesh = nullptr;
+lily::mesh::SecureNoteService* gSecNotes = nullptr;
 lily::gps::GpsService* gGps = nullptr;
 lily::audio::AudioService* gAudio = nullptr;
 lily::conn::WifiService* gWifi = nullptr;
@@ -135,6 +137,33 @@ void onMeshIncoming(const lily::core::MeshMessage& msg, void*) {
   gShell.setTransientLivePill(lily::ui::LivePillMode::Message, pill, 4500);
 }
 
+void onSecureNoteIncoming(const lily::mesh::SecureVaultEntry& entry, void*) {
+  if (gAudio != nullptr && !entry.outgoing) {
+    gAudio->playMessageAlert(false, false);
+  }
+  char pill[24];
+  snprintf(pill, sizeof(pill), "NOTE · %s",
+           entry.isSealedDrop() ? "Sealed drop" : "Encrypted");
+  gShell.setTransientLivePill(lily::ui::LivePillMode::Message, pill, 5000);
+  gShell.showToast(entry.isBurnAfterRead() ? "New Burn-After-Read note!" : "New Secure Note!",
+                   lily::ui::ToastTone::Info, 2600);
+}
+
+void onMeshRawData(lily::core::MeshProtocol proto,
+                   uint32_t fromNode,
+                   const uint8_t* data,
+                   size_t len,
+                   float rssiDbm,
+                   float snrDb,
+                   uint8_t hops,
+                   void*) {
+  if (gSecNotes == nullptr) return;
+  const auto tr = (proto == lily::core::MeshProtocol::MeshCore)
+                      ? lily::mesh::SecureTransport::MeshCore
+                      : lily::mesh::SecureTransport::Meshtastic;
+  gSecNotes->handleWireFrame(tr, fromNode, data, len, rssiDbm, snrDb, hops);
+}
+
 void onRadioRx(const lily::radio::RadioPacket& pkt, void*) {
   char pill[24];
   const int rssiInt = static_cast<int>(std::lround(pkt.rssiDbm));
@@ -151,7 +180,11 @@ void onRadioRx(const lily::radio::RadioPacket& pkt, void*) {
   Serial.printf("[RADIO RX] len=%u rssi=%.1f dBm snr=%.1f dB crcErr=%d\n", pkt.len,
                 static_cast<double>(pkt.rssiDbm), static_cast<double>(pkt.snrDb),
                 pkt.crcError ? 1 : 0);
-  if (gMesh != nullptr) {
+  if (gSecNotes != nullptr && !pkt.crcError &&
+      lily::core::secnote::isSecureNoteWireFrame(pkt.data, pkt.len)) {
+    gSecNotes->handleWireFrame(lily::mesh::SecureTransport::RawLoRa, 0U, pkt.data, pkt.len,
+                               pkt.rssiDbm, pkt.snrDb, 0U);
+  } else if (gMesh != nullptr) {
     gMesh->handleRxPacket(pkt);
   }
   if (gLuaRt != nullptr && gLuaRt->isRunning()) {
@@ -177,6 +210,9 @@ void onRadioTxDone(uint32_t airtimeMs, bool ok, void*) {
                 static_cast<unsigned long>(gRadio.metrics().txCount));
   if (gMesh != nullptr) {
     gMesh->handleTxDone(airtimeMs, ok);
+  }
+  if (gSecNotes != nullptr) {
+    gSecNotes->handleTxDone(airtimeMs, ok);
   }
 }
 
@@ -522,6 +558,7 @@ void confirmOtaBootIfPending(uint32_t nowMs) {
         "[OTA] HEALTH GATE TIMEOUT (45s, core=%d conn=%d DRAM=%luKB) — auto-rolling back!\n",
         coreHealthy ? 1 : 0, connHealthy ? 1 : 0, static_cast<unsigned long>(freeDram / 1024UL));
     if (gMesh != nullptr) gMesh->flushPersistence();
+    if (gSecNotes != nullptr) gSecNotes->flushPersistence();
     delay(150);
     esp_ota_mark_app_invalid_rollback_and_reboot();
   }
@@ -683,6 +720,13 @@ void setup() {
   if (gMesh != nullptr) {
     gMesh->init(gBsp, gRadio);
     gMesh->setIncomingCallback(onMeshIncoming, nullptr);
+    gMesh->setRawDataCallback(onMeshRawData, nullptr);
+  }
+
+  gSecNotes = allocInPsram<lily::mesh::SecureNoteService>();
+  if (gSecNotes != nullptr && gMesh != nullptr) {
+    gSecNotes->init(gBsp, gRadio, *gMesh);
+    gSecNotes->setIncomingCallback(onSecureNoteIncoming, nullptr);
   }
 
   gGps = allocInPsram<lily::gps::GpsService>();
@@ -761,6 +805,7 @@ void setup() {
     wh.onReplayBoot = [](void*) { gBootSplash.start(millis(), 2400U); };
     wh.onGoHome = [](void*) { gShell.goHome(); };
     wh.lvgl = &gBridge;
+    wh.secNotes = gSecNotes;
     wh.onWifiBeforeEnable = [](void*) {
       if (gBle != nullptr && gBle->isEnabled()) {
         gBle->setEnabled(false);
@@ -899,7 +944,7 @@ void setup() {
     lily::conn::registerMapDownloaderScreen(gShell, *gWifi, *gMapDl, *gGps);
   }
   if (gAudio != nullptr) {
-    lily::conn::registerFilesAndNotesScreens(gShell, *gAudio);
+    lily::conn::registerFilesAndNotesScreens(gShell, *gAudio, gMesh, gSecNotes);
   }
   if (gMesh != nullptr && gGps != nullptr && gAudio != nullptr && gWifi != nullptr &&
       gBle != nullptr && gCompanion != nullptr) {
@@ -1135,6 +1180,9 @@ void loop() {
       gShell.state().unreadMessages = clamped;
       gShell.refreshStatusBar();
     }
+  }
+  if (gSecNotes != nullptr) {
+    gSecNotes->tick(now);
   }
   gBootSplash.tick(now);
   gBridge.tick(now);

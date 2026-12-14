@@ -519,6 +519,23 @@ inline size_t encodeAckPacket(uint32_t ackHash, uint8_t* outBuf, size_t outCap) 
   return 6;
 }
 
+// Flood-routed GRP_DATA (PayloadType::GrpData = 0x06) opaque binary carrier.
+// Standard MeshCore repeaters flood-relay GrpData frames while chat clients ignore them.
+inline size_t encodeGrpDataPacket(const uint8_t* payload,
+                                  size_t payloadLen,
+                                  uint8_t* outBuf,
+                                  size_t outCap) {
+  if (payload == nullptr || payloadLen == 0 || payloadLen > 160U || outBuf == nullptr ||
+      outCap < 2U + payloadLen) {
+    return 0;
+  }
+  outBuf[0] = static_cast<uint8_t>((static_cast<uint8_t>(PayloadType::GrpData) << 2) |
+                                   static_cast<uint8_t>(RouteType::Flood));
+  outBuf[1] = 0x00;  // path_len = 0
+  std::memcpy(outBuf + 2, payload, payloadLen);
+  return 2U + payloadLen;
+}
+
 // ============================================================
 // Decoder (GRP_TXT, ADVERT, TXT_MSG, ACK)
 // ============================================================

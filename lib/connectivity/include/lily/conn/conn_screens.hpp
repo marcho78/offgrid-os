@@ -8,6 +8,7 @@
 #include "lily/conn/wifi_service.hpp"
 #include "lily/gps/gps_service.hpp"
 #include "lily/mesh/mesh_service.hpp"
+#include "lily/mesh/secure_note_service.hpp"
 #include "lily/radio/radio_service.hpp"
 #include "lily/ui/screen.hpp"
 
@@ -23,7 +24,10 @@ void registerMapDownloaderScreen(ui::ScreenManager& mgr,
                                  MapDownloadService& mapDl,
                                  gps::GpsService& gps);
 
-void registerFilesAndNotesScreens(ui::ScreenManager& mgr, audio::AudioService& audio);
+void registerFilesAndNotesScreens(ui::ScreenManager& mgr,
+                                  audio::AudioService& audio,
+                                  mesh::MeshService* mesh = nullptr,
+                                  mesh::SecureNoteService* secNotes = nullptr);
 
 void registerSystemSettingsScreens(ui::ScreenManager& mgr,
                                    radio::RadioService& radio,
