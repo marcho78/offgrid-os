@@ -149,6 +149,7 @@ class WebConsoleServer {
   void handleAgentState();
   void handleAgentConfig();
   void handleAgentTest();
+  void handleAgentTestKey();
   void handleAgentClearLog();
   void releaseMirrorResources();
 
@@ -230,6 +231,7 @@ class WebConsoleServer {
   core::agent::AgentConfig agentCfgScratch_{};
   AgentRuntimeSnapshot agentSnapScratch_{};
   AgentTestStatus agentTestScratch_{};
+  AgentKeyTestStatus agentKeyTestScratch_{};
   AgentLogEntry agentLogScratch_{};
 };
 

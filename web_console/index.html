@@ -1539,8 +1539,10 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <div style="display:flex;gap:8px;width:100%;flex-wrap:wrap">
               <input class="input mono" id="agApiKey" type="password" autocomplete="new-password" style="flex:1;min-width:200px" placeholder="Paste Grok (xai-...) or OpenAI (sk-...) API key">
               <button type="button" class="btn btn-primary btn-sm" onclick="saveAgentApiKey()">Save Key</button>
+              <button type="button" class="btn btn-sm" id="agKeyTestBtn" onclick="testAgentApiKey()">Test Key</button>
               <button type="button" class="btn btn-danger btn-sm" id="agClearKeyBtn" onclick="clearAgentApiKey()" style="display:none">Clear Key</button>
             </div>
+            <div class="agent-test-box" id="agKeyTestOut"></div>
           </div>
         </div>
 
@@ -1559,12 +1561,12 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           <div class="row row-col">
             <div class="row-col-top">
               <div class="row-info">
-                <div class="row-title">Maximum Reply Length</div>
-                <div class="row-sub">Keeps answers concise; replies over 154 chars auto-split cleanly into paced LoRa packets</div>
+                <div class="row-title">Maximum Reply Length (Hard Cap)</div>
+                <div class="row-sub">Replies stay short &amp; radio-friendly by default (1–2 sentences); only uses more when needed, never exceeding this cap</div>
               </div>
-              <span class="range-val num" id="agMaxCharsVal">500 chars</span>
+              <span class="range-val num" id="agMaxCharsVal">Up to 200 chars</span>
             </div>
-            <div class="range-wrap"><input type="range" id="agMaxChars" min="80" max="500" step="10" value="500" oninput="updateAgentCounters();markAgentDirty()"></div>
+            <div class="range-wrap"><input type="range" id="agMaxChars" min="60" max="200" step="10" value="200" oninput="updateAgentCounters();markAgentDirty()"></div>
           </div>
           <div class="row">
             <div class="row-info">
@@ -4132,9 +4134,9 @@ function clearAgentDirty(){
 function updateAgentCounters(){
   const p=$('agPersona')?$('agPersona').value:'';
   if($('agPersonaCnt'))$('agPersonaCnt').textContent=`${p.length} / 279`;
-  const mc=+($('agMaxChars')?$('agMaxChars').value:500);
-  const pkts=Math.min(4,Math.max(1,Math.ceil(mc/154)));
-  if($('agMaxCharsVal'))$('agMaxCharsVal').textContent=`${mc} chars · up to ${pkts} LoRa pkt${pkts>1?'s':''}`;
+  const mc=+($('agMaxChars')?$('agMaxChars').value:200);
+  const pkts=Math.min(2,Math.max(1,Math.ceil(mc/154)));
+  if($('agMaxCharsVal'))$('agMaxCharsVal').textContent=`Up to ${mc} chars (max ${pkts} LoRa pkt${pkts>1?'s':''})`;
   const pct=+($('agPubPct')?$('agPubPct').value:15);
   if($('agPubPctVal'))$('agPubPctVal').textContent=pct+'%';
 }
@@ -4172,7 +4174,7 @@ function syncAgentFormFromState(d){
   renderAgentModelChips(agentStagedProv,$('agModel').value);
   $('agCustomUrl').value=c.customUrl||'';
   $('agPersona').value=c.persona||'';
-  $('agMaxChars').value=String(c.maxReplyChars||500);
+  $('agMaxChars').value=String(c.maxReplyChars||200);
   $('agAutoTag').checked=!!c.addAutoTag;
   $('agOfflineEn').checked=!!c.offlineFallback;
   $('agOfflineMsg').value=c.offlineAwayMsg||'';
@@ -4189,7 +4191,7 @@ function syncAgentFormFromState(d){
 }
 function renderAgentState(d){
   AG=d;agentRev=d.revision||0;
-  const rt=d.runtime||{}, cfg=d.config||{}, ts=d.test||{}, log=d.log||[];
+  const rt=d.runtime||{}, cfg=d.config||{}, ts=d.test||{}, kt=d.keyTest||{}, log=d.log||[];
   $('agentHero').classList.toggle('armed',!!rt.enabled);
   $('agEn').checked=!!rt.enabled;
   $('agentArmLabel').textContent=rt.enabled?'ARMED':'Off';
@@ -4199,7 +4201,7 @@ function renderAgentState(d){
   $('agentBudgetPill').textContent=`${rt.hourlyUsed||0} / ${rt.hourlyLimit||20} this hr · ${rt.totalReplies||0} total`;
   $('agentWifiPill').textContent=rt.wifiOnline?'Wi-Fi Online':'Offline (Fallback)';
   $('agentWifiPill').className='tag '+(rt.wifiOnline?'ok':'warn');
-  $('agentHeroSub').textContent=`${cfg.providerName||'Grok (xAI)'} · ${cfg.model||'grok-3-mini'} · Max ${cfg.maxReplyChars||500} chars${cfg.addAutoTag?' · [Auto] tag':' · Natural style'}`;
+  $('agentHeroSub').textContent=`${cfg.providerName||'Grok (xAI)'} · ${cfg.model||'grok-3-mini'} · Max ${cfg.maxReplyChars||200} chars${cfg.addAutoTag?' · [Auto] tag':' · Natural style'}`;
 
   const errBox=$('agentErrBox');
   if(rt.lastError){errBox.textContent='Last Agent notice: '+rt.lastError;errBox.classList.add('show');}
@@ -4218,9 +4220,39 @@ function renderAgentState(d){
 
   if(!agentDirty)syncAgentFormFromState(d);
 
+  // Inline API Key Verification Result
+  const kBtn=$('agKeyTestBtn');
+  if(kBtn){
+    kBtn.disabled=!!(kt.running||ts.running);
+    kBtn.textContent=kt.running?'Testing Key...':'Test Key';
+  }
+  const kBox=$('agKeyTestOut');
+  if(kBox){
+    if(kt.running){
+      kBox.className='agent-test-box show';
+      kBox.innerHTML=`<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tag accent">Checking</span><span>Verifying API key &amp; <strong>${esc(kt.model||cfg.model||'')}</strong> against ${esc(kt.provider||cfg.providerName||'provider')} over TLS...</span></div>`;
+    }else if(kt.hasResult){
+      kBox.className='agent-test-box show';
+      if(kt.ok){
+        kBox.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tag ok">✓ Key Valid</span><span>${esc(kt.message||'API key & model verified')}</span></div>
+          <span class="row-sub num">${esc(kt.provider||'')} · ${esc(kt.model||'')} · ${kt.latencyMs||0} ms</span>
+        </div>`;
+      }else{
+        kBox.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+          <span class="tag danger">✗ Key Check Failed</span>
+          <span class="row-sub num">${esc(kt.provider||'')} · ${esc(kt.model||'')} · ${kt.latencyMs||0} ms</span>
+        </div>
+        <div style="color:var(--danger)">${esc(kt.message||'Verification failed')}</div>`;
+      }
+    }else{
+      kBox.className='agent-test-box';
+    }
+  }
+
   // Dry-Run Test Panel
-  agentTestPolling=!!ts.running;
-  $('agTestBtn').disabled=!!ts.running;
+  agentTestPolling=!!(ts.running||kt.running);
+  $('agTestBtn').disabled=!!(ts.running||kt.running);
   $('agTestBtn').textContent=ts.running?'Testing...':'Run Dry-Run Test';
   const box=$('agTestOut');
   if(ts.running){
@@ -4310,13 +4342,33 @@ async function clearAgentApiKey(){
     pollStatus();
   }catch(e){toast(e.message,'err');}
 }
+async function testAgentApiKey(){
+  const raw=($('agApiKey').value||'').trim();
+  const payload={
+    provider:agentStagedProv,
+    model:$('agModel').value.trim(),
+    customUrl:$('agCustomUrl').value.trim()
+  };
+  if(raw)payload.apiKey=raw;
+  try{
+    await api('/api/v1/agent/test_key',payload);
+    agentTestPolling=true;
+    toast(raw?'Testing pasted API key...':'Testing saved API key...','ok');
+    await loadAgentState(false);
+    setTimeout(()=>{if(agentTestPolling)loadAgentState(false);},800);
+    setTimeout(()=>{if(agentTestPolling)loadAgentState(false);},1900);
+  }catch(e){
+    toast(e.message,'err');
+    await loadAgentState(false);
+  }
+}
 async function saveAgentConfig(){
   const payload={
     provider:agentStagedProv,
     model:$('agModel').value.trim(),
     customUrl:$('agCustomUrl').value.trim(),
     persona:$('agPersona').value.trim(),
-    maxReplyChars:+$('agMaxChars').value||500,
+    maxReplyChars:+$('agMaxChars').value||200,
     addAutoTag:$('agAutoTag').checked,
     offlineFallback:$('agOfflineEn').checked,
     offlineAwayMsg:$('agOfflineMsg').value.trim(),

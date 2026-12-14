@@ -44,6 +44,17 @@ struct AgentTestStatus {
   char error[128]{};
 };
 
+struct AgentKeyTestStatus {
+  bool running = false;
+  bool hasResult = false;
+  bool ok = false;
+  uint16_t httpStatus = 0;
+  uint32_t latencyMs = 0;
+  char providerName[28]{};
+  char model[core::agent::kMaxModelLen]{};
+  char message[140]{};
+};
+
 struct AgentRuntimeSnapshot {
   bool enabled = false;
   bool busy = false;
@@ -92,6 +103,13 @@ class AgentService {
   void copyTestStatus(AgentTestStatus& out) const;
   AgentTestStatus testStatus() const;
 
+  // Lightweight API key & model verification ping (optional unsaved key override; zero LoRa TX)
+  core::Error startKeyTest(core::agent::AgentProvider provider,
+                           const char* model,
+                           const char* customUrl,
+                           const char* overrideApiKey = nullptr);
+  void copyKeyTestStatus(AgentKeyTestStatus& out) const;
+
   void copySnapshot(AgentRuntimeSnapshot& out) const;
   AgentRuntimeSnapshot snapshot() const;
   size_t logCount() const;
@@ -115,6 +133,12 @@ class AgentService {
 
   struct PendingJob {
     bool dryRun = false;
+    bool keyTest = false;
+    core::agent::AgentProvider testProvider = core::agent::AgentProvider::Grok;
+    char testModel[core::agent::kMaxModelLen]{};
+    char testCustomUrl[core::agent::kMaxUrlLen]{};
+    bool hasOverrideKey = false;
+    char overrideKey[core::agent::kMaxApiKeyLen + 1]{};
     core::MeshProtocol protocol = core::MeshProtocol::MeshCore;
     bool isChannel = false;
     uint8_t channelId = 0;
@@ -132,7 +156,10 @@ class AgentService {
     bool ready = false;
     bool ok = false;
     bool dryRun = false;
+    bool keyTest = false;
+    uint16_t httpStatus = 0;
     uint32_t latencyMs = 0;
+    char providerName[28]{};
     core::MeshProtocol protocol = core::MeshProtocol::MeshCore;
     bool isChannel = false;
     uint8_t channelId = 0;
@@ -206,6 +233,7 @@ class AgentService {
   WorkerOutput workerOut_{};
   OutboundQueue txQueue_{};
   AgentTestStatus testStatus_{};
+  AgentKeyTestStatus keyTestStatus_{};
 
   AgentReplyCallback replyCb_ = nullptr;
   void* replyCtx_ = nullptr;

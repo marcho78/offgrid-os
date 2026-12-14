@@ -291,6 +291,7 @@ void WebConsoleServer::registerRoutes() {
   server_.on("/api/v1/agent/state", HTTP_GET, [this]() { handleAgentState(); });
   server_.on("/api/v1/agent/config", HTTP_POST, [this]() { handleAgentConfig(); });
   server_.on("/api/v1/agent/test", HTTP_POST, [this]() { handleAgentTest(); });
+  server_.on("/api/v1/agent/test_key", HTTP_POST, [this]() { handleAgentTestKey(); });
   server_.on("/api/v1/agent/clear_log", HTTP_POST, [this]() { handleAgentClearLog(); });
 
   server_.onNotFound([this]() {
@@ -4240,6 +4241,7 @@ void WebConsoleServer::handleAgentState() {
 
   hooks_.agent->copySnapshot(agentSnapScratch_);
   hooks_.agent->copyTestStatus(agentTestScratch_);
+  hooks_.agent->copyKeyTestStatus(agentKeyTestScratch_);
   const auto& cfg = hooks_.agent->config();
 
   JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
@@ -4300,6 +4302,20 @@ void WebConsoleServer::handleAgentState() {
   j.appendQuoted(agentTestScratch_.reply);
   j.append(",\"error\":");
   j.appendQuoted(agentTestScratch_.error);
+
+  j.append("},\"keyTest\":{");
+  j.appendf("\"running\":%s,\"hasResult\":%s,\"ok\":%s,\"httpStatus\":%u,\"latencyMs\":%lu,"
+            "\"provider\":",
+            agentKeyTestScratch_.running ? "true" : "false",
+            agentKeyTestScratch_.hasResult ? "true" : "false",
+            agentKeyTestScratch_.ok ? "true" : "false",
+            static_cast<unsigned>(agentKeyTestScratch_.httpStatus),
+            static_cast<unsigned long>(agentKeyTestScratch_.latencyMs));
+  j.appendQuoted(agentKeyTestScratch_.providerName);
+  j.append(",\"model\":");
+  j.appendQuoted(agentKeyTestScratch_.model);
+  j.append(",\"message\":");
+  j.appendQuoted(agentKeyTestScratch_.message);
 
   j.append("},\"log\":[");
   const size_t cnt = hooks_.agent->logCount();
@@ -4490,6 +4506,78 @@ void WebConsoleServer::handleAgentTest() {
       sendErrJson(503, "LOW_RAM", msg);
     } else {
       sendErrJson(422, "TEST_FAILED", msg);
+    }
+    return;
+  }
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"ok\":true,\"revision\":%lu}",
+            static_cast<unsigned long>(hooks_.agent->revision()));
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleAgentTestKey() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (hooks_.agent == nullptr) {
+    sendErrJson(503, "UNAVAILABLE", "Agent Mode service not ready");
+    return;
+  }
+
+  const String body = server_.arg("plain");
+  const char* s = body.c_str();
+  const size_t n = body.length();
+
+  const auto& cfg = hooks_.agent->config();
+  auto prov = cfg.provider;
+  int64_t iv = 0;
+  if (core::web::jsonGetInt(s, n, "provider", iv)) {
+    if (iv < 0 || iv > 2) {
+      sendErrJson(422, "VALIDATION_ERROR", "Provider must be 0 (Grok), 1 (OpenAI), or 2 (Custom)");
+      return;
+    }
+    prov = static_cast<core::agent::AgentProvider>(iv);
+  }
+
+  char modelIn[core::agent::kMaxModelLen]{};
+  if (!core::web::jsonGetString(s, n, "model", modelIn, sizeof(modelIn)) || modelIn[0] == '\0') {
+    snprintf(modelIn, sizeof(modelIn), "%s",
+             (prov == cfg.provider && cfg.model[0]) ? cfg.model
+                                                    : core::agent::defaultModelForProvider(prov));
+  }
+
+  char urlIn[core::agent::kMaxUrlLen]{};
+  if (!core::web::jsonGetString(s, n, "customUrl", urlIn, sizeof(urlIn))) {
+    snprintf(urlIn, sizeof(urlIn), "%s", cfg.customUrl);
+  }
+  if (prov == core::agent::AgentProvider::Custom && !core::agent::isSafeEndpointUrl(urlIn)) {
+    sendErrJson(422, "INVALID_URL",
+                "Custom URL must use https:// (or http:// on private LAN 192.168./10./172./.local)");
+    return;
+  }
+
+  // Optional unsaved key override read into PSRAM scratch and zeroed immediately
+  core::secnote::secureZero(secTextBuf_, sizeof(secTextBuf_));
+  const bool hasInKey =
+      core::web::jsonGetString(s, n, "apiKey", secTextBuf_, core::agent::kMaxApiKeyLen + 2U) &&
+      secTextBuf_[0] != '\0';
+
+  const auto err =
+      hooks_.agent->startKeyTest(prov, modelIn, urlIn, hasInKey ? secTextBuf_ : nullptr);
+  core::secnote::secureZero(secTextBuf_, sizeof(secTextBuf_));
+
+  if (err != core::Error::Ok) {
+    hooks_.agent->copySnapshot(agentSnapScratch_);
+    const char* msg = agentSnapScratch_.lastError[0] ? agentSnapScratch_.lastError
+                                                     : "Could not start API key check";
+    if (err == core::Error::BusBusy) {
+      sendErrJson(409, "AGENT_BUSY", "Agent is already handling a request");
+    } else if (err == core::Error::Blocked) {
+      sendErrJson(409, "WIFI_OFFLINE", msg);
+    } else if (err == core::Error::OutOfMemory) {
+      sendErrJson(503, "LOW_RAM", msg);
+    } else {
+      sendErrJson(422, "KEY_TEST_FAILED", msg);
     }
     return;
   }

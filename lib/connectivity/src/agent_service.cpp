@@ -192,6 +192,7 @@ core::Error AgentService::setApiKey(const char* rawKey) {
 core::Error AgentService::clearApiKey() {
   if (lock_ != nullptr && xSemaphoreTake(lock_, pdMS_TO_TICKS(100)) == pdTRUE) {
     core::secnote::secureZero(apiKey_, sizeof(apiKey_));
+    keyTestStatus_ = AgentKeyTestStatus{};
     xSemaphoreGive(lock_);
   }
   Preferences prefs;
@@ -335,6 +336,14 @@ void AgentService::copyTestStatus(AgentTestStatus& out) const {
   out = AgentTestStatus{};
   if (lock_ != nullptr && xSemaphoreTake(lock_, pdMS_TO_TICKS(50)) == pdTRUE) {
     out = testStatus_;
+    xSemaphoreGive(lock_);
+  }
+}
+
+void AgentService::copyKeyTestStatus(AgentKeyTestStatus& out) const {
+  out = AgentKeyTestStatus{};
+  if (lock_ != nullptr && xSemaphoreTake(lock_, pdMS_TO_TICKS(50)) == pdTRUE) {
+    out = keyTestStatus_;
     xSemaphoreGive(lock_);
   }
 }
@@ -559,6 +568,107 @@ core::Error AgentService::startTestPrompt(const char* promptText) {
   return core::Error::Ok;
 }
 
+core::Error AgentService::startKeyTest(core::agent::AgentProvider provider,
+                                       const char* model,
+                                       const char* customUrl,
+                                       const char* overrideApiKey) {
+  if (!initialized_) return core::Error::NotInitialized;
+  if (workerBusy_.load()) return core::Error::BusBusy;
+  if (wifi_ == nullptr || !wifi_->isConnected()) {
+    setLastError("Connect to Wi-Fi first to test API key");
+    return core::Error::Blocked;
+  }
+
+  // Trim optional unsaved API key override
+  const char* trimmedKey = overrideApiKey;
+  size_t trimmedLen = 0;
+  if (trimmedKey != nullptr) {
+    while (*trimmedKey == ' ' || *trimmedKey == '\t' || *trimmedKey == '\r' || *trimmedKey == '\n') {
+      ++trimmedKey;
+    }
+    trimmedLen = std::strlen(trimmedKey);
+    while (trimmedLen > 0 &&
+           (trimmedKey[trimmedLen - 1] == ' ' || trimmedKey[trimmedLen - 1] == '\t' ||
+            trimmedKey[trimmedLen - 1] == '\r' || trimmedKey[trimmedLen - 1] == '\n')) {
+      --trimmedLen;
+    }
+  }
+  const bool hasOverride = (trimmedLen > 0);
+  if (hasOverride && trimmedLen > core::agent::kMaxApiKeyLen) {
+    setLastError("API key length invalid");
+    return core::Error::InvalidArg;
+  }
+  if (provider != core::agent::AgentProvider::Custom && !hasOverride && !hasApiKey()) {
+    setLastError("Paste or save a Grok or ChatGPT API key first");
+    return core::Error::InvalidArg;
+  }
+
+  const char* useCustomUrl =
+      (customUrl != nullptr && customUrl[0] != '\0') ? customUrl : config_.customUrl;
+  const char* url = nullptr;
+  if (provider == core::agent::AgentProvider::Grok) {
+    url = "https://api.x.ai/v1/chat/completions";
+  } else if (provider == core::agent::AgentProvider::OpenAI) {
+    url = "https://api.openai.com/v1/chat/completions";
+  } else {
+    url = useCustomUrl;
+  }
+  if (!core::agent::isSafeEndpointUrl(url)) {
+    setLastError("Invalid endpoint URL (HTTPS required for public hosts)");
+    return core::Error::InvalidArg;
+  }
+  if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < kMinInternalDramForTls) {
+    setLastError("Low internal DRAM for TLS (pause BLE first)");
+    return core::Error::OutOfMemory;
+  }
+
+  const char* useModel = (model != nullptr && model[0] != '\0')
+                             ? model
+                             : core::agent::defaultModelForProvider(provider);
+
+  job_ = PendingJob{};
+  job_.keyTest = true;
+  job_.testProvider = provider;
+  copyStr(job_.testModel, useModel);
+  if (provider == core::agent::AgentProvider::Custom) {
+    copyStr(job_.testCustomUrl, useCustomUrl);
+  }
+  if (hasOverride) {
+    job_.hasOverrideKey = true;
+    std::memcpy(job_.overrideKey, trimmedKey, trimmedLen);
+    job_.overrideKey[trimmedLen] = '\0';
+  }
+
+  if (lock_ != nullptr && xSemaphoreTake(lock_, pdMS_TO_TICKS(50)) == pdTRUE) {
+    keyTestStatus_ = AgentKeyTestStatus{};
+    keyTestStatus_.running = true;
+    copyStr(keyTestStatus_.providerName, core::agent::providerName(provider));
+    copyStr(keyTestStatus_.model, useModel);
+    xSemaphoreGive(lock_);
+  }
+
+  workerBusy_.store(true);
+  setLastError("");
+  setStatus("Verifying API key...");
+
+  const BaseType_t rc =
+      xTaskCreatePinnedToCore(workerEntry, "agent_ktest", kWorkerStackBytes, this, 1, &taskHandle_, 0);
+  if (rc != pdPASS) {
+    core::secnote::secureZero(job_.overrideKey, sizeof(job_.overrideKey));
+    job_.hasOverrideKey = false;
+    workerBusy_.store(false);
+    if (lock_ != nullptr && xSemaphoreTake(lock_, pdMS_TO_TICKS(50)) == pdTRUE) {
+      keyTestStatus_.running = false;
+      keyTestStatus_.hasResult = true;
+      keyTestStatus_.ok = false;
+      copyStr(keyTestStatus_.message, "Worker start failed");
+      xSemaphoreGive(lock_);
+    }
+    return core::Error::OutOfMemory;
+  }
+  return core::Error::Ok;
+}
+
 void AgentService::workerEntry(void* arg) {
   auto* self = static_cast<AgentService*>(arg);
   if (self != nullptr) {
@@ -573,35 +683,60 @@ void AgentService::workerEntry(void* arg) {
 void AgentService::runHttpsWorker() {
   const uint32_t t0 = millis();
   const auto cfgSnap = config_;
-  const char* url = core::agent::resolveEndpointUrl(cfgSnap);
+  const auto activeProv = job_.keyTest ? job_.testProvider : cfgSnap.provider;
+  const char* activeModel =
+      job_.keyTest ? (job_.testModel[0] ? job_.testModel
+                                        : core::agent::defaultModelForProvider(activeProv))
+                   : (cfgSnap.model[0] ? cfgSnap.model
+                                       : core::agent::defaultModelForProvider(cfgSnap.provider));
+  const char* url = nullptr;
+  if (job_.keyTest) {
+    if (activeProv == core::agent::AgentProvider::Grok) {
+      url = "https://api.x.ai/v1/chat/completions";
+    } else if (activeProv == core::agent::AgentProvider::OpenAI) {
+      url = "https://api.openai.com/v1/chat/completions";
+    } else {
+      url = job_.testCustomUrl;
+    }
+  } else {
+    url = core::agent::resolveEndpointUrl(cfgSnap);
+  }
   const char* nodeName = (bsp_ != nullptr) ? bsp_->settings().nodeName : "OffGrid";
 
-  // Copy API key locally inside mutex (zeroed right after building auth header!)
+  // Copy API key locally (zeroed right after building auth header!)
   char localKey[core::agent::kMaxApiKeyLen + 1]{};
-  if (lock_ != nullptr && xSemaphoreTake(lock_, pdMS_TO_TICKS(100)) == pdTRUE) {
+  if (job_.keyTest && job_.hasOverrideKey) {
+    copyStr(localKey, job_.overrideKey);
+    core::secnote::secureZero(job_.overrideKey, sizeof(job_.overrideKey));
+    job_.hasOverrideKey = false;
+  } else if (lock_ != nullptr && xSemaphoreTake(lock_, pdMS_TO_TICKS(100)) == pdTRUE) {
     copyStr(localKey, apiKey_);
     xSemaphoreGive(lock_);
   }
 
-  const size_t reqLen = core::agent::buildChatCompletionRequest(
-      cfgSnap, nodeName, job_.threadLabel, job_.trigger, job_.history, job_.historyCount,
-      job_.senderName, job_.incomingText, reqBuf_, sizeof(reqBuf_));
+  const size_t reqLen =
+      job_.keyTest ? core::agent::buildKeyTestRequest(activeModel, reqBuf_, sizeof(reqBuf_))
+                   : core::agent::buildChatCompletionRequest(
+                         cfgSnap, nodeName, job_.threadLabel, job_.trigger, job_.history,
+                         job_.historyCount, job_.senderName, job_.incomingText, reqBuf_,
+                         sizeof(reqBuf_));
 
   WorkerOutput& out = workerRunOut_;
   out = WorkerOutput{};
   out.ready = true;
   out.dryRun = job_.dryRun;
+  out.keyTest = job_.keyTest;
   out.protocol = job_.protocol;
   out.isChannel = job_.isChannel;
   out.channelId = job_.channelId;
   out.peerNodeId = job_.peerNodeId;
   out.trigger = job_.trigger;
   out.peerGuardKey = job_.peerGuardKey;
+  copyStr(out.providerName, core::agent::providerName(activeProv));
   copyStr(out.threadLabel, job_.threadLabel);
   copyStr(out.senderName, job_.senderName);
   copyStr(out.incomingText, job_.incomingText);
-  copyStr(out.modelTag, cfgSnap.model[0] ? cfgSnap.model
-                                         : core::agent::defaultModelForProvider(cfgSnap.provider));
+  copyStr(out.modelTag, activeModel);
 
   if (reqLen == 0) {
     copyStr(out.errorText, "Request serialization failed");
@@ -617,14 +752,20 @@ void AgentService::runHttpsWorker() {
   respBuf_[0] = '\0';
   HttpCaptureCtx cap{respBuf_, sizeof(respBuf_), 0};
 
+  // Detect obvious key-prefix / provider mismatch to aid troubleshooting on 400/401
+  const bool keyLooksGrok = (std::strncmp(localKey, "xai-", 4U) == 0);
+  const bool keyLooksOpenAi = (std::strncmp(localKey, "sk-", 3U) == 0);
+
   esp_http_client_config_t hcfg{};
   hcfg.url = url;
   hcfg.method = HTTP_METHOD_POST;
   hcfg.timeout_ms = 18000;
+  hcfg.disable_auto_redirect = true;
+  hcfg.max_authorization_retries = -1;
   hcfg.event_handler = onHttpEvent;
   hcfg.user_data = &cap;
-  hcfg.buffer_size = 1024;
-  hcfg.buffer_size_tx = 1024;
+  hcfg.buffer_size = 2048;
+  hcfg.buffer_size_tx = 2048;
   if (std::strncmp(url, "https://", 8U) == 0) {
     hcfg.crt_bundle_attach = esp_crt_bundle_attach;
   }
@@ -650,31 +791,47 @@ void AgentService::runHttpsWorker() {
     esp_http_client_cleanup(client);
 
     out.latencyMs = millis() - t0;
+    out.httpStatus = (status > 0 && status < 1000) ? static_cast<uint16_t>(status) : 0U;
     respLen_ = cap.len;
 
-    if (err != ESP_OK) {
+    if (err != ESP_OK && !(status >= 400 && status < 600 && respLen_ > 0)) {
       snprintf(out.errorText, sizeof(out.errorText), "HTTPS transport error (%s)",
                esp_err_to_name(err));
     } else if (status < 200 || status >= 300) {
-      char apiErr[96]{};
-      if (core::agent::extractApiErrorMessage(respBuf_, respLen_, apiErr, sizeof(apiErr))) {
-        snprintf(out.errorText, sizeof(out.errorText), "HTTP %d: %s", status, apiErr);
+      if ((status == 400 || status == 401) && keyLooksGrok &&
+          activeProv == core::agent::AgentProvider::OpenAI) {
+        snprintf(out.errorText, sizeof(out.errorText),
+                 "HTTP %d: Grok (xai-) key sent to ChatGPT — switch provider to Grok (xAI)",
+                 status);
+      } else if ((status == 400 || status == 401) && keyLooksOpenAi &&
+                 activeProv == core::agent::AgentProvider::Grok) {
+        snprintf(out.errorText, sizeof(out.errorText),
+                 "HTTP %d: OpenAI (sk-) key sent to Grok — switch provider to ChatGPT", status);
       } else {
-        snprintf(out.errorText, sizeof(out.errorText), "Provider returned HTTP %d", status);
+        char apiErr[96]{};
+        if (core::agent::extractApiErrorMessage(respBuf_, respLen_, apiErr, sizeof(apiErr))) {
+          snprintf(out.errorText, sizeof(out.errorText), "HTTP %d: %s", status, apiErr);
+        } else {
+          snprintf(out.errorText, sizeof(out.errorText), "Provider returned HTTP %d", status);
+        }
       }
     } else {
       if (core::agent::extractAssistantContent(respBuf_, respLen_, out.replyText,
                                                sizeof(out.replyText))) {
         out.ok = true;
+      } else if (out.keyTest && respLen_ > 0 && std::strstr(respBuf_, "\"choices\"") != nullptr) {
+        out.ok = true;
+        copyStr(out.replyText, "OK");
       } else {
         copyStr(out.errorText, "Empty or unexpected JSON response from provider");
       }
     }
   }
 
-  Serial.printf("[AGENT] %s ok=%d ms=%lu model=%s %s\n", out.dryRun ? "TEST" : "REPLY",
-                out.ok ? 1 : 0, static_cast<unsigned long>(out.latencyMs), out.modelTag,
-                out.ok ? "" : out.errorText);
+  Serial.printf("[AGENT] %s ok=%d http=%u ms=%lu model=%s %s\n",
+                out.keyTest ? "KEYTEST" : (out.dryRun ? "TEST" : "REPLY"), out.ok ? 1 : 0,
+                static_cast<unsigned>(out.httpStatus), static_cast<unsigned long>(out.latencyMs),
+                out.modelTag, out.ok ? "" : out.errorText);
 
   if (lock_ != nullptr && xSemaphoreTake(lock_, pdMS_TO_TICKS(100)) == pdTRUE) {
     workerOut_ = out;
@@ -698,7 +855,31 @@ void AgentService::tick(uint32_t nowMs) {
 
   if (hasDone) {
     const WorkerOutput& done = workerDoneScratch_;
-    if (done.dryRun) {
+    if (done.keyTest) {
+      if (lock_ != nullptr && xSemaphoreTake(lock_, pdMS_TO_TICKS(50)) == pdTRUE) {
+        keyTestStatus_.running = false;
+        keyTestStatus_.hasResult = true;
+        keyTestStatus_.ok = done.ok;
+        keyTestStatus_.httpStatus = done.httpStatus;
+        keyTestStatus_.latencyMs = done.latencyMs;
+        copyStr(keyTestStatus_.providerName, done.providerName);
+        copyStr(keyTestStatus_.model, done.modelTag);
+        if (done.ok) {
+          copyStr(keyTestStatus_.message, "API key & model verified");
+        } else {
+          copyStr(keyTestStatus_.message,
+                  done.errorText[0] ? done.errorText : "Key verification failed");
+        }
+        xSemaphoreGive(lock_);
+      }
+      if (done.ok) {
+        setLastError("");
+        setStatus(config_.enabled ? "Armed · Listening" : "Key verified");
+      } else {
+        setLastError(done.errorText);
+        setStatus(config_.enabled ? "Armed · Key check failed" : "Key check failed");
+      }
+    } else if (done.dryRun) {
       if (done.ok) {
         core::agent::splitReplyForLoraInto(done.replyText, config_.maxReplyChars,
                                            config_.addAutoTag, splitScratch_);
