@@ -271,6 +271,28 @@ void CompanionBridge::onIncomingMeshMessage(const core::MeshMessage& msg) {
   }
 }
 
+void CompanionBridge::onMeshtasticRoutingAck(uint32_t requestId,
+                                             uint32_t errorReason,
+                                             uint32_t fromNode) {
+  if (!initialized_ || mesh_ == nullptr || requestId == 0U) return;
+  const uint32_t myId = mesh_->identity().meshtasticNodeId;
+  const size_t n = mt::encodeFromRadioRoutingAck(
+      nextMtSeq(), fromNode != 0U ? fromNode : myId, myId, mesh_->nextExternalPacketId(),
+      requestId, errorReason, txScratch_, sizeof(txScratch_));
+  sendMeshtasticBroadcast(txScratch_, n);
+}
+
+void CompanionBridge::onMeshtasticPeerUpdated(const core::MeshPeer& peer) {
+  if (!initialized_ || peer.protocol != core::MeshProtocol::Meshtastic) return;
+  const size_t n = mt::encodeFromRadioNodeInfo(
+      nextMtSeq(), peer.nodeId, peer.longName, peer.shortName,
+      peer.hasPubKey ? peer.pubKey : nullptr, peer.hasPosition, peer.latE7, peer.lonE7,
+      peer.altMeters, peer.lastSnrDb,
+      peer.lastHeardSec > 0 ? peer.lastHeardSec : currentEpochSec(), peer.lastHops, txScratch_,
+      sizeof(txScratch_));
+  sendMeshtasticBroadcast(txScratch_, n);
+}
+
 // ============================================================================
 // MeshCore Companion Helpers & Command Handler
 // ============================================================================
@@ -1299,18 +1321,33 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
   } else if (parsed.kind == mt::ToRadioKind::AdminPacket) {
     handleMeshtasticAdmin(parsed, viaTcp);
   } else if (parsed.kind == mt::ToRadioKind::TextPacket && parsed.text[0] != '\0') {
-    if (parsed.toNode == core::meshtastic::kBroadcastAddr || parsed.toNode == 0) {
-      const auto* ch = findMeshtasticChannelBySlot(parsed.channelIdx);
-      if (ch == nullptr) ch = findMeshtasticChannelBySlot(0);
-      if (ch != nullptr) {
-        mesh_->sendChannelMessage(ch->id, parsed.text);
+    core::Error txErr = core::Error::Blocked;
+    if (radio_->config().profile == core::RadioProfile::Meshtastic) {
+      if (parsed.toNode == core::meshtastic::kBroadcastAddr || parsed.toNode == 0) {
+        const auto* ch = findMeshtasticChannelBySlot(parsed.channelIdx);
+        if (ch == nullptr) ch = findMeshtasticChannelBySlot(0);
+        if (ch != nullptr) {
+          txErr = mesh_->sendChannelMessage(ch->id, parsed.text, parsed.packetId, parsed.wantAck);
+        } else {
+          txErr = core::Error::NotFound;
+        }
+      } else {
+        txErr = mesh_->sendDirectMessage(parsed.toNode, parsed.text, parsed.packetId,
+                                         parsed.wantAck);
       }
-    } else {
-      mesh_->sendDirectMessage(parsed.toNode, parsed.text);
     }
-    const size_t nQ = mt::encodeFromRadioQueueStatus(nextMtSeq(), 0, 16, 16, parsed.packetId,
-                                                     txScratch_, sizeof(txScratch_));
+    const size_t nQ = mt::encodeFromRadioQueueStatus(
+        nextMtSeq(), txErr == core::Error::Ok ? 0 : -1, 16, 16, parsed.packetId, txScratch_,
+        sizeof(txScratch_));
     sendMeshtasticFromRadio(txScratch_, nQ, viaTcp);
+    if (txErr != core::Error::Ok && parsed.packetId != 0U) {
+      const uint32_t myId = mesh_->identity().meshtasticNodeId;
+      const uint32_t replyTo = (parsed.fromNode != 0U) ? parsed.fromNode : myId;
+      const size_t nErr = mt::encodeFromRadioRoutingAck(
+          nextMtSeq(), myId, replyTo, mesh_->nextExternalPacketId(), parsed.packetId,
+          4U /* NO_INTERFACE */, txScratch_, sizeof(txScratch_));
+      sendMeshtasticFromRadio(txScratch_, nErr, viaTcp);
+    }
   } else if (parsed.kind == mt::ToRadioKind::OtherPacket) {
     const size_t nQ = mt::encodeFromRadioQueueStatus(nextMtSeq(), 0, 16, 16, parsed.packetId,
                                                      txScratch_, sizeof(txScratch_));

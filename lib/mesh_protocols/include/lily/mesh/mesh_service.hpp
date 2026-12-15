@@ -21,6 +21,11 @@ using MeshRawDataCallback = void (*)(core::MeshProtocol proto,
                                      float snrDb,
                                      uint8_t hops,
                                      void* ctx);
+using MeshRoutingAckCallback = void (*)(uint32_t requestId,
+                                        uint32_t errorReason,
+                                        uint32_t fromNode,
+                                        void* ctx);
+using MeshPeerUpdatedCallback = void (*)(const core::MeshPeer& peer, void* ctx);
 
 struct MeshIdentity {
   static constexpr uint16_t kVersion = 1;
@@ -70,8 +75,14 @@ class MeshService {
   core::Error removeChannel(uint8_t channelId);
 
   // Messaging & Announce
-  core::Error sendChannelMessage(uint8_t channelId, const char* text);
-  core::Error sendDirectMessage(uint32_t peerNodeId, const char* text);
+  core::Error sendChannelMessage(uint8_t channelId,
+                                 const char* text,
+                                 uint32_t externalPacketId = 0,
+                                 bool wantAck = false);
+  core::Error sendDirectMessage(uint32_t peerNodeId,
+                                const char* text,
+                                uint32_t externalPacketId = 0,
+                                bool wantAck = true);
   core::Error sendAnnounce();
   core::Error sendPosition(int32_t latE7, int32_t lonE7, int32_t altMeters, uint32_t epochSec);
 
@@ -89,6 +100,16 @@ class MeshService {
   void setRawDataCallback(MeshRawDataCallback cb, void* ctx) {
     rawDataCb_ = cb;
     rawDataCtx_ = ctx;
+  }
+
+  void setRoutingAckCallback(MeshRoutingAckCallback cb, void* ctx) {
+    routingAckCb_ = cb;
+    routingAckCtx_ = ctx;
+  }
+
+  void setPeerUpdatedCallback(MeshPeerUpdatedCallback cb, void* ctx) {
+    peerUpdatedCb_ = cb;
+    peerUpdatedCtx_ = ctx;
   }
 
   uint32_t nextExternalPacketId() { return nextPacketId(); }
@@ -148,6 +169,34 @@ class MeshService {
     uint32_t ackHash = 0;
   };
 
+  struct PendingMtTx {
+    bool active = false;
+    bool wantAck = false;
+    bool txDone = false;
+    uint32_t packetId = 0;
+    uint32_t msgSeqId = 0;
+    uint32_t nextActionMs = 0;
+    uint8_t retriesLeft = 0;
+    uint8_t wire[255]{};
+    size_t wireLen = 0;
+  };
+
+  struct PendingNodeInfoReply {
+    bool active = false;
+    uint32_t sendAtMs = 0;
+    uint32_t toNode = 0;
+    uint32_t requestId = 0;
+    uint8_t channelId = 0;
+  };
+
+  static constexpr size_t kPendingMtTxCap = 4;
+  void trackMeshtasticTx(uint32_t packetId,
+                         uint32_t msgSeqId,
+                         bool wantAck,
+                         const uint8_t* wire,
+                         size_t wireLen);
+  void resolveMeshtasticTx(uint32_t packetId, uint32_t errorReason, uint32_t ackFromNode);
+
   void loadOrCreateIdentity();
   void ensureDefaultChannels();
   void loadChannelsFromFs();
@@ -198,6 +247,9 @@ class MeshService {
 
   PendingAck pendingAck_{};
   PendingMcAck pendingMcAck_{};
+  PendingMtTx pendingMtTx_[kPendingMtTxCap]{};
+  PendingNodeInfoReply pendingNodeInfoReply_{};
+  uint32_t lastAutoNodeInfoReplyMs_ = 0;
   uint32_t pendingTxMsgSeq_ = 0;
   uint32_t packetIdCounter_ = 0;
   uint32_t revision_ = 1;
@@ -216,6 +268,10 @@ class MeshService {
   void* msgCtx_ = nullptr;
   MeshRawDataCallback rawDataCb_ = nullptr;
   void* rawDataCtx_ = nullptr;
+  MeshRoutingAckCallback routingAckCb_ = nullptr;
+  void* routingAckCtx_ = nullptr;
+  MeshPeerUpdatedCallback peerUpdatedCb_ = nullptr;
+  void* peerUpdatedCtx_ = nullptr;
 
   // Scratch buffers kept off loopTask stack
   uint8_t txWire_[255]{};

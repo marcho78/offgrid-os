@@ -54,6 +54,7 @@ struct DecodedPacket {
   PortNum port = PortNum::Unknown;
   bool decrypted = false;
   bool pkiEncrypted = false;
+  bool wantResponse = false;
   uint8_t matchedChannelId = 0;
   uint32_t requestId = 0;
   uint32_t replyId = 0;
@@ -339,6 +340,10 @@ inline bool decodeDataPb(const uint8_t* buf, size_t len, DecodedPacket& out) {
       payload = buf + pos;
       payloadLen = static_cast<size_t>(slen);
       pos += payloadLen;
+    } else if (field == 3 && wt == 0) {
+      uint64_t wr = 0;
+      if (!pbReadVarint(buf, len, pos, wr)) return false;
+      out.wantResponse = (wr != 0);
     } else if (field == 6 && wt == 5) {
       if (pos + 4 > len) return false;
       out.requestId = readLe32(buf + pos);
@@ -535,7 +540,10 @@ inline size_t encodeNodeInfoPacket(uint32_t fromNode,
                                    const char* shortName,
                                    const uint8_t x25519Pub32[32],
                                    uint8_t* outBuf,
-                                   size_t outCap) {
+                                   size_t outCap,
+                                   bool wantResponse = true,
+                                   uint32_t toNode = kBroadcastAddr,
+                                   uint32_t requestId = 0) {
   char idStr[12];
   snprintf(idStr, sizeof(idStr), "!%08lx", static_cast<unsigned long>(fromNode));
 
@@ -550,15 +558,15 @@ inline size_t encodeNodeInfoPacket(uint32_t fromNode,
   }
 
   PacketHeader h{};
-  h.to = kBroadcastAddr;
+  h.to = toNode;
   h.from = fromNode;
   h.id = packetId;
   h.hopLimit = 3;
   h.hopStart = 3;
   h.wantAck = false;
   h.channelHash = ch.hashByte;
-  return encodeChannelDataPacket(h, PortNum::NodeInfo, userPb, userLen, 0, ch.psk, ch.pskLen,
-                                 outBuf, outCap, true);
+  return encodeChannelDataPacket(h, PortNum::NodeInfo, userPb, userLen, requestId, ch.psk,
+                                 ch.pskLen, outBuf, outCap, wantResponse);
 }
 
 inline size_t encodePositionPacket(uint32_t fromNode,

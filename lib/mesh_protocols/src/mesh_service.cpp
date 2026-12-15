@@ -1017,11 +1017,87 @@ void MeshService::handleMeshCoreRx(const radio::RadioPacket& pkt) {
   }
 }
 
+void MeshService::trackMeshtasticTx(uint32_t packetId,
+                                    uint32_t msgSeqId,
+                                    bool wantAck,
+                                    const uint8_t* wire,
+                                    size_t wireLen) {
+  if (packetId == 0U || wire == nullptr || wireLen == 0U || wireLen > sizeof(PendingMtTx::wire)) {
+    return;
+  }
+  size_t pick = 0;
+  bool foundFree = false;
+  for (size_t i = 0; i < kPendingMtTxCap; ++i) {
+    if (!pendingMtTx_[i].active) {
+      pick = i;
+      foundFree = true;
+      break;
+    }
+    if (static_cast<int32_t>(pendingMtTx_[i].nextActionMs - pendingMtTx_[pick].nextActionMs) < 0) {
+      pick = i;
+    }
+  }
+  (void)foundFree;
+  auto& e = pendingMtTx_[pick];
+  e = PendingMtTx{};
+  e.active = true;
+  e.wantAck = wantAck;
+  e.txDone = false;
+  e.packetId = packetId;
+  e.msgSeqId = msgSeqId;
+  e.retriesLeft = wantAck ? 2U : 0U;
+  e.nextActionMs = millis() + (wantAck ? 6500U : 1500U);
+  std::memcpy(e.wire, wire, wireLen);
+  e.wireLen = wireLen;
+}
+
+void MeshService::resolveMeshtasticTx(uint32_t packetId,
+                                      uint32_t errorReason,
+                                      uint32_t ackFromNode) {
+  if (packetId == 0U) return;
+  for (size_t i = 0; i < kPendingMtTxCap; ++i) {
+    if (pendingMtTx_[i].active && pendingMtTx_[i].packetId == packetId) {
+      pendingMtTx_[i].active = false;
+    }
+  }
+  for (size_t i = 0; i < msgCount_; ++i) {
+    const size_t idx = (msgHead_ + kMaxMessages - msgCount_ + i) % kMaxMessages;
+    if (messages_[idx].outgoing && messages_[idx].protocol == core::MeshProtocol::Meshtastic &&
+        messages_[idx].packetId == packetId) {
+      if (errorReason == 0U) {
+        messages_[idx].delivered = true;
+        messages_[idx].failed = false;
+      } else {
+        messages_[idx].failed = true;
+      }
+      dirtyMessages_ = true;
+      ++revision_;
+      break;
+    }
+  }
+  if (routingAckCb_ != nullptr) {
+    routingAckCb_(packetId, errorReason, ackFromNode != 0U ? ackFromNode : id_.meshtasticNodeId,
+                  routingAckCtx_);
+  }
+}
+
 void MeshService::handleMeshtasticRx(const radio::RadioPacket& pkt) {
   if (pkt.len <= core::meshtastic::kHeaderSize) return;
   core::meshtastic::PacketHeader hdr{};
   if (!core::meshtastic::decodeHeader(pkt.data, pkt.len, hdr)) return;
-  if (hdr.from == id_.meshtasticNodeId) return;  // Ignore our own echoes
+  if (hdr.from == id_.meshtasticNodeId) {
+    // Official Meshtastic Implicit ACK: a neighbor/repeater rebroadcasted our own packet!
+    for (size_t i = 0; i < kPendingMtTxCap; ++i) {
+      if (pendingMtTx_[i].active && pendingMtTx_[i].packetId == hdr.id) {
+        Serial.printf("[MESH ACK] Implicit rebroadcast ACK id=0x%08lx relay=0x%02X rssi=%.0f\n",
+                      static_cast<unsigned long>(hdr.id), static_cast<unsigned>(hdr.relayNode),
+                      static_cast<double>(pkt.rssiDbm));
+        resolveMeshtasticTx(hdr.id, 0U, id_.meshtasticNodeId);
+        break;
+      }
+    }
+    return;
+  }
 
   const bool ok = core::meshtastic::decodePacket(pkt.data, pkt.len, id_.meshtasticNodeId,
                                                  id_.x25519Priv, peers_, peerCount_, channels_,
@@ -1078,6 +1154,22 @@ void MeshService::handleMeshtasticRx(const radio::RadioPacket& pkt) {
     Serial.printf("[MESH NODE] !%08lx %s (%s) pki=%d rssi=%.0f\n",
                   static_cast<unsigned long>(peer->nodeId), peer->longName, peer->shortName,
                   peer->hasPubKey ? 1 : 0, static_cast<double>(pkt.rssiDbm));
+    if (peerUpdatedCb_ != nullptr) {
+      peerUpdatedCb_(*peer, peerUpdatedCtx_);
+    }
+    // Politely reply with our NodeInfo when a peer requests discovery (rate-limited to 3 min)
+    if (meshDecScratch_.wantResponse &&
+        (meshDecScratch_.header.to == id_.meshtasticNodeId ||
+         meshDecScratch_.header.to == core::meshtastic::kBroadcastAddr)) {
+      const uint32_t nowMs = millis();
+      if (lastAutoNodeInfoReplyMs_ == 0U || (nowMs - lastAutoNodeInfoReplyMs_) >= 180000U) {
+        pendingNodeInfoReply_.active = true;
+        pendingNodeInfoReply_.sendAtMs = nowMs + 1800U + (esp_random() % 1800U);
+        pendingNodeInfoReply_.toNode = meshDecScratch_.header.from;
+        pendingNodeInfoReply_.requestId = meshDecScratch_.header.id;
+        pendingNodeInfoReply_.channelId = meshDecScratch_.matchedChannelId;
+      }
+    }
     ++revision_;
     return;
   }
@@ -1094,22 +1186,17 @@ void MeshService::handleMeshtasticRx(const radio::RadioPacket& pkt) {
                   static_cast<unsigned long>(peer->nodeId), peer->longName,
                   static_cast<double>(peer->latE7) / 1e7, static_cast<double>(peer->lonE7) / 1e7,
                   static_cast<long>(peer->altMeters));
+    if (peerUpdatedCb_ != nullptr) {
+      peerUpdatedCb_(*peer, peerUpdatedCtx_);
+    }
     ++revision_;
     return;
   }
 
   if (meshDecScratch_.port == core::meshtastic::PortNum::Routing) {
-    if (meshDecScratch_.header.to == id_.meshtasticNodeId && meshDecScratch_.requestId != 0 &&
-        meshDecScratch_.routingError == 0) {
-      for (size_t i = 0; i < msgCount_; ++i) {
-        const size_t idx = (msgHead_ + kMaxMessages - msgCount_ + i) % kMaxMessages;
-        if (messages_[idx].outgoing && messages_[idx].packetId == meshDecScratch_.requestId) {
-          messages_[idx].delivered = true;
-          dirtyMessages_ = true;
-          ++revision_;
-          break;
-        }
-      }
+    if (meshDecScratch_.header.to == id_.meshtasticNodeId && meshDecScratch_.requestId != 0) {
+      resolveMeshtasticTx(meshDecScratch_.requestId, meshDecScratch_.routingError,
+                          meshDecScratch_.header.from);
     }
     return;
   }
@@ -1181,7 +1268,10 @@ void MeshService::handleMeshtasticRx(const radio::RadioPacket& pkt) {
   ++revision_;
 }
 
-core::Error MeshService::sendChannelMessage(uint8_t channelId, const char* text) {
+core::Error MeshService::sendChannelMessage(uint8_t channelId,
+                                            const char* text,
+                                            uint32_t externalPacketId,
+                                            bool wantAck) {
   if (!initialized_ || radio_ == nullptr) return core::Error::NotInitialized;
   if (text == nullptr || text[0] == '\0') return core::Error::InvalidArg;
   core::MeshChannel* ch = findChannelMut(channelId);
@@ -1190,9 +1280,9 @@ core::Error MeshService::sendChannelMessage(uint8_t channelId, const char* text)
   size_t wireLen = 0;
   uint32_t pktId = 0;
   if (ch->protocol == core::MeshProtocol::Meshtastic) {
-    pktId = nextPacketId();
+    pktId = (externalPacketId != 0U) ? externalPacketId : nextPacketId();
     wireLen = core::meshtastic::encodeTextPacket(
-        id_.meshtasticNodeId, core::meshtastic::kBroadcastAddr, pktId, *ch, text, false, txWire_,
+        id_.meshtasticNodeId, core::meshtastic::kBroadcastAddr, pktId, *ch, text, wantAck, txWire_,
         sizeof(txWire_));
   } else {
     pktId = currentEpochSec();
@@ -1220,13 +1310,19 @@ core::Error MeshService::sendChannelMessage(uint8_t channelId, const char* text)
   copyStr(msg.text, text);
   appendMessage(msg);
   pendingTxMsgSeq_ = nextSeqId_ - 1U;
+  if (ch->protocol == core::MeshProtocol::Meshtastic) {
+    trackMeshtasticTx(pktId, pendingTxMsgSeq_, wantAck, txWire_, wireLen);
+  }
 
   ch->lastActivitySec = msg.timestampSec;
   formatPreview(ch->lastPreview, "You: ", text);
   return core::Error::Ok;
 }
 
-core::Error MeshService::sendDirectMessage(uint32_t peerNodeId, const char* text) {
+core::Error MeshService::sendDirectMessage(uint32_t peerNodeId,
+                                           const char* text,
+                                           uint32_t externalPacketId,
+                                           bool wantAck) {
   if (!initialized_ || radio_ == nullptr) return core::Error::NotInitialized;
   if (text == nullptr || text[0] == '\0') return core::Error::InvalidArg;
 
@@ -1236,19 +1332,19 @@ core::Error MeshService::sendDirectMessage(uint32_t peerNodeId, const char* text
   bool usedPki = false;
 
   if (peer->protocol == core::MeshProtocol::Meshtastic) {
-    pktId = nextPacketId();
+    pktId = (externalPacketId != 0U) ? externalPacketId : nextPacketId();
     if (peer->hasPubKey) {
       const uint32_t extraNonce = esp_random();
       wireLen = core::meshtastic::encodePkiTextPacket(id_.meshtasticNodeId, peerNodeId, pktId,
                                                       extraNonce, id_.x25519Priv, peer->pubKey,
-                                                      text, true, txWire_, sizeof(txWire_));
+                                                      text, wantAck, txWire_, sizeof(txWire_));
       usedPki = (wireLen > 0);
     }
     if (!usedPki) {
       const core::MeshChannel* defCh = findChannelById(0);
       if (defCh == nullptr) return core::Error::NotFound;
       wireLen = core::meshtastic::encodeTextPacket(id_.meshtasticNodeId, peerNodeId, pktId, *defCh,
-                                                   text, true, txWire_, sizeof(txWire_));
+                                                   text, wantAck, txWire_, sizeof(txWire_));
     }
   } else {
     if (!peer->hasPubKey) return core::Error::NotFound;
@@ -1281,6 +1377,9 @@ core::Error MeshService::sendDirectMessage(uint32_t peerNodeId, const char* text
   copyStr(msg.text, text);
   appendMessage(msg);
   pendingTxMsgSeq_ = nextSeqId_ - 1U;
+  if (peer->protocol == core::MeshProtocol::Meshtastic) {
+    trackMeshtasticTx(pktId, pendingTxMsgSeq_, wantAck, txWire_, wireLen);
+  }
 
   formatPreview(peer->lastPreview, "You: ", text);
   return core::Error::Ok;
@@ -1345,10 +1444,11 @@ core::Error MeshService::sendPosition(int32_t latE7,
 }
 
 void MeshService::handleTxDone(uint32_t airtimeMs, bool ok) {
-  if (pendingTxMsgSeq_ != 0) {
+  const uint32_t seq = pendingTxMsgSeq_;
+  if (seq != 0) {
     for (size_t i = 0; i < msgCount_; ++i) {
       const size_t idx = (msgHead_ + kMaxMessages - msgCount_ + i) % kMaxMessages;
-      if (messages_[idx].seqId == pendingTxMsgSeq_) {
+      if (messages_[idx].seqId == seq) {
         messages_[idx].airtimeMs = static_cast<uint16_t>(airtimeMs > 65535U ? 65535U : airtimeMs);
         if (!ok) messages_[idx].failed = true;
         dirtyMessages_ = true;
@@ -1357,6 +1457,20 @@ void MeshService::handleTxDone(uint32_t airtimeMs, bool ok) {
       }
     }
     pendingTxMsgSeq_ = 0;
+
+    for (size_t i = 0; i < kPendingMtTxCap; ++i) {
+      auto& e = pendingMtTx_[i];
+      if (!e.active || e.msgSeqId != seq) continue;
+      e.txDone = true;
+      if (!ok) {
+        resolveMeshtasticTx(e.packetId, 4U /* NO_INTERFACE */, id_.meshtasticNodeId);
+      } else if (!e.wantAck) {
+        resolveMeshtasticTx(e.packetId, 0U /* NONE */, id_.meshtasticNodeId);
+      } else {
+        e.nextActionMs = millis() + 6500U;
+      }
+      break;
+    }
   }
 }
 
@@ -1399,6 +1513,50 @@ void MeshService::tick(uint32_t nowMs) {
           core::meshcore::encodeAckPacket(pendingMcAck_.ackHash, txWire_, sizeof(txWire_));
       if (n > 0) {
         radio_->transmit(txWire_, n);
+      }
+    }
+  }
+
+  // Meshtastic reliable retransmit & MAX_RETRANSMIT resolution (prevents phone app hanging on "Sending...")
+  for (size_t i = 0; i < kPendingMtTxCap; ++i) {
+    auto& e = pendingMtTx_[i];
+    if (!e.active || !e.wantAck) continue;
+    if (static_cast<int32_t>(nowMs - e.nextActionMs) < 0) continue;
+    if (e.retriesLeft > 0U) {
+      if (radio_ != nullptr && !radio_->metrics().transmitting && !radio_->metrics().listenOnly) {
+        --e.retriesLeft;
+        e.nextActionMs = nowMs + 6500U;
+        Serial.printf("[MESH TX] Retransmit id=0x%08lx (%u left)\n",
+                      static_cast<unsigned long>(e.packetId), static_cast<unsigned>(e.retriesLeft));
+        radio_->transmit(e.wire, e.wireLen);
+        break;
+      }
+    } else {
+      Serial.printf("[MESH ACK] MAX_RETRANSMIT timeout id=0x%08lx\n",
+                    static_cast<unsigned long>(e.packetId));
+      resolveMeshtasticTx(e.packetId, 5U /* MAX_RETRANSMIT */, id_.meshtasticNodeId);
+    }
+  }
+
+  // Deferred polite NodeInfo reply when a peer requested discovery
+  if (pendingNodeInfoReply_.active &&
+      static_cast<int32_t>(nowMs - pendingNodeInfoReply_.sendAtMs) >= 0) {
+    pendingNodeInfoReply_.active = false;
+    if (radio_ != nullptr && activeProtocol() == core::MeshProtocol::Meshtastic &&
+        !radio_->metrics().transmitting && !radio_->metrics().listenOnly) {
+      const core::MeshChannel* ch = findChannelById(pendingNodeInfoReply_.channelId);
+      if (ch == nullptr) ch = findChannelById(0);
+      if (ch != nullptr) {
+        char shortName[5]{};
+        formatShortName(shortName);
+        const size_t n = core::meshtastic::encodeNodeInfoPacket(
+            id_.meshtasticNodeId, nextPacketId(), *ch, bsp_->settings().nodeName, shortName,
+            id_.x25519Pub, txWire_, sizeof(txWire_), false, pendingNodeInfoReply_.toNode,
+            pendingNodeInfoReply_.requestId);
+        if (n > 0) {
+          lastAutoNodeInfoReplyMs_ = (nowMs == 0U) ? 1U : nowMs;
+          radio_->transmit(txWire_, n);
+        }
       }
     }
   }

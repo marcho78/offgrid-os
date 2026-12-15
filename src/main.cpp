@@ -169,6 +169,18 @@ void onMeshRawData(lily::core::MeshProtocol proto,
   gSecNotes->handleWireFrame(tr, fromNode, data, len, rssiDbm, snrDb, hops);
 }
 
+void onMeshRoutingAck(uint32_t requestId, uint32_t errorReason, uint32_t fromNode, void*) {
+  if (gCompanion != nullptr) {
+    gCompanion->onMeshtasticRoutingAck(requestId, errorReason, fromNode);
+  }
+}
+
+void onMeshPeerUpdated(const lily::core::MeshPeer& peer, void*) {
+  if (gCompanion != nullptr) {
+    gCompanion->onMeshtasticPeerUpdated(peer);
+  }
+}
+
 void onRadioRx(const lily::radio::RadioPacket& pkt, void*) {
   char pill[24];
   const int rssiInt = static_cast<int>(std::lround(pkt.rssiDbm));
@@ -742,6 +754,8 @@ void setup() {
     gMesh->init(gBsp, gRadio);
     gMesh->setIncomingCallback(onMeshIncoming, nullptr);
     gMesh->setRawDataCallback(onMeshRawData, nullptr);
+    gMesh->setRoutingAckCallback(onMeshRoutingAck, nullptr);
+    gMesh->setPeerUpdatedCallback(onMeshPeerUpdated, nullptr);
   }
 
   gSecNotes = allocInPsram<lily::mesh::SecureNoteService>();
