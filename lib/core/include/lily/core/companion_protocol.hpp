@@ -39,6 +39,13 @@ inline void writeFloatLe(uint8_t* p, float f) {
   writeLe32(p, bits);
 }
 
+inline float readFloatLe(const uint8_t* p) {
+  const uint32_t bits = readLe32(p);
+  float f = 0.0f;
+  std::memcpy(&f, &bits, sizeof(f));
+  return f;
+}
+
 inline bool pbWriteFloatField(uint8_t* buf,
                               size_t cap,
                               size_t& pos,
@@ -546,6 +553,8 @@ enum class ToRadioKind : uint8_t {
   Unknown = 0,
   WantConfig,
   TextPacket,
+  AdminPacket,
+  OtherPacket,
   Heartbeat,
   Disconnect,
 };
@@ -553,12 +562,80 @@ enum class ToRadioKind : uint8_t {
 struct ToRadioParsed {
   ToRadioKind kind = ToRadioKind::Unknown;
   uint32_t wantConfigId = 0;
+  uint32_t fromNode = 0;
   uint32_t toNode = core::meshtastic::kBroadcastAddr;
   uint8_t channelIdx = 0;
   uint32_t packetId = 0;
   bool wantAck = false;
+  bool wantResponse = false;
   uint32_t portNum = 0;
   char text[180]{};
+  uint8_t rawPayload[256]{};
+  size_t rawPayloadLen = 0;
+};
+
+enum class AdminKind : uint8_t {
+  Unknown = 0,
+  GetChannelRequest,
+  GetOwnerRequest,
+  GetConfigRequest,
+  GetModuleConfigRequest,
+  GetDeviceMetadataRequest,
+  SetOwner,
+  SetChannel,
+  SetConfig,
+  SetModuleConfig,
+  BeginEditSettings,
+  CommitEditSettings,
+};
+
+struct AdminChannelSpec {
+  uint8_t index = 0;
+  uint8_t role = 0;  // 0=DISABLED, 1=PRIMARY, 2=SECONDARY
+  char name[24]{};
+  uint8_t psk[32]{};
+  size_t pskLen = 0;
+  bool hasPsk = false;
+};
+
+struct AdminLoRaSpec {
+  bool present = false;
+  bool hasUsePreset = false;
+  bool usePreset = false;
+  bool hasModemPreset = false;
+  uint32_t modemPreset = 0;
+  bool hasBandwidth = false;
+  uint32_t bandwidth = 0;
+  bool hasSpreadFactor = false;
+  uint32_t spreadFactor = 0;
+  bool hasCodingRate = false;
+  uint32_t codingRate = 0;
+  bool hasRegion = false;
+  uint32_t region = 0;
+  bool hasHopLimit = false;
+  uint32_t hopLimit = 3;
+  bool hasTxEnabled = false;
+  bool txEnabled = true;
+  bool hasTxPower = false;
+  int32_t txPower = 0;
+  bool hasChannelNum = false;
+  uint32_t channelNum = 0;
+  bool hasBoostedGain = false;
+  bool boostedGain = true;
+  bool hasOverrideFreq = false;
+  float overrideFreqMhz = 0.0f;
+};
+
+struct AdminParsed {
+  AdminKind kind = AdminKind::Unknown;
+  uint32_t requestArg = 0;  // get_channel_request (1-based), get_config_request, get_module_config_request
+  uint32_t setConfigField = 0;
+  AdminChannelSpec channel{};
+  AdminLoRaSpec lora{};
+  char ownerLongName[28]{};
+  char ownerShortName[8]{};
+  uint8_t sessionPasskey[16]{};
+  size_t sessionPasskeyLen = 0;
 };
 
 inline bool parseToRadio(const uint8_t* buf, size_t len, ToRadioParsed& out) {
@@ -601,7 +678,10 @@ inline bool parseToRadio(const uint8_t* buf, size_t len, ToRadioParsed& out) {
         if (!core::meshtastic::detail::pbReadVarint(pBuf, pLen, pPos, pTag)) break;
         const uint32_t pf = static_cast<uint32_t>(pTag >> 3);
         const uint8_t pwt = static_cast<uint8_t>(pTag & 0x07U);
-        if (pf == 2U && pwt == 5U && pPos + 4 <= pLen) {
+        if (pf == 1U && pwt == 5U && pPos + 4 <= pLen) {
+          out.fromNode = detail::readLe32(pBuf + pPos);
+          pPos += 4;
+        } else if (pf == 2U && pwt == 5U && pPos + 4 <= pLen) {
           out.toNode = detail::readLe32(pBuf + pPos);
           pPos += 4;
         } else if (pf == 3U && pwt == 0U) {
@@ -611,10 +691,15 @@ inline bool parseToRadio(const uint8_t* buf, size_t len, ToRadioParsed& out) {
         } else if (pf == 6U && pwt == 5U && pPos + 4 <= pLen) {
           out.packetId = detail::readLe32(pBuf + pPos);
           pPos += 4;
+        } else if (pf == 10U && pwt == 0U) {
+          // want_ack on MeshPacket is field 10 (some clients also use field 8 in older drafts)
+          uint64_t wa = 0;
+          if (!core::meshtastic::detail::pbReadVarint(pBuf, pLen, pPos, wa)) break;
+          if (wa != 0) out.wantAck = true;
         } else if (pf == 8U && pwt == 0U) {
           uint64_t wa = 0;
           if (!core::meshtastic::detail::pbReadVarint(pBuf, pLen, pPos, wa)) break;
-          out.wantAck = (wa != 0);
+          if (wa != 0) out.wantAck = true;
         } else if (pf == 4U && pwt == 2U) {
           // Data submessage
           uint64_t dLen = 0;
@@ -637,12 +722,25 @@ inline bool parseToRadio(const uint8_t* buf, size_t len, ToRadioParsed& out) {
               uint64_t payLen = 0;
               if (!core::meshtastic::detail::pbReadVarint(dBuf, dataLen, dPos, payLen)) break;
               if (dPos + payLen > dataLen) break;
-              const size_t copy =
+              const size_t rawCopy = payLen <= sizeof(out.rawPayload)
+                                         ? static_cast<size_t>(payLen)
+                                         : sizeof(out.rawPayload);
+              if (rawCopy > 0) {
+                std::memcpy(out.rawPayload, dBuf + dPos, rawCopy);
+              }
+              out.rawPayloadLen = rawCopy;
+              const size_t txtCopy =
                   payLen < (sizeof(out.text) - 1) ? static_cast<size_t>(payLen)
                                                   : (sizeof(out.text) - 1);
-              std::memcpy(out.text, dBuf + dPos, copy);
-              out.text[copy] = '\0';
+              if (txtCopy > 0) {
+                std::memcpy(out.text, dBuf + dPos, txtCopy);
+              }
+              out.text[txtCopy] = '\0';
               dPos += static_cast<size_t>(payLen);
+            } else if (df == 3U && dwt == 0U) {
+              uint64_t wr = 0;
+              if (!core::meshtastic::detail::pbReadVarint(dBuf, dataLen, dPos, wr)) break;
+              out.wantResponse = (wr != 0);
             } else {
               if (!core::meshtastic::detail::pbSkipField(dBuf, dataLen, dPos, dwt)) break;
             }
@@ -650,6 +748,10 @@ inline bool parseToRadio(const uint8_t* buf, size_t len, ToRadioParsed& out) {
           if (out.portNum == static_cast<uint32_t>(core::meshtastic::PortNum::TextMessage) &&
               out.text[0] != '\0') {
             out.kind = ToRadioKind::TextPacket;
+          } else if (out.portNum == static_cast<uint32_t>(core::meshtastic::PortNum::Admin)) {
+            out.kind = ToRadioKind::AdminPacket;
+          } else if (out.portNum != 0U) {
+            out.kind = ToRadioKind::OtherPacket;
           }
         } else {
           if (!core::meshtastic::detail::pbSkipField(pBuf, pLen, pPos, pwt)) break;
@@ -660,6 +762,269 @@ inline bool parseToRadio(const uint8_t* buf, size_t len, ToRadioParsed& out) {
     }
   }
   return out.kind != ToRadioKind::Unknown;
+}
+
+inline bool parseAdminMessage(const uint8_t* buf, size_t len, AdminParsed& out) {
+  out = AdminParsed{};
+  if (buf == nullptr || len == 0) return false;
+  size_t pos = 0;
+  while (pos < len) {
+    uint64_t tag = 0;
+    if (!core::meshtastic::detail::pbReadVarint(buf, len, pos, tag)) return false;
+    const uint32_t field = static_cast<uint32_t>(tag >> 3);
+    const uint8_t wt = static_cast<uint8_t>(tag & 0x07U);
+
+    if (field == 1U && wt == 0U) {
+      uint64_t v = 0;
+      if (!core::meshtastic::detail::pbReadVarint(buf, len, pos, v)) return false;
+      out.kind = AdminKind::GetChannelRequest;
+      out.requestArg = static_cast<uint32_t>(v);
+    } else if (field == 3U && wt == 0U) {
+      uint64_t v = 0;
+      if (!core::meshtastic::detail::pbReadVarint(buf, len, pos, v)) return false;
+      out.kind = AdminKind::GetOwnerRequest;
+      out.requestArg = static_cast<uint32_t>(v);
+    } else if (field == 5U && wt == 0U) {
+      uint64_t v = 0;
+      if (!core::meshtastic::detail::pbReadVarint(buf, len, pos, v)) return false;
+      out.kind = AdminKind::GetConfigRequest;
+      out.requestArg = static_cast<uint32_t>(v);
+    } else if (field == 7U && wt == 0U) {
+      uint64_t v = 0;
+      if (!core::meshtastic::detail::pbReadVarint(buf, len, pos, v)) return false;
+      out.kind = AdminKind::GetModuleConfigRequest;
+      out.requestArg = static_cast<uint32_t>(v);
+    } else if (field == 12U && wt == 0U) {
+      uint64_t v = 0;
+      if (!core::meshtastic::detail::pbReadVarint(buf, len, pos, v)) return false;
+      out.kind = AdminKind::GetDeviceMetadataRequest;
+      out.requestArg = static_cast<uint32_t>(v);
+    } else if (field == 32U && wt == 2U) {
+      // set_owner (User)
+      uint64_t subLen = 0;
+      if (!core::meshtastic::detail::pbReadVarint(buf, len, pos, subLen)) return false;
+      if (pos + subLen > len) return false;
+      const uint8_t* sb = buf + pos;
+      const size_t sl = static_cast<size_t>(subLen);
+      pos += sl;
+      out.kind = AdminKind::SetOwner;
+      size_t sp = 0;
+      while (sp < sl) {
+        uint64_t st = 0;
+        if (!core::meshtastic::detail::pbReadVarint(sb, sl, sp, st)) break;
+        const uint32_t sf = static_cast<uint32_t>(st >> 3);
+        const uint8_t swt = static_cast<uint8_t>(st & 0x07U);
+        if ((sf == 2U || sf == 3U) && swt == 2U) {
+          uint64_t n = 0;
+          if (!core::meshtastic::detail::pbReadVarint(sb, sl, sp, n)) break;
+          if (sp + n > sl) break;
+          if (sf == 2U) {
+            const size_t cp =
+                n < (sizeof(out.ownerLongName) - 1) ? static_cast<size_t>(n)
+                                                    : (sizeof(out.ownerLongName) - 1);
+            std::memcpy(out.ownerLongName, sb + sp, cp);
+            out.ownerLongName[cp] = '\0';
+          } else {
+            const size_t cp =
+                n < (sizeof(out.ownerShortName) - 1) ? static_cast<size_t>(n)
+                                                     : (sizeof(out.ownerShortName) - 1);
+            std::memcpy(out.ownerShortName, sb + sp, cp);
+            out.ownerShortName[cp] = '\0';
+          }
+          sp += static_cast<size_t>(n);
+        } else {
+          if (!core::meshtastic::detail::pbSkipField(sb, sl, sp, swt)) break;
+        }
+      }
+    } else if (field == 33U && wt == 2U) {
+      // set_channel (Channel)
+      uint64_t subLen = 0;
+      if (!core::meshtastic::detail::pbReadVarint(buf, len, pos, subLen)) return false;
+      if (pos + subLen > len) return false;
+      const uint8_t* cb = buf + pos;
+      const size_t cl = static_cast<size_t>(subLen);
+      pos += cl;
+      out.kind = AdminKind::SetChannel;
+      out.channel = AdminChannelSpec{};
+      size_t cp = 0;
+      while (cp < cl) {
+        uint64_t ct = 0;
+        if (!core::meshtastic::detail::pbReadVarint(cb, cl, cp, ct)) break;
+        const uint32_t cf = static_cast<uint32_t>(ct >> 3);
+        const uint8_t cwt = static_cast<uint8_t>(ct & 0x07U);
+        if (cf == 1U && cwt == 0U) {
+          uint64_t idx = 0;
+          if (!core::meshtastic::detail::pbReadVarint(cb, cl, cp, idx)) break;
+          out.channel.index = static_cast<uint8_t>(idx);
+        } else if (cf == 3U && cwt == 0U) {
+          uint64_t role = 0;
+          if (!core::meshtastic::detail::pbReadVarint(cb, cl, cp, role)) break;
+          out.channel.role = static_cast<uint8_t>(role);
+        } else if (cf == 2U && cwt == 2U) {
+          // ChannelSettings
+          uint64_t setLen = 0;
+          if (!core::meshtastic::detail::pbReadVarint(cb, cl, cp, setLen)) break;
+          if (cp + setLen > cl) break;
+          const uint8_t* sb = cb + cp;
+          const size_t sl = static_cast<size_t>(setLen);
+          cp += sl;
+          size_t sp = 0;
+          while (sp < sl) {
+            uint64_t st = 0;
+            if (!core::meshtastic::detail::pbReadVarint(sb, sl, sp, st)) break;
+            const uint32_t sf = static_cast<uint32_t>(st >> 3);
+            const uint8_t swt = static_cast<uint8_t>(st & 0x07U);
+            if (sf == 2U && swt == 2U) {
+              uint64_t pkLen = 0;
+              if (!core::meshtastic::detail::pbReadVarint(sb, sl, sp, pkLen)) break;
+              if (sp + pkLen > sl) break;
+              const size_t copy =
+                  pkLen <= sizeof(out.channel.psk) ? static_cast<size_t>(pkLen)
+                                                   : sizeof(out.channel.psk);
+              if (copy > 0) std::memcpy(out.channel.psk, sb + sp, copy);
+              out.channel.pskLen = copy;
+              out.channel.hasPsk = true;
+              sp += static_cast<size_t>(pkLen);
+            } else if (sf == 3U && swt == 2U) {
+              uint64_t nmLen = 0;
+              if (!core::meshtastic::detail::pbReadVarint(sb, sl, sp, nmLen)) break;
+              if (sp + nmLen > sl) break;
+              const size_t copy =
+                  nmLen < (sizeof(out.channel.name) - 1) ? static_cast<size_t>(nmLen)
+                                                         : (sizeof(out.channel.name) - 1);
+              if (copy > 0) std::memcpy(out.channel.name, sb + sp, copy);
+              out.channel.name[copy] = '\0';
+              sp += static_cast<size_t>(nmLen);
+            } else {
+              if (!core::meshtastic::detail::pbSkipField(sb, sl, sp, swt)) break;
+            }
+          }
+        } else {
+          if (!core::meshtastic::detail::pbSkipField(cb, cl, cp, cwt)) break;
+        }
+      }
+    } else if (field == 34U && wt == 2U) {
+      // set_config (Config)
+      uint64_t subLen = 0;
+      if (!core::meshtastic::detail::pbReadVarint(buf, len, pos, subLen)) return false;
+      if (pos + subLen > len) return false;
+      const uint8_t* cb = buf + pos;
+      const size_t cl = static_cast<size_t>(subLen);
+      pos += cl;
+      out.kind = AdminKind::SetConfig;
+      size_t cp = 0;
+      while (cp < cl) {
+        uint64_t ct = 0;
+        if (!core::meshtastic::detail::pbReadVarint(cb, cl, cp, ct)) break;
+        const uint32_t cf = static_cast<uint32_t>(ct >> 3);
+        const uint8_t cwt = static_cast<uint8_t>(ct & 0x07U);
+        out.setConfigField = cf;
+        if (cf == 6U && cwt == 2U) {
+          // Config.LoRaConfig
+          uint64_t lLen = 0;
+          if (!core::meshtastic::detail::pbReadVarint(cb, cl, cp, lLen)) break;
+          if (cp + lLen > cl) break;
+          const uint8_t* lb = cb + cp;
+          const size_t ll = static_cast<size_t>(lLen);
+          cp += ll;
+          out.lora = AdminLoRaSpec{};
+          out.lora.present = true;
+          size_t lp = 0;
+          while (lp < ll) {
+            uint64_t lt = 0;
+            if (!core::meshtastic::detail::pbReadVarint(lb, ll, lp, lt)) break;
+            const uint32_t lf = static_cast<uint32_t>(lt >> 3);
+            const uint8_t lwt = static_cast<uint8_t>(lt & 0x07U);
+            if (lwt == 0U) {
+              uint64_t v = 0;
+              if (!core::meshtastic::detail::pbReadVarint(lb, ll, lp, v)) break;
+              switch (lf) {
+                case 1U:
+                  out.lora.hasUsePreset = true;
+                  out.lora.usePreset = (v != 0);
+                  break;
+                case 2U:
+                  out.lora.hasModemPreset = true;
+                  out.lora.modemPreset = static_cast<uint32_t>(v);
+                  break;
+                case 3U:
+                  out.lora.hasBandwidth = true;
+                  out.lora.bandwidth = static_cast<uint32_t>(v);
+                  break;
+                case 4U:
+                  out.lora.hasSpreadFactor = true;
+                  out.lora.spreadFactor = static_cast<uint32_t>(v);
+                  break;
+                case 5U:
+                  out.lora.hasCodingRate = true;
+                  out.lora.codingRate = static_cast<uint32_t>(v);
+                  break;
+                case 7U:
+                  out.lora.hasRegion = true;
+                  out.lora.region = static_cast<uint32_t>(v);
+                  break;
+                case 8U:
+                  out.lora.hasHopLimit = true;
+                  out.lora.hopLimit = static_cast<uint32_t>(v);
+                  break;
+                case 9U:
+                  out.lora.hasTxEnabled = true;
+                  out.lora.txEnabled = (v != 0);
+                  break;
+                case 10U:
+                  out.lora.hasTxPower = true;
+                  out.lora.txPower = static_cast<int32_t>(static_cast<uint32_t>(v));
+                  break;
+                case 11U:
+                  out.lora.hasChannelNum = true;
+                  out.lora.channelNum = static_cast<uint32_t>(v);
+                  break;
+                case 13U:
+                  out.lora.hasBoostedGain = true;
+                  out.lora.boostedGain = (v != 0);
+                  break;
+                default:
+                  break;
+              }
+            } else if (lf == 14U && lwt == 5U && lp + 4 <= ll) {
+              out.lora.hasOverrideFreq = true;
+              out.lora.overrideFreqMhz = detail::readFloatLe(lb + lp);
+              lp += 4;
+            } else {
+              if (!core::meshtastic::detail::pbSkipField(lb, ll, lp, lwt)) break;
+            }
+          }
+        } else {
+          if (!core::meshtastic::detail::pbSkipField(cb, cl, cp, cwt)) break;
+        }
+      }
+    } else if (field == 35U && wt == 2U) {
+      // set_module_config
+      if (!core::meshtastic::detail::pbSkipField(buf, len, pos, wt)) return false;
+      out.kind = AdminKind::SetModuleConfig;
+    } else if (field == 64U && wt == 0U) {
+      uint64_t v = 0;
+      if (!core::meshtastic::detail::pbReadVarint(buf, len, pos, v)) return false;
+      if (v != 0) out.kind = AdminKind::BeginEditSettings;
+    } else if (field == 65U && wt == 0U) {
+      uint64_t v = 0;
+      if (!core::meshtastic::detail::pbReadVarint(buf, len, pos, v)) return false;
+      if (v != 0) out.kind = AdminKind::CommitEditSettings;
+    } else if (field == 101U && wt == 2U) {
+      uint64_t pkLen = 0;
+      if (!core::meshtastic::detail::pbReadVarint(buf, len, pos, pkLen)) return false;
+      if (pos + pkLen > len) return false;
+      const size_t copy =
+          pkLen <= sizeof(out.sessionPasskey) ? static_cast<size_t>(pkLen)
+                                              : sizeof(out.sessionPasskey);
+      if (copy > 0) std::memcpy(out.sessionPasskey, buf + pos, copy);
+      out.sessionPasskeyLen = copy;
+      pos += static_cast<size_t>(pkLen);
+    } else {
+      if (!core::meshtastic::detail::pbSkipField(buf, len, pos, wt)) return false;
+    }
+  }
+  return out.kind != AdminKind::Unknown;
 }
 
 inline size_t encodeFromRadioMyInfo(uint32_t seqId,
@@ -690,6 +1055,31 @@ inline size_t encodeFromRadioMyInfo(uint32_t seqId,
   return pos;
 }
 
+inline size_t encodeMetadataInner(const char* fwVersion,
+                                  bool hasWifi,
+                                  bool hasBle,
+                                  uint8_t* inner,
+                                  size_t cap) {
+  size_t ipos = 0;
+  core::meshtastic::detail::pbWriteStringField(inner, cap, ipos, 1,
+                                               fwVersion ? fwVersion : "2.7.26.offgrid");
+  core::meshtastic::detail::pbWriteVarintField(inner, cap, ipos, 2, 24U);
+  core::meshtastic::detail::pbWriteVarintField(inner, cap, ipos, 3, 1U);
+  if (hasWifi) {
+    core::meshtastic::detail::pbWriteVarintField(inner, cap, ipos, 4, 1U);
+  }
+  if (hasBle) {
+    core::meshtastic::detail::pbWriteVarintField(inner, cap, ipos, 5, 1U);
+  }
+  // role = CLIENT (0) on field 7, position_flags (ALT|SATS|SEQ = 811) on field 8,
+  // hw_model = 50 (T_DECK) on field 9, hasPKC = 1 on field 11
+  core::meshtastic::detail::pbWriteVarintField(inner, cap, ipos, 8, 811U);
+  core::meshtastic::detail::pbWriteVarintField(inner, cap, ipos, 9,
+                                               core::meshtastic::kHwModelTDeck);
+  core::meshtastic::detail::pbWriteVarintField(inner, cap, ipos, 11, 1U);
+  return ipos;
+}
+
 inline size_t encodeFromRadioMetadata(uint32_t seqId,
                                       const char* fwVersion,
                                       bool hasWifi,
@@ -697,28 +1087,34 @@ inline size_t encodeFromRadioMetadata(uint32_t seqId,
                                       uint8_t* out,
                                       size_t cap) {
   uint8_t inner[80]{};
-  size_t ipos = 0;
-  core::meshtastic::detail::pbWriteStringField(inner, sizeof(inner), ipos, 1,
-                                               fwVersion ? fwVersion : "2.7.26.offgrid");
-  core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 2, 24U);
-  core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 3, 1U);
-  if (hasWifi) {
-    core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 4, 1U);
-  }
-  if (hasBle) {
-    core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 5, 1U);
-  }
-  // role = CLIENT (0) on field 7, position_flags (ALT|SATS|SEQ = 811) on field 8,
-  // hw_model = 50 (T_DECK) on field 9, hasPKC = 1 on field 11
-  core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 8, 811U);
-  core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 9,
-                                               core::meshtastic::kHwModelTDeck);
-  core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 11, 1U);
+  const size_t ipos = encodeMetadataInner(fwVersion, hasWifi, hasBle, inner, sizeof(inner));
 
   size_t pos = 0;
   if (!core::meshtastic::detail::pbWriteVarintField(out, cap, pos, 1, seqId)) return 0;
   if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 13, inner, ipos)) return 0;
   return pos;
+}
+
+inline size_t encodeUserInner(uint32_t nodeNum,
+                              const char* longName,
+                              const char* shortName,
+                              const uint8_t* pubKey32,
+                              uint8_t* userBuf,
+                              size_t cap) {
+  size_t uPos = 0;
+  char idStr[12];
+  snprintf(idStr, sizeof(idStr), "!%08lx", static_cast<unsigned long>(nodeNum));
+  core::meshtastic::detail::pbWriteStringField(userBuf, cap, uPos, 1, idStr);
+  core::meshtastic::detail::pbWriteStringField(userBuf, cap, uPos, 2,
+                                               (longName && longName[0]) ? longName : idStr);
+  core::meshtastic::detail::pbWriteStringField(userBuf, cap, uPos, 3,
+                                               (shortName && shortName[0]) ? shortName : "NODE");
+  core::meshtastic::detail::pbWriteVarintField(userBuf, cap, uPos, 5,
+                                               core::meshtastic::kHwModelTDeck);
+  if (pubKey32 != nullptr) {
+    core::meshtastic::detail::pbWriteBytesField(userBuf, cap, uPos, 8, pubKey32, 32);
+  }
+  return uPos;
 }
 
 inline size_t encodeFromRadioNodeInfo(uint32_t seqId,
@@ -736,19 +1132,8 @@ inline size_t encodeFromRadioNodeInfo(uint32_t seqId,
                                       uint8_t* out,
                                       size_t cap) {
   uint8_t userBuf[112]{};
-  size_t uPos = 0;
-  char idStr[12];
-  snprintf(idStr, sizeof(idStr), "!%08lx", static_cast<unsigned long>(nodeNum));
-  core::meshtastic::detail::pbWriteStringField(userBuf, sizeof(userBuf), uPos, 1, idStr);
-  core::meshtastic::detail::pbWriteStringField(userBuf, sizeof(userBuf), uPos, 2,
-                                               (longName && longName[0]) ? longName : idStr);
-  core::meshtastic::detail::pbWriteStringField(userBuf, sizeof(userBuf), uPos, 3,
-                                               (shortName && shortName[0]) ? shortName : "NODE");
-  core::meshtastic::detail::pbWriteVarintField(userBuf, sizeof(userBuf), uPos, 5,
-                                               core::meshtastic::kHwModelTDeck);
-  if (pubKey32 != nullptr) {
-    core::meshtastic::detail::pbWriteBytesField(userBuf, sizeof(userBuf), uPos, 8, pubKey32, 32);
-  }
+  const size_t uPos =
+      encodeUserInner(nodeNum, longName, shortName, pubKey32, userBuf, sizeof(userBuf));
 
   uint8_t inner[196]{};
   size_t ipos = 0;
@@ -806,8 +1191,94 @@ inline uint8_t regionIdToMeshtasticEnum(core::RegionId r) {
       return 14;
     case core::RegionId::UA_868:
       return 15;
+    case core::RegionId::MY_433:
+      return 16;
+    case core::RegionId::MY_919:
+      return 17;
+    case core::RegionId::SG_923:
+      return 18;
+    case core::RegionId::PH_433:
+      return 19;
+    case core::RegionId::PH_868:
+      return 20;
+    case core::RegionId::PH_915:
+      return 21;
     default:
       return 1;
+  }
+}
+
+inline core::RegionId meshtasticEnumToRegionId(uint32_t code) {
+  switch (code) {
+    case 1:
+      return core::RegionId::US;
+    case 2:
+      return core::RegionId::EU_433;
+    case 3:
+      return core::RegionId::EU_868;
+    case 4:
+      return core::RegionId::CN;
+    case 5:
+      return core::RegionId::JP;
+    case 6:
+      return core::RegionId::ANZ;
+    case 7:
+      return core::RegionId::KR;
+    case 8:
+      return core::RegionId::TW;
+    case 9:
+      return core::RegionId::RU;
+    case 10:
+      return core::RegionId::IN;
+    case 11:
+      return core::RegionId::NZ_865;
+    case 12:
+      return core::RegionId::TH;
+    case 14:
+      return core::RegionId::UA_433;
+    case 15:
+      return core::RegionId::UA_868;
+    case 16:
+      return core::RegionId::MY_433;
+    case 17:
+      return core::RegionId::MY_919;
+    case 18:
+      return core::RegionId::SG_923;
+    case 19:
+      return core::RegionId::PH_433;
+    case 20:
+      return core::RegionId::PH_868;
+    case 21:
+      return core::RegionId::PH_915;
+    default:
+      return core::RegionId::US;
+  }
+}
+
+inline core::ModemPresetId meshtasticModemPresetToId(uint32_t preset) {
+  switch (preset) {
+    case 0:
+      return core::ModemPresetId::MeshLongFast;
+    case 1:
+      return core::ModemPresetId::MeshLongSlow;
+    case 2:
+      return core::ModemPresetId::MeshVeryLongSlow;
+    case 3:
+      return core::ModemPresetId::MeshMediumSlow;
+    case 4:
+      return core::ModemPresetId::MeshMediumFast;
+    case 5:
+      return core::ModemPresetId::MeshShortSlow;
+    case 6:
+      return core::ModemPresetId::MeshShortFast;
+    case 7:
+      return core::ModemPresetId::MeshLongModerate;
+    case 8:
+      return core::ModemPresetId::MeshShortTurbo;
+    case 9:
+      return core::ModemPresetId::MeshLongTurbo;
+    default:
+      return core::ModemPresetId::MeshLongFast;
   }
 }
 
@@ -826,6 +1297,10 @@ inline bool inferMeshtasticModemPreset(uint8_t sf, uint32_t bwKhz, uint8_t& outP
   }
   if (sf == 12 && bwKhz == 125U) {
     outPreset = 1;  // LONG_SLOW
+    return true;
+  }
+  if (sf == 12 && bwKhz == 62U) {
+    outPreset = 2;  // VERY_LONG_SLOW
     return true;
   }
   if (sf == 9 && bwKhz == 250U) {
@@ -884,6 +1359,48 @@ inline size_t encodeFromRadioSecurityConfig(uint32_t seqId,
   return pos;
 }
 
+inline size_t encodeLoRaConfigInner(core::RegionId region,
+                                    uint8_t sf,
+                                    uint32_t bwKhz,
+                                    uint8_t crDenom,
+                                    float freqMhz,
+                                    int8_t txPowerDbm,
+                                    bool txEnabled,
+                                    uint16_t channelSlot,
+                                    bool emitOverrideFreq,
+                                    uint8_t* loraBuf,
+                                    size_t cap) {
+  size_t lpos = 0;
+  uint8_t modemPreset = 0;
+  if (inferMeshtasticModemPreset(sf, bwKhz, modemPreset)) {
+    core::meshtastic::detail::pbWriteVarintField(loraBuf, cap, lpos, 1, 1U);
+    if (modemPreset > 0) {
+      core::meshtastic::detail::pbWriteVarintField(loraBuf, cap, lpos, 2, modemPreset);
+    }
+  } else {
+    core::meshtastic::detail::pbWriteVarintField(loraBuf, cap, lpos, 1, 0U);
+    core::meshtastic::detail::pbWriteVarintField(loraBuf, cap, lpos, 3, bwKhz);
+    core::meshtastic::detail::pbWriteVarintField(loraBuf, cap, lpos, 4, sf);
+  }
+  core::meshtastic::detail::pbWriteVarintField(loraBuf, cap, lpos, 5, crDenom);
+  core::meshtastic::detail::pbWriteVarintField(loraBuf, cap, lpos, 7,
+                                               regionIdToMeshtasticEnum(region));
+  core::meshtastic::detail::pbWriteVarintField(loraBuf, cap, lpos, 8, 3U);
+  if (txEnabled) {
+    core::meshtastic::detail::pbWriteVarintField(loraBuf, cap, lpos, 9, 1U);
+  }
+  core::meshtastic::detail::pbWriteVarintField(loraBuf, cap, lpos, 10,
+                                               static_cast<uint64_t>(txPowerDbm));
+  if (channelSlot > 0U) {
+    core::meshtastic::detail::pbWriteVarintField(loraBuf, cap, lpos, 11, channelSlot);
+  }
+  core::meshtastic::detail::pbWriteVarintField(loraBuf, cap, lpos, 13, 1U);
+  if (emitOverrideFreq && freqMhz >= 150.0f) {
+    detail::pbWriteFloatField(loraBuf, cap, lpos, 14, freqMhz);
+  }
+  return lpos;
+}
+
 inline size_t encodeFromRadioLoRaConfig(uint32_t seqId,
                                         core::RegionId region,
                                         uint8_t sf,
@@ -893,33 +1410,15 @@ inline size_t encodeFromRadioLoRaConfig(uint32_t seqId,
                                         int8_t txPowerDbm,
                                         bool txEnabled,
                                         uint8_t* out,
-                                        size_t cap) {
-  uint8_t loraBuf[64]{};
-  size_t lpos = 0;
-  uint8_t modemPreset = 0;
-  if (inferMeshtasticModemPreset(sf, bwKhz, modemPreset)) {
-    core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 1, 1U);
-    if (modemPreset > 0) {
-      core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 2, modemPreset);
-    }
-  } else {
-    core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 1, 0U);
-    core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 3, bwKhz);
-    core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 4, sf);
-  }
-  core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 5, crDenom);
-  core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 7,
-                                               regionIdToMeshtasticEnum(region));
-  core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 8, 3U);
-  if (txEnabled) {
-    core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 9, 1U);
-  }
-  core::meshtastic::detail::pbWriteVarintField(loraBuf, sizeof(loraBuf), lpos, 10,
-                                               static_cast<uint64_t>(txPowerDbm));
-  // override_frequency is field 14 in Config.LoRaConfig
-  detail::pbWriteFloatField(loraBuf, sizeof(loraBuf), lpos, 14, freqMhz);
+                                        size_t cap,
+                                        uint16_t channelSlot = 0,
+                                        bool emitOverrideFreq = false) {
+  uint8_t loraBuf[72]{};
+  const size_t lpos = encodeLoRaConfigInner(region, sf, bwKhz, crDenom, freqMhz, txPowerDbm,
+                                            txEnabled, channelSlot, emitOverrideFreq, loraBuf,
+                                            sizeof(loraBuf));
 
-  uint8_t cfgBuf[72]{};
+  uint8_t cfgBuf[80]{};
   size_t cpos = 0;
   core::meshtastic::detail::pbWriteBytesField(cfgBuf, sizeof(cfgBuf), cpos, 6, loraBuf, lpos);
 
@@ -927,6 +1426,39 @@ inline size_t encodeFromRadioLoRaConfig(uint32_t seqId,
   if (!core::meshtastic::detail::pbWriteVarintField(out, cap, pos, 1, seqId)) return 0;
   if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 5, cfgBuf, cpos)) return 0;
   return pos;
+}
+
+inline size_t encodeChannelInner(uint8_t index,
+                                 uint8_t role,  // 0=DISABLED, 1=PRIMARY, 2=SECONDARY
+                                 const char* name,
+                                 const uint8_t* psk,
+                                 size_t pskLen,
+                                 uint8_t* chBuf,
+                                 size_t cap) {
+  uint8_t setBuf[64]{};
+  size_t spos = 0;
+  if (role > 0) {
+    if (psk != nullptr && pskLen == 16U &&
+        std::memcmp(psk, core::meshtastic::kDefaultPsk, 16U) == 0) {
+      const uint8_t shorthand = 0x01U;
+      core::meshtastic::detail::pbWriteBytesField(setBuf, sizeof(setBuf), spos, 2, &shorthand, 1U);
+    } else if (psk != nullptr && pskLen > 0U) {
+      core::meshtastic::detail::pbWriteBytesField(setBuf, sizeof(setBuf), spos, 2, psk, pskLen);
+    }
+    if (name != nullptr && name[0] != '\0') {
+      core::meshtastic::detail::pbWriteStringField(setBuf, sizeof(setBuf), spos, 3, name);
+    }
+  }
+
+  size_t cpos = 0;
+  if (index > 0) {
+    core::meshtastic::detail::pbWriteVarintField(chBuf, cap, cpos, 1, index);
+  }
+  core::meshtastic::detail::pbWriteBytesField(chBuf, cap, cpos, 2, setBuf, spos);
+  if (role > 0) {
+    core::meshtastic::detail::pbWriteVarintField(chBuf, cap, cpos, 3, role);
+  }
+  return cpos;
 }
 
 inline size_t encodeFromRadioChannel(uint32_t seqId,
@@ -937,26 +1469,186 @@ inline size_t encodeFromRadioChannel(uint32_t seqId,
                                      size_t pskLen,
                                      uint8_t* out,
                                      size_t cap) {
-  uint8_t setBuf[64]{};
-  size_t spos = 0;
-  if (psk != nullptr && pskLen > 0) {
-    core::meshtastic::detail::pbWriteBytesField(setBuf, sizeof(setBuf), spos, 2, psk, pskLen);
-  }
-  core::meshtastic::detail::pbWriteStringField(setBuf, sizeof(setBuf), spos, 3, name);
-
   uint8_t chBuf[80]{};
-  size_t cpos = 0;
-  if (index > 0) {
-    core::meshtastic::detail::pbWriteVarintField(chBuf, sizeof(chBuf), cpos, 1, index);
-  }
-  core::meshtastic::detail::pbWriteBytesField(chBuf, sizeof(chBuf), cpos, 2, setBuf, spos);
-  if (role > 0) {
-    core::meshtastic::detail::pbWriteVarintField(chBuf, sizeof(chBuf), cpos, 3, role);
-  }
+  const size_t cpos = encodeChannelInner(index, role, name, psk, pskLen, chBuf, sizeof(chBuf));
 
   size_t pos = 0;
   if (!core::meshtastic::detail::pbWriteVarintField(out, cap, pos, 1, seqId)) return 0;
   if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 10, chBuf, cpos)) return 0;
+  return pos;
+}
+
+inline size_t encodeFromRadioPacket(uint32_t seqId,
+                                    uint32_t fromNode,
+                                    uint32_t toNode,
+                                    uint8_t chIdx,
+                                    uint32_t pktId,
+                                    uint32_t portNum,
+                                    const uint8_t* payload,
+                                    size_t payloadLen,
+                                    uint32_t requestId,
+                                    uint8_t* out,
+                                    size_t cap) {
+  uint8_t dataBuf[256]{};
+  size_t dpos = 0;
+  if (!core::meshtastic::detail::pbWriteVarintField(dataBuf, sizeof(dataBuf), dpos, 1, portNum)) {
+    return 0;
+  }
+  if (payload != nullptr && payloadLen > 0) {
+    if (!core::meshtastic::detail::pbWriteBytesField(dataBuf, sizeof(dataBuf), dpos, 2, payload,
+                                                     payloadLen)) {
+      return 0;
+    }
+  }
+  if (requestId != 0U) {
+    if (!core::meshtastic::detail::pbWriteFixed32Field(dataBuf, sizeof(dataBuf), dpos, 6,
+                                                       requestId)) {
+      return 0;
+    }
+  }
+
+  uint8_t pktBuf[300]{};
+  size_t ppos = 0;
+  if (!core::meshtastic::detail::pbWriteFixed32Field(pktBuf, sizeof(pktBuf), ppos, 1, fromNode)) {
+    return 0;
+  }
+  if (!core::meshtastic::detail::pbWriteFixed32Field(pktBuf, sizeof(pktBuf), ppos, 2, toNode)) {
+    return 0;
+  }
+  if (chIdx > 0U) {
+    core::meshtastic::detail::pbWriteVarintField(pktBuf, sizeof(pktBuf), ppos, 3, chIdx);
+  }
+  if (!core::meshtastic::detail::pbWriteBytesField(pktBuf, sizeof(pktBuf), ppos, 4, dataBuf,
+                                                   dpos)) {
+    return 0;
+  }
+  if (!core::meshtastic::detail::pbWriteFixed32Field(pktBuf, sizeof(pktBuf), ppos, 6, pktId)) {
+    return 0;
+  }
+
+  size_t pos = 0;
+  if (!core::meshtastic::detail::pbWriteVarintField(out, cap, pos, 1, seqId)) return 0;
+  if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 2, pktBuf, ppos)) return 0;
+  return pos;
+}
+
+inline size_t encodeFromRadioRoutingAck(uint32_t seqId,
+                                        uint32_t fromNode,
+                                        uint32_t toNode,
+                                        uint32_t pktId,
+                                        uint32_t requestId,
+                                        uint32_t errorReason,
+                                        uint8_t* out,
+                                        size_t cap) {
+  // Routing.error_reason is field 3 (oneof variant -> always serialize even when 0 = NONE)
+  uint8_t rBuf[8]{};
+  size_t rpos = 0;
+  core::meshtastic::detail::pbWriteVarintField(rBuf, sizeof(rBuf), rpos, 3, errorReason);
+  return encodeFromRadioPacket(seqId, fromNode, toNode, 0, pktId,
+                               static_cast<uint32_t>(core::meshtastic::PortNum::Routing), rBuf,
+                               rpos, requestId, out, cap);
+}
+
+inline size_t encodeAdminChannelResponse(uint8_t index,
+                                         uint8_t role,
+                                         const char* name,
+                                         const uint8_t* psk,
+                                         size_t pskLen,
+                                         const uint8_t* passkey,
+                                         size_t passkeyLen,
+                                         uint8_t* out,
+                                         size_t cap) {
+  uint8_t chBuf[80]{};
+  const size_t cpos = encodeChannelInner(index, role, name, psk, pskLen, chBuf, sizeof(chBuf));
+  size_t pos = 0;
+  if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 2, chBuf, cpos)) return 0;
+  if (passkey != nullptr && passkeyLen > 0) {
+    if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 101, passkey, passkeyLen)) {
+      return 0;
+    }
+  }
+  return pos;
+}
+
+inline size_t encodeAdminConfigResponse(uint32_t configFieldNum,
+                                        const uint8_t* innerBytes,
+                                        size_t innerLen,
+                                        const uint8_t* passkey,
+                                        size_t passkeyLen,
+                                        uint8_t* out,
+                                        size_t cap) {
+  uint8_t cfgBuf[96]{};
+  size_t cpos = 0;
+  if (!core::meshtastic::detail::pbWriteBytesField(cfgBuf, sizeof(cfgBuf), cpos, configFieldNum,
+                                                   innerBytes, innerLen)) {
+    return 0;
+  }
+  size_t pos = 0;
+  if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 6, cfgBuf, cpos)) return 0;
+  if (passkey != nullptr && passkeyLen > 0) {
+    if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 101, passkey, passkeyLen)) {
+      return 0;
+    }
+  }
+  return pos;
+}
+
+inline size_t encodeAdminOwnerResponse(uint32_t nodeNum,
+                                       const char* longName,
+                                       const char* shortName,
+                                       const uint8_t* pubKey32,
+                                       const uint8_t* passkey,
+                                       size_t passkeyLen,
+                                       uint8_t* out,
+                                       size_t cap) {
+  uint8_t userBuf[112]{};
+  const size_t uPos =
+      encodeUserInner(nodeNum, longName, shortName, pubKey32, userBuf, sizeof(userBuf));
+  size_t pos = 0;
+  if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 4, userBuf, uPos)) return 0;
+  if (passkey != nullptr && passkeyLen > 0) {
+    if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 101, passkey, passkeyLen)) {
+      return 0;
+    }
+  }
+  return pos;
+}
+
+inline size_t encodeAdminMetadataResponse(const char* fwVersion,
+                                          bool hasWifi,
+                                          bool hasBle,
+                                          const uint8_t* passkey,
+                                          size_t passkeyLen,
+                                          uint8_t* out,
+                                          size_t cap) {
+  uint8_t metaBuf[80]{};
+  const size_t mPos = encodeMetadataInner(fwVersion, hasWifi, hasBle, metaBuf, sizeof(metaBuf));
+  size_t pos = 0;
+  if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 13, metaBuf, mPos)) return 0;
+  if (passkey != nullptr && passkeyLen > 0) {
+    if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 101, passkey, passkeyLen)) {
+      return 0;
+    }
+  }
+  return pos;
+}
+
+inline size_t encodeAdminModuleConfigResponse(uint32_t moduleFieldNum,
+                                              const uint8_t* passkey,
+                                              size_t passkeyLen,
+                                              uint8_t* out,
+                                              size_t cap) {
+  uint8_t modBuf[16]{};
+  size_t mPos = 0;
+  const uint32_t fld = (moduleFieldNum >= 1U && moduleFieldNum <= 16U) ? moduleFieldNum : 1U;
+  core::meshtastic::detail::pbWriteBytesField(modBuf, sizeof(modBuf), mPos, fld, nullptr, 0);
+  size_t pos = 0;
+  if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 8, modBuf, mPos)) return 0;
+  if (passkey != nullptr && passkeyLen > 0) {
+    if (!core::meshtastic::detail::pbWriteBytesField(out, cap, pos, 101, passkey, passkeyLen)) {
+      return 0;
+    }
+  }
   return pos;
 }
 

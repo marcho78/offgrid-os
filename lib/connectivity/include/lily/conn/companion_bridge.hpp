@@ -74,8 +74,16 @@ class CompanionBridge {
 
   // Meshtastic protocol (BLE 6BA1B218 + TCP :4403)
   void handleMeshtasticToRadio(const uint8_t* data, size_t len, bool viaTcp);
+  void handleMeshtasticAdmin(const core::companion::meshtastic::ToRadioParsed& pkt, bool viaTcp);
   void sendMeshtasticFromRadio(const uint8_t* payload, size_t len, bool viaTcp);
   void sendMeshtasticBroadcast(const uint8_t* payload, size_t len);
+  void sendMeshtasticLoRaConfig(bool viaTcp);
+  void sendMeshtasticAllChannels(bool viaTcp);
+  void snapshotMeshtasticSlots(mesh::MeshtasticSlotSpec out[8]) const;
+  core::RadioConfig getMeshtasticRadioConfig() const;
+  void applyAdminLoRaSpec(const core::companion::meshtastic::AdminLoRaSpec& spec,
+                          core::RadioConfig& cfg) const;
+  void commitPendingMeshtasticEdits(bool pushUpdates, bool viaTcp);
   const core::MeshChannel* findMeshtasticChannelBySlot(uint8_t slot) const;
   uint8_t findMeshtasticSlotByChannelId(uint8_t channelId) const;
   uint32_t nextMtSeq() { return ++mtSeqId_; }
@@ -117,11 +125,22 @@ class CompanionBridge {
   uint32_t mtLastHeartbeatMs_ = 0;
   uint32_t syncedEpochBase_ = 0;
   uint32_t syncedEpochAtMs_ = 0;
+  uint8_t mtSessionPasskey_[8]{};
+  bool mtEditActive_ = false;
+  bool mtEditHasChannels_ = false;
+  bool mtEditHasLora_ = false;
+  bool mtEditViaTcp_ = true;
+  uint32_t mtEditStartedMs_ = 0;
+  mesh::MeshtasticSlotSpec mtEditSlots_[8]{};
+  core::RadioConfig mtPendingLoraCfg_{};
 
   // Off-stack scratch buffers (live in PSRAM)
   uint8_t rxScratch_[512]{};
   uint8_t txScratch_[512]{};
   uint8_t wrapScratch_[520]{};
+  uint8_t mtAdminRespScratch_[224]{};
+  core::companion::meshtastic::ToRadioParsed mtParsedScratch_{};
+  core::companion::meshtastic::AdminParsed mtAdminScratch_{};
 
   uint32_t rxCmdCount_ = 0;
   uint32_t txRespCount_ = 0;

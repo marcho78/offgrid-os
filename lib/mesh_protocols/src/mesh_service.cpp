@@ -233,14 +233,30 @@ void MeshService::ensureDefaultChannels() {
   }
 }
 
+namespace {
+bool isBuiltInMeshtasticPresetName(const char* name) {
+  if (name == nullptr || name[0] == '\0') return true;
+  for (size_t i = 0; i < core::presetCount(); ++i) {
+    const auto& p = core::presetInfo(static_cast<core::ModemPresetId>(i));
+    if (p.profile == core::RadioProfile::Meshtastic && p.presetChannelName != nullptr &&
+        std::strcmp(name, p.presetChannelName) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+}  // namespace
+
 void MeshService::syncDefaultMeshtasticChannel() {
   if (radio_ == nullptr) return;
-  const auto& rc = radio_->config();
+  const auto& rc = (radio_->config().profile == core::RadioProfile::Meshtastic)
+                       ? radio_->config()
+                       : radio_->savedProfileConfig(core::RadioProfile::Meshtastic);
   const auto& pInfo = core::presetInfo(rc.preset);
   const char* targetName = nullptr;
   if (pInfo.profile == core::RadioProfile::Meshtastic) {
     targetName = pInfo.presetChannelName;
-  } else if (rc.profile == core::RadioProfile::Meshtastic) {
+  } else {
     if (rc.sf == 11 && rc.bwHz == 500000U) {
       targetName = "LongTurbo";
     } else if (rc.sf == 11 && rc.bwHz == 250000U) {
@@ -254,6 +270,10 @@ void MeshService::syncDefaultMeshtasticChannel() {
   if (targetName == nullptr) return;
   for (size_t i = 0; i < channelCount_; ++i) {
     if (channels_[i].protocol == core::MeshProtocol::Meshtastic && channels_[i].isDefault) {
+      // Never overwrite a user's custom Primary channel name (e.g. set via QR Replace)
+      if (!isBuiltInMeshtasticPresetName(channels_[i].name)) {
+        return;
+      }
       if (std::strcmp(channels_[i].name, targetName) != 0) {
         snprintf(channels_[i].name, sizeof(channels_[i].name), "%s", targetName);
         channels_[i].hashByte = core::meshtastic::computeChannelHash(
@@ -407,6 +427,132 @@ core::Error MeshService::addMeshtasticChannel(const char* name,
   channels_[channelCount_++] = ch;
   removeHeardHint(core::MeshProtocol::Meshtastic, ch.hashByte);
   if (outId != nullptr) *outId = ch.id;
+  saveChannelsToFs();
+  ++revision_;
+  return core::Error::Ok;
+}
+
+core::Error MeshService::applyMeshtasticChannelTable(const MeshtasticSlotSpec slots[8]) {
+  if (slots == nullptr) return core::Error::InvalidArg;
+
+  // Determine default primary channel name from saved/active Meshtastic radio preset
+  const char* presetDefaultName = "LongFast";
+  if (radio_ != nullptr) {
+    const auto& mtRc = (radio_->config().profile == core::RadioProfile::Meshtastic)
+                           ? radio_->config()
+                           : radio_->savedProfileConfig(core::RadioProfile::Meshtastic);
+    const auto& pi = core::presetInfo(mtRc.preset);
+    if (pi.profile == core::RadioProfile::Meshtastic && pi.presetChannelName != nullptr &&
+        pi.presetChannelName[0] != '\0') {
+      presetDefaultName = pi.presetChannelName;
+    }
+  }
+
+  // Snapshot old channels into PSRAM scratch (zero loopTask stack pressure)
+  core::MeshChannel* oldCh = oldChScratch_;
+  const size_t oldCount = channelCount_;
+  for (size_t i = 0; i < oldCount; ++i) oldCh[i] = channels_[i];
+
+  core::MeshChannel* nextCh = nextChScratch_;
+  size_t nextCount = 0;
+  bool usedOld[kMaxChannels]{};
+
+  // First, rebuild Meshtastic channels in exact slot order (0..7)
+  bool wrotePrimary = false;
+  for (size_t s = 0; s < 8U && nextCount < kMaxChannels; ++s) {
+    const auto& spec = slots[s];
+    if (spec.role == 0U && s > 0U) continue;
+
+    core::MeshChannel ch{};
+    ch.protocol = core::MeshProtocol::Meshtastic;
+    const bool isPrim = (s == 0U || spec.role == 1U) && !wrotePrimary;
+    ch.isDefault = isPrim;
+    if (isPrim) wrotePrimary = true;
+
+    if (spec.name[0] != '\0') {
+      snprintf(ch.name, sizeof(ch.name), "%s", spec.name);
+    } else if (isPrim) {
+      snprintf(ch.name, sizeof(ch.name), "%s", presetDefaultName);
+    } else {
+      snprintf(ch.name, sizeof(ch.name), "Channel %u", static_cast<unsigned>(s));
+    }
+
+    if (spec.role == 0U && s == 0U) {
+      // Never allow Primary slot 0 to vanish completely; keep default AQ==
+      const uint8_t aq = 0x01U;
+      core::meshtastic::expandPsk(&aq, 1U, ch.psk, ch.pskLen);
+    } else {
+      core::meshtastic::expandPsk(spec.psk, spec.pskLen, ch.psk, ch.pskLen);
+    }
+    ch.hashByte = core::meshtastic::computeChannelHash(ch.name, ch.psk, ch.pskLen);
+
+    // Match existing channel metadata/ID if unchanged
+    bool matched = false;
+    if (isPrim) {
+      ch.id = 0U;
+      for (size_t i = 0; i < oldCount; ++i) {
+        if (!usedOld[i] && oldCh[i].protocol == core::MeshProtocol::Meshtastic &&
+            oldCh[i].isDefault) {
+          ch.unread = oldCh[i].unread;
+          ch.lastActivitySec = oldCh[i].lastActivitySec;
+          std::memcpy(ch.lastPreview, oldCh[i].lastPreview, sizeof(ch.lastPreview));
+          usedOld[i] = true;
+          matched = true;
+          break;
+        }
+      }
+    } else {
+      for (size_t i = 0; i < oldCount; ++i) {
+        if (!usedOld[i] && oldCh[i].protocol == core::MeshProtocol::Meshtastic &&
+            !oldCh[i].isDefault && std::strcmp(oldCh[i].name, ch.name) == 0 &&
+            oldCh[i].hashByte == ch.hashByte) {
+          ch.id = oldCh[i].id;
+          ch.unread = oldCh[i].unread;
+          ch.lastActivitySec = oldCh[i].lastActivitySec;
+          std::memcpy(ch.lastPreview, oldCh[i].lastPreview, sizeof(ch.lastPreview));
+          usedOld[i] = true;
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (!matched && !isPrim) {
+      // Allocate an unused channel ID not colliding with any old or already-assigned channel
+      uint8_t cand = 2U;
+      while (cand < 250U) {
+        bool clash = false;
+        for (size_t i = 0; i < oldCount; ++i) {
+          if (oldCh[i].id == cand) {
+            clash = true;
+            break;
+          }
+        }
+        for (size_t i = 0; !clash && i < nextCount; ++i) {
+          if (nextCh[i].id == cand) {
+            clash = true;
+            break;
+          }
+        }
+        if (!clash) break;
+        ++cand;
+      }
+      ch.id = cand;
+    }
+
+    nextCh[nextCount++] = ch;
+    removeHeardHint(core::MeshProtocol::Meshtastic, ch.hashByte);
+  }
+
+  // Append ALL existing MeshCore channels untouched
+  for (size_t i = 0; i < oldCount && nextCount < kMaxChannels; ++i) {
+    if (oldCh[i].protocol == core::MeshProtocol::MeshCore) {
+      nextCh[nextCount++] = oldCh[i];
+    }
+  }
+
+  channelCount_ = nextCount;
+  for (size_t i = 0; i < nextCount; ++i) channels_[i] = nextCh[i];
+  ensureDefaultChannels();
   saveChannelsToFs();
   ++revision_;
   return core::Error::Ok;

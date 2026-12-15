@@ -44,6 +44,11 @@ core::Error CompanionBridge::init(bsp::Bsp& bsp,
   gps_ = &gps;
   wifi_ = &wifi;
   ble_ = &ble;
+  esp_fill_random(mtSessionPasskey_, sizeof(mtSessionPasskey_));
+  if (mtSessionPasskey_[0] == 0U && mtSessionPasskey_[1] == 0U) {
+    mtSessionPasskey_[0] = 0x4FU;
+    mtSessionPasskey_[1] = 0x47U;
+  }
   initialized_ = true;
   ++revision_;
   return core::Error::Ok;
@@ -189,7 +194,7 @@ void CompanionBridge::pollBleInbound() {
   }
 }
 
-void CompanionBridge::tick(uint32_t) {
+void CompanionBridge::tick(uint32_t nowMs) {
   if (!initialized_) return;
 
   const bool wifiConn = (wifi_ != nullptr && wifi_->hasConsoleNetwork());
@@ -201,6 +206,11 @@ void CompanionBridge::tick(uint32_t) {
 
   pollTcpClients();
   pollBleInbound();
+
+  const uint32_t postNow = millis();
+  if (mtEditActive_ && static_cast<int32_t>(postNow - mtEditStartedMs_) >= 10000) {
+    commitPendingMeshtasticEdits(false, mtEditViaTcp_);
+  }
 }
 
 // ============================================================================
@@ -766,11 +776,428 @@ uint8_t CompanionBridge::findMeshtasticSlotByChannelId(uint8_t channelId) const 
   return 0;
 }
 
+core::RadioConfig CompanionBridge::getMeshtasticRadioConfig() const {
+  if (radio_ == nullptr) return core::defaultRadioConfig();
+  return (radio_->config().profile == core::RadioProfile::Meshtastic)
+             ? radio_->config()
+             : radio_->savedProfileConfig(core::RadioProfile::Meshtastic);
+}
+
+void CompanionBridge::snapshotMeshtasticSlots(mesh::MeshtasticSlotSpec out[8]) const {
+  for (size_t i = 0; i < 8U; ++i) out[i] = mesh::MeshtasticSlotSpec{};
+  if (mesh_ == nullptr) return;
+  size_t slot = 0;
+  const size_t n = mesh_->channelCount();
+  for (size_t i = 0; i < n && slot < 8U; ++i) {
+    const auto* ch = mesh_->channelAt(i);
+    if (ch == nullptr || ch->protocol != core::MeshProtocol::Meshtastic) continue;
+    out[slot].role = (slot == 0U) ? 1U : 2U;
+    snprintf(out[slot].name, sizeof(out[slot].name), "%s", ch->name);
+    out[slot].pskLen = ch->pskLen <= sizeof(out[slot].psk) ? ch->pskLen : sizeof(out[slot].psk);
+    if (out[slot].pskLen > 0U) {
+      std::memcpy(out[slot].psk, ch->psk, out[slot].pskLen);
+    }
+    ++slot;
+  }
+}
+
+void CompanionBridge::sendMeshtasticLoRaConfig(bool viaTcp) {
+  if (radio_ == nullptr) return;
+  const auto rc = getMeshtasticRadioConfig();
+  const auto* primCh = findMeshtasticChannelBySlot(0);
+  const char* primName = (primCh != nullptr && primCh->name[0]) ? primCh->name : "LongFast";
+  const uint32_t slotFreq =
+      core::computeMeshtasticSlotFreqKhz(rc.region, rc.bwHz, rc.channelSlot, primName);
+  const bool emitOverride =
+      (rc.freqKhz > slotFreq + 10U) || (rc.freqKhz + 10U < slotFreq);
+  const size_t n = mt::encodeFromRadioLoRaConfig(
+      nextMtSeq(), rc.region, rc.sf, rc.bwHz / 1000U, rc.crDenom,
+      static_cast<float>(rc.freqKhz) / 1000.0f, rc.txPowerDbm, !radio_->metrics().listenOnly,
+      txScratch_, sizeof(txScratch_), rc.channelSlot, emitOverride);
+  sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+}
+
+void CompanionBridge::sendMeshtasticAllChannels(bool viaTcp) {
+  if (mesh_ == nullptr) return;
+  const auto mtRc = getMeshtasticRadioConfig();
+  const char* presetName = core::presetInfo(mtRc.preset).presetChannelName;
+  uint8_t chSlot = 0;
+  const size_t totalCh = mesh_->channelCount();
+  for (size_t i = 0; i < totalCh && chSlot < 8U; ++i) {
+    const auto* ch = mesh_->channelAt(i);
+    if (ch == nullptr || ch->protocol != core::MeshProtocol::Meshtastic) continue;
+    const uint8_t role = (chSlot == 0U) ? 1U : 2U;
+    const char* wireName =
+        (chSlot == 0U && ch->isDefault && presetName != nullptr &&
+         std::strcmp(ch->name, presetName) == 0)
+            ? ""
+            : ch->name;
+    const size_t n = mt::encodeFromRadioChannel(nextMtSeq(), chSlot, role, wireName, ch->psk,
+                                                ch->pskLen, txScratch_, sizeof(txScratch_));
+    sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+    ++chSlot;
+  }
+  while (chSlot < 8U) {
+    const size_t n = mt::encodeFromRadioChannel(nextMtSeq(), chSlot, 0U, "", nullptr, 0,
+                                                txScratch_, sizeof(txScratch_));
+    sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+    ++chSlot;
+  }
+}
+
+void CompanionBridge::applyAdminLoRaSpec(const mt::AdminLoRaSpec& spec,
+                                         core::RadioConfig& cfg) const {
+  cfg = getMeshtasticRadioConfig();
+  cfg.profile = core::RadioProfile::Meshtastic;
+  cfg.syncWord = 0x2B;
+  cfg.preambleLen = 16;
+  cfg.crcEnabled = true;
+
+  if (spec.hasRegion && spec.region > 0U) {
+    cfg.region = mt::meshtasticEnumToRegionId(spec.region);
+  }
+  if (spec.hasChannelNum) {
+    cfg.channelSlot = static_cast<uint16_t>(spec.channelNum);
+  }
+  if (spec.hasTxPower && spec.txPower > 0) {
+    cfg.txPowerDbm = static_cast<int8_t>(spec.txPower);
+  }
+  if (spec.hasBoostedGain) {
+    cfg.boostedRxGain = spec.boostedGain;
+  }
+  if (spec.hasTxEnabled && radio_ != nullptr &&
+      radio_->config().profile == core::RadioProfile::Meshtastic) {
+    radio_->setListenOnly(!spec.txEnabled);
+  }
+
+  const bool wantPreset =
+      spec.usePreset || (spec.hasModemPreset && !spec.hasBandwidth && !spec.hasSpreadFactor);
+  if (wantPreset) {
+    const auto pId = mt::meshtasticModemPresetToId(spec.modemPreset);
+    core::applyPresetToConfig(cfg, pId);
+  } else if (spec.hasBandwidth || spec.hasSpreadFactor) {
+    cfg.preset = core::ModemPresetId::Custom;
+    if (spec.hasBandwidth && spec.bandwidth > 0U) {
+      if (spec.bandwidth == 31U) {
+        cfg.bwHz = 31250U;
+      } else if (spec.bandwidth == 62U) {
+        cfg.bwHz = 62500U;
+      } else if (spec.bandwidth <= 1000U) {
+        cfg.bwHz = spec.bandwidth * 1000U;
+      } else {
+        cfg.bwHz = spec.bandwidth;
+      }
+    }
+    if (spec.hasSpreadFactor && spec.spreadFactor >= 5U && spec.spreadFactor <= 12U) {
+      cfg.sf = static_cast<uint8_t>(spec.spreadFactor);
+    }
+    if (spec.hasCodingRate && spec.codingRate >= 5U && spec.codingRate <= 8U) {
+      cfg.crDenom = static_cast<uint8_t>(spec.codingRate);
+    }
+  }
+
+  if (spec.hasOverrideFreq && spec.overrideFreqMhz >= 150.0f && spec.overrideFreqMhz <= 960.0f) {
+    cfg.freqKhz = static_cast<uint32_t>(std::lround(spec.overrideFreqMhz * 1000.0f));
+  } else {
+    const char* primName = nullptr;
+    if (mtEditActive_ && mtEditHasChannels_ && mtEditSlots_[0].name[0] != '\0') {
+      primName = mtEditSlots_[0].name;
+    } else if (const auto* ch0 = findMeshtasticChannelBySlot(0);
+               ch0 != nullptr && ch0->name[0] != '\0') {
+      primName = ch0->name;
+    } else {
+      primName = core::presetInfo(cfg.preset).presetChannelName;
+    }
+    cfg.freqKhz = core::computeMeshtasticSlotFreqKhz(cfg.region, cfg.bwHz, cfg.channelSlot,
+                                                     primName ? primName : "LongFast");
+  }
+  cfg = core::sanitizeRadioConfig(cfg);
+}
+
+void CompanionBridge::commitPendingMeshtasticEdits(bool pushUpdates, bool viaTcp) {
+  const bool didLora = mtEditHasLora_;
+  const bool didCh = mtEditHasChannels_;
+  const core::RadioConfig stagedLora = mtPendingLoraCfg_;
+
+  mtEditActive_ = false;
+  mtEditHasChannels_ = false;
+  mtEditHasLora_ = false;
+
+  if (didLora && radio_ != nullptr) {
+    radio_->saveProfileConfig(core::RadioProfile::Meshtastic, stagedLora);
+  }
+  if (didCh && mesh_ != nullptr) {
+    mesh_->applyMeshtasticChannelTable(mtEditSlots_);
+  }
+  if (didLora && didCh && stagedLora.channelSlot == 0U && radio_ != nullptr) {
+    // Re-derive auto slot frequency if primary channel name changed in the same batch
+    core::RadioConfig re = getMeshtasticRadioConfig();
+    if (const auto* ch0 = findMeshtasticChannelBySlot(0);
+        ch0 != nullptr && ch0->name[0] != '\0') {
+      const uint32_t wantF =
+          core::computeMeshtasticSlotFreqKhz(re.region, re.bwHz, 0U, ch0->name);
+      if (wantF != re.freqKhz) {
+        re.freqKhz = wantF;
+        radio_->saveProfileConfig(core::RadioProfile::Meshtastic, re);
+      }
+    }
+  }
+  if (mesh_ != nullptr) {
+    mesh_->syncDefaultMeshtasticChannel();
+  }
+  ++revision_;
+
+  if (pushUpdates) {
+    sendMeshtasticLoRaConfig(viaTcp);
+    sendMeshtasticAllChannels(viaTcp);
+  }
+}
+
+void CompanionBridge::handleMeshtasticAdmin(const mt::ToRadioParsed& parsed, bool viaTcp) {
+  const auto& id = mesh_->identity();
+  const uint32_t myId = id.meshtasticNodeId;
+  const uint32_t replyTo = (parsed.fromNode != 0U) ? parsed.fromNode : myId;
+
+  // Always acknowledge queue receipt immediately
+  const size_t nQ = mt::encodeFromRadioQueueStatus(nextMtSeq(), 0, 16, 16, parsed.packetId,
+                                                   txScratch_, sizeof(txScratch_));
+  sendMeshtasticFromRadio(txScratch_, nQ, viaTcp);
+
+  auto sendRoutingAck = [&](uint32_t errCode) {
+    const size_t nAck = mt::encodeFromRadioRoutingAck(
+        nextMtSeq(), myId, replyTo, mesh_->nextExternalPacketId(), parsed.packetId, errCode,
+        txScratch_, sizeof(txScratch_));
+    sendMeshtasticFromRadio(txScratch_, nAck, viaTcp);
+  };
+
+  auto sendAdminReply = [&](size_t respLen) {
+    if (respLen == 0U) return;
+    const size_t nPkt = mt::encodeFromRadioPacket(
+        nextMtSeq(), myId, replyTo, 0, mesh_->nextExternalPacketId(),
+        static_cast<uint32_t>(core::meshtastic::PortNum::Admin), mtAdminRespScratch_, respLen,
+        parsed.packetId, txScratch_, sizeof(txScratch_));
+    sendMeshtasticFromRadio(txScratch_, nPkt, viaTcp);
+  };
+
+  if (!mt::parseAdminMessage(parsed.rawPayload, parsed.rawPayloadLen, mtAdminScratch_)) {
+    Serial.printf("[COMPANION MT] Unhandled AdminMessage len=%u pktId=0x%08lX\n",
+                  static_cast<unsigned>(parsed.rawPayloadLen),
+                  static_cast<unsigned long>(parsed.packetId));
+    if (parsed.wantAck) sendRoutingAck(0U);
+    return;
+  }
+
+  const auto& adm = mtAdminScratch_;
+  switch (adm.kind) {
+    case mt::AdminKind::GetChannelRequest: {
+      const uint8_t slot =
+          (adm.requestArg > 0U && adm.requestArg <= 8U) ? static_cast<uint8_t>(adm.requestArg - 1U)
+                                                        : 0U;
+      const auto* ch = findMeshtasticChannelBySlot(slot);
+      size_t rLen = 0;
+      if (ch != nullptr) {
+        const uint8_t role = (slot == 0U) ? 1U : 2U;
+        const auto mtRc = getMeshtasticRadioConfig();
+        const char* presetName = core::presetInfo(mtRc.preset).presetChannelName;
+        const char* wireName =
+            (slot == 0U && ch->isDefault && presetName != nullptr &&
+             std::strcmp(ch->name, presetName) == 0)
+                ? ""
+                : ch->name;
+        rLen = mt::encodeAdminChannelResponse(slot, role, wireName, ch->psk, ch->pskLen,
+                                              mtSessionPasskey_, sizeof(mtSessionPasskey_),
+                                              mtAdminRespScratch_, sizeof(mtAdminRespScratch_));
+      } else {
+        rLen = mt::encodeAdminChannelResponse(slot, 0U, "", nullptr, 0, mtSessionPasskey_,
+                                              sizeof(mtSessionPasskey_), mtAdminRespScratch_,
+                                              sizeof(mtAdminRespScratch_));
+      }
+      sendAdminReply(rLen);
+      break;
+    }
+
+    case mt::AdminKind::GetOwnerRequest: {
+      char shortName[5]{};
+      mesh_->formatShortName(shortName);
+      const size_t rLen = mt::encodeAdminOwnerResponse(
+          myId, bsp_->settings().nodeName, shortName, id.x25519Pub, mtSessionPasskey_,
+          sizeof(mtSessionPasskey_), mtAdminRespScratch_, sizeof(mtAdminRespScratch_));
+      sendAdminReply(rLen);
+      break;
+    }
+
+    case mt::AdminKind::GetConfigRequest: {
+      size_t rLen = 0;
+      if (adm.requestArg == 5U) {
+        // LORA_CONFIG -> Config.lora (field 6)
+        const auto rc = getMeshtasticRadioConfig();
+        const auto* primCh = findMeshtasticChannelBySlot(0);
+        const char* primName = (primCh != nullptr && primCh->name[0]) ? primCh->name : "LongFast";
+        const uint32_t slotFreq =
+            core::computeMeshtasticSlotFreqKhz(rc.region, rc.bwHz, rc.channelSlot, primName);
+        const bool emitOverride =
+            (rc.freqKhz > slotFreq + 10U) || (rc.freqKhz + 10U < slotFreq);
+        uint8_t loraInner[72]{};
+        const size_t lLen = mt::encodeLoRaConfigInner(
+            rc.region, rc.sf, rc.bwHz / 1000U, rc.crDenom,
+            static_cast<float>(rc.freqKhz) / 1000.0f, rc.txPowerDbm,
+            !radio_->metrics().listenOnly, rc.channelSlot, emitOverride, loraInner,
+            sizeof(loraInner));
+        rLen = mt::encodeAdminConfigResponse(6U, loraInner, lLen, mtSessionPasskey_,
+                                             sizeof(mtSessionPasskey_), mtAdminRespScratch_,
+                                             sizeof(mtAdminRespScratch_));
+      } else if (adm.requestArg == 7U) {
+        // SECURITY_CONFIG -> Config.security (field 8)
+        uint8_t secInner[48]{};
+        size_t sPos = 0;
+        core::meshtastic::detail::pbWriteBytesField(secInner, sizeof(secInner), sPos, 1,
+                                                    id.x25519Pub, 32);
+        rLen = mt::encodeAdminConfigResponse(8U, secInner, sPos, mtSessionPasskey_,
+                                             sizeof(mtSessionPasskey_), mtAdminRespScratch_,
+                                             sizeof(mtAdminRespScratch_));
+      } else {
+        // 0=DEVICE(1)..4=DISPLAY(5), 6=BT(7), 8=SESSIONKEY(9), 9=DEVICEUI(10)
+        const uint32_t cfgField = (adm.requestArg <= 9U) ? (adm.requestArg + 1U) : 9U;
+        rLen = mt::encodeAdminConfigResponse(cfgField, nullptr, 0, mtSessionPasskey_,
+                                             sizeof(mtSessionPasskey_), mtAdminRespScratch_,
+                                             sizeof(mtAdminRespScratch_));
+      }
+      sendAdminReply(rLen);
+      break;
+    }
+
+    case mt::AdminKind::GetModuleConfigRequest: {
+      const uint32_t modField = (adm.requestArg < 16U) ? (adm.requestArg + 1U) : 1U;
+      const size_t rLen = mt::encodeAdminModuleConfigResponse(
+          modField, mtSessionPasskey_, sizeof(mtSessionPasskey_), mtAdminRespScratch_,
+          sizeof(mtAdminRespScratch_));
+      sendAdminReply(rLen);
+      break;
+    }
+
+    case mt::AdminKind::GetDeviceMetadataRequest: {
+      const size_t rLen = mt::encodeAdminMetadataResponse(
+          core::kMeshtasticCompatVersion, true, true, mtSessionPasskey_, sizeof(mtSessionPasskey_),
+          mtAdminRespScratch_, sizeof(mtAdminRespScratch_));
+      sendAdminReply(rLen);
+      break;
+    }
+
+    case mt::AdminKind::BeginEditSettings: {
+      snapshotMeshtasticSlots(mtEditSlots_);
+      mtPendingLoraCfg_ = getMeshtasticRadioConfig();
+      mtEditActive_ = true;
+      mtEditHasChannels_ = false;
+      mtEditHasLora_ = false;
+      mtEditViaTcp_ = viaTcp;
+      mtEditStartedMs_ = millis();
+      Serial.println("[COMPANION MT] Admin begin_edit_settings");
+      sendRoutingAck(0U);
+      break;
+    }
+
+    case mt::AdminKind::SetChannel: {
+      const uint8_t slot = adm.channel.index;
+      if (slot >= 8U) {
+        sendRoutingAck(32U);  // BAD_REQUEST
+        break;
+      }
+      if (!mtEditActive_) {
+        snapshotMeshtasticSlots(mtEditSlots_);
+      }
+      mtEditSlots_[slot] = mesh::MeshtasticSlotSpec{};
+      mtEditSlots_[slot].role = adm.channel.role;
+      snprintf(mtEditSlots_[slot].name, sizeof(mtEditSlots_[slot].name), "%s", adm.channel.name);
+      mtEditSlots_[slot].pskLen = adm.channel.pskLen <= sizeof(mtEditSlots_[slot].psk)
+                                      ? adm.channel.pskLen
+                                      : sizeof(mtEditSlots_[slot].psk);
+      if (mtEditSlots_[slot].pskLen > 0U) {
+        std::memcpy(mtEditSlots_[slot].psk, adm.channel.psk, mtEditSlots_[slot].pskLen);
+      }
+
+      Serial.printf("[COMPANION MT] Admin set_channel slot=%u role=%u name='%s' pskLen=%u%s\n",
+                    static_cast<unsigned>(slot), static_cast<unsigned>(adm.channel.role),
+                    adm.channel.name, static_cast<unsigned>(adm.channel.pskLen),
+                    mtEditActive_ ? " (batched)" : " (live)");
+
+      if (mtEditActive_) {
+        mtEditHasChannels_ = true;
+        mtEditStartedMs_ = millis();
+        sendRoutingAck(0U);
+      } else {
+        mesh_->applyMeshtasticChannelTable(mtEditSlots_);
+        sendRoutingAck(0U);
+        sendMeshtasticAllChannels(viaTcp);
+      }
+      break;
+    }
+
+    case mt::AdminKind::SetConfig: {
+      if (adm.lora.present) {
+        core::RadioConfig nextCfg{};
+        applyAdminLoRaSpec(adm.lora, nextCfg);
+        Serial.printf(
+            "[COMPANION MT] Admin set_config(LoRa) region=%u preset=%u slot=%u freq=%lu kHz%s\n",
+            static_cast<unsigned>(nextCfg.region), static_cast<unsigned>(nextCfg.preset),
+            static_cast<unsigned>(nextCfg.channelSlot), static_cast<unsigned long>(nextCfg.freqKhz),
+            mtEditActive_ ? " (batched)" : " (live)");
+        if (mtEditActive_) {
+          mtPendingLoraCfg_ = nextCfg;
+          mtEditHasLora_ = true;
+          mtEditStartedMs_ = millis();
+          sendRoutingAck(0U);
+        } else {
+          radio_->saveProfileConfig(core::RadioProfile::Meshtastic, nextCfg);
+          mesh_->syncDefaultMeshtasticChannel();
+          sendRoutingAck(0U);
+          sendMeshtasticLoRaConfig(viaTcp);
+        }
+      } else {
+        Serial.printf("[COMPANION MT] Admin set_config field=%lu (ACKed)\n",
+                      static_cast<unsigned long>(adm.setConfigField));
+        sendRoutingAck(0U);
+      }
+      break;
+    }
+
+    case mt::AdminKind::SetOwner: {
+      if (adm.ownerLongName[0] != '\0') {
+        snprintf(bsp_->settings().nodeName, sizeof(bsp_->settings().nodeName), "%.23s",
+                 adm.ownerLongName);
+        bsp_->settingsStore().save(bsp_->settings());
+        Serial.printf("[COMPANION MT] Admin set_owner name='%s'\n", bsp_->settings().nodeName);
+      }
+      sendRoutingAck(0U);
+      break;
+    }
+
+    case mt::AdminKind::SetModuleConfig: {
+      sendRoutingAck(0U);
+      break;
+    }
+
+    case mt::AdminKind::CommitEditSettings: {
+      Serial.printf("[COMPANION MT] Admin commit_edit_settings (ch=%d lora=%d)\n",
+                    mtEditHasChannels_ ? 1 : 0, mtEditHasLora_ ? 1 : 0);
+      commitPendingMeshtasticEdits(false, viaTcp);
+      sendRoutingAck(0U);
+      sendMeshtasticLoRaConfig(viaTcp);
+      sendMeshtasticAllChannels(viaTcp);
+      break;
+    }
+
+    default: {
+      if (parsed.wantAck) sendRoutingAck(0U);
+      break;
+    }
+  }
+}
+
 void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, bool viaTcp) {
   if (data == nullptr || len == 0 || bsp_ == nullptr || radio_ == nullptr || mesh_ == nullptr) {
     return;
   }
-  mt::ToRadioParsed parsed{};
+  mt::ToRadioParsed& parsed = mtParsedScratch_;
   if (!mt::parseToRadio(data, len, parsed)) {
     Serial.printf("[COMPANION MT] Unhandled ToRadio len=%u b0=0x%02X port=%lu (%s)\n",
                   static_cast<unsigned>(len), data[0], static_cast<unsigned long>(parsed.portNum),
@@ -782,8 +1209,10 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
   ++revision_;
 
   if (parsed.kind == mt::ToRadioKind::WantConfig) {
+    mtEditActive_ = false;
+    mtEditHasChannels_ = false;
+    mtEditHasLora_ = false;
     const auto& id = mesh_->identity();
-    const auto& rc = radio_->config();
     const bool configOnly = (parsed.wantConfigId == mt::kSpecialNonceOnlyConfig);
     const bool nodesOnly = (parsed.wantConfigId == mt::kSpecialNonceOnlyNodes);
     const size_t maxPeers = viaTcp ? 64U : 40U;
@@ -834,11 +1263,7 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
         n = mt::encodeFromRadioConfigEmpty(nextMtSeq(), f, txScratch_, sizeof(txScratch_));
         sendMeshtasticFromRadio(txScratch_, n, viaTcp);
       }
-      n = mt::encodeFromRadioLoRaConfig(
-          nextMtSeq(), rc.region, rc.sf, rc.bwHz / 1000U, rc.crDenom,
-          static_cast<float>(rc.freqKhz) / 1000.0f, rc.txPowerDbm, !radio_->metrics().listenOnly,
-          txScratch_, sizeof(txScratch_));
-      sendMeshtasticFromRadio(txScratch_, n, viaTcp);
+      sendMeshtasticLoRaConfig(viaTcp);
 
       n = mt::encodeFromRadioConfigEmpty(nextMtSeq(), 7U, txScratch_, sizeof(txScratch_));
       sendMeshtasticFromRadio(txScratch_, n, viaTcp);
@@ -848,23 +1273,7 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
       sendMeshtasticFromRadio(txScratch_, n, viaTcp);
 
       // 5. All 8 Channel slots (0..7): PRIMARY, active SECONDARY, then DISABLED slots
-      uint8_t chSlot = 0;
-      const size_t totalCh = mesh_->channelCount();
-      for (size_t i = 0; i < totalCh && chSlot < 8U; ++i) {
-        const auto* ch = mesh_->channelAt(i);
-        if (ch == nullptr || ch->protocol != core::MeshProtocol::Meshtastic) continue;
-        const uint8_t role = (chSlot == 0) ? 1U : 2U;
-        n = mt::encodeFromRadioChannel(nextMtSeq(), chSlot, role, ch->name, ch->psk, ch->pskLen,
-                                       txScratch_, sizeof(txScratch_));
-        sendMeshtasticFromRadio(txScratch_, n, viaTcp);
-        ++chSlot;
-      }
-      while (chSlot < 8U) {
-        n = mt::encodeFromRadioChannel(nextMtSeq(), chSlot, 0U, "", nullptr, 0, txScratch_,
-                                       sizeof(txScratch_));
-        sendMeshtasticFromRadio(txScratch_, n, viaTcp);
-        ++chSlot;
-      }
+      sendMeshtasticAllChannels(viaTcp);
     }
 
     // Stage 2 (69421 NODES_ONLY or legacy FULL): Remote Meshtastic peer NodeInfos ONLY
@@ -887,6 +1296,8 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
     const size_t nDone = mt::encodeFromRadioConfigComplete(nextMtSeq(), parsed.wantConfigId,
                                                            txScratch_, sizeof(txScratch_));
     sendMeshtasticFromRadio(txScratch_, nDone, viaTcp);
+  } else if (parsed.kind == mt::ToRadioKind::AdminPacket) {
+    handleMeshtasticAdmin(parsed, viaTcp);
   } else if (parsed.kind == mt::ToRadioKind::TextPacket && parsed.text[0] != '\0') {
     if (parsed.toNode == core::meshtastic::kBroadcastAddr || parsed.toNode == 0) {
       const auto* ch = findMeshtasticChannelBySlot(parsed.channelIdx);
@@ -900,9 +1311,22 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
     const size_t nQ = mt::encodeFromRadioQueueStatus(nextMtSeq(), 0, 16, 16, parsed.packetId,
                                                      txScratch_, sizeof(txScratch_));
     sendMeshtasticFromRadio(txScratch_, nQ, viaTcp);
+  } else if (parsed.kind == mt::ToRadioKind::OtherPacket) {
+    const size_t nQ = mt::encodeFromRadioQueueStatus(nextMtSeq(), 0, 16, 16, parsed.packetId,
+                                                     txScratch_, sizeof(txScratch_));
+    sendMeshtasticFromRadio(txScratch_, nQ, viaTcp);
+    if (parsed.wantAck && parsed.packetId != 0U) {
+      const uint32_t myId = mesh_->identity().meshtasticNodeId;
+      const uint32_t replyTo = (parsed.fromNode != 0U) ? parsed.fromNode : myId;
+      const size_t nAck = mt::encodeFromRadioRoutingAck(
+          nextMtSeq(), myId, replyTo, mesh_->nextExternalPacketId(), parsed.packetId, 0U,
+          txScratch_, sizeof(txScratch_));
+      sendMeshtasticFromRadio(txScratch_, nAck, viaTcp);
+    }
   } else if (parsed.kind == mt::ToRadioKind::Heartbeat) {
     mtLastHeartbeatMs_ = millis();
   } else if (parsed.kind == mt::ToRadioKind::Disconnect && viaTcp) {
+    mtEditActive_ = false;
     if (mtTcpClient_) mtTcpClient_.stop();
     mtTcpConn_ = false;
     mtPeerIp_[0] = '\0';

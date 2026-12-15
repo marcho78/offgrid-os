@@ -27,6 +27,7 @@ enum class PortNum : uint32_t {
   Position = 3,
   NodeInfo = 4,
   Routing = 5,
+  Admin = 6,
   Telemetry = 67,
   PrivateApp = 256,
 };

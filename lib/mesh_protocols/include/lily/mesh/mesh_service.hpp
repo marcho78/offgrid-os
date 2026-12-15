@@ -34,9 +34,16 @@ struct MeshIdentity {
   uint8_t ed25519Scalar[32]{};
 };
 
+struct MeshtasticSlotSpec {
+  uint8_t role = 0;  // 0=DISABLED, 1=PRIMARY, 2=SECONDARY
+  char name[24]{};
+  uint8_t psk[32]{};
+  size_t pskLen = 0;
+};
+
 class MeshService {
  public:
-  static constexpr size_t kMaxChannels = 16;
+  static constexpr size_t kMaxChannels = 24;
   static constexpr size_t kMaxPeers = 64;
   static constexpr size_t kMaxMessages = 96;
   static constexpr size_t kMaxHeardHints = 12;
@@ -57,6 +64,7 @@ class MeshService {
 
   // Channel management
   core::Error addMeshtasticChannel(const char* name, const char* keyStr, uint8_t* outId = nullptr);
+  core::Error applyMeshtasticChannelTable(const MeshtasticSlotSpec slots[8]);
   core::Error addMeshCoreHashtagChannel(const char* name, uint8_t* outId = nullptr);
   core::Error addMeshCorePskChannel(const char* name, const char* keyStr, uint8_t* outId = nullptr);
   core::Error removeChannel(uint8_t channelId);
@@ -213,6 +221,8 @@ class MeshService {
   uint8_t txWire_[255]{};
   core::meshtastic::DecodedPacket meshDecScratch_{};
   core::meshcore::DecodedPacket mcDecScratch_{};
+  core::MeshChannel oldChScratch_[kMaxChannels]{};
+  core::MeshChannel nextChScratch_[kMaxChannels]{};
   bool initialized_ = false;
 };
 

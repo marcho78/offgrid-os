@@ -127,6 +127,26 @@ const core::RadioConfig& RadioService::savedProfileConfig(core::RadioProfile pro
   return savedProfiles_[idx < 3 ? idx : 0];
 }
 
+core::Error RadioService::saveProfileConfig(core::RadioProfile profile,
+                                            const core::RadioConfig& cfg) {
+  core::RadioConfig clean = cfg;
+  clean.profile = profile;
+  clean = core::sanitizeRadioConfig(clean);
+  if (config_.profile == profile) {
+    return applyConfig(clean, true);
+  }
+  const size_t idx = static_cast<size_t>(profile);
+  if (idx < 3) {
+    savedProfiles_[idx] = clean;
+  }
+  Preferences prefs;
+  if (prefs.begin(kNvsNamespace, false)) {
+    prefs.putBytes(nvsKeyForProfile(profile), &clean, sizeof(clean));
+    prefs.end();
+  }
+  return core::Error::Ok;
+}
+
 core::Error RadioService::switchProfile(core::RadioProfile target) {
   const size_t curIdx = static_cast<size_t>(config_.profile);
   if (curIdx < 3) {

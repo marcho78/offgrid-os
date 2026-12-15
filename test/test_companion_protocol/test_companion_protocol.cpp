@@ -142,12 +142,24 @@ void test_meshtastic_companion_protobuf_and_tcp_framer() {
   }
   TEST_ASSERT_TRUE(foundHwModel9);
 
-  const size_t nLoRa = mt::encodeFromRadioLoRaConfig(3, RegionId::US, 11, 500, 8, 908.750f,
-                                                     20, true, pb, sizeof(pb));
-  TEST_ASSERT_TRUE(nLoRa > 16U);
-  // Check LoRaConfig.override_frequency (field 14, wire type 5, tag = (14<<3)|5 = 0x75)
+  const size_t nLoRaSlot = mt::encodeFromRadioLoRaConfig(3, RegionId::US, 11, 500, 8, 908.750f,
+                                                         20, true, pb, sizeof(pb), 14U, false);
+  TEST_ASSERT_TRUE(nLoRaSlot > 16U);
+  // Check channel_num = 14 (field 11, tag = (11<<3)|0 = 0x58) and NO override_frequency
+  bool foundChanNum14 = false;
   bool foundOverrideFreq14 = false;
-  for (size_t i = 0; i < nLoRa; ++i) {
+  for (size_t i = 0; i + 1 < nLoRaSlot; ++i) {
+    if (pb[i] == 0x58U && pb[i + 1] == 14U) foundChanNum14 = true;
+    if (pb[i] == 0x75U) foundOverrideFreq14 = true;
+  }
+  TEST_ASSERT_TRUE(foundChanNum14);
+  TEST_ASSERT_FALSE(foundOverrideFreq14);
+
+  const size_t nLoRaOvr = mt::encodeFromRadioLoRaConfig(3, RegionId::US, 11, 500, 8, 908.750f,
+                                                        20, true, pb, sizeof(pb), 0U, true);
+  TEST_ASSERT_TRUE(nLoRaOvr > 16U);
+  // Check LoRaConfig.override_frequency (field 14, wire type 5, tag = (14<<3)|5 = 0x75)
+  for (size_t i = 0; i < nLoRaOvr; ++i) {
     if (pb[i] == 0x75U) foundOverrideFreq14 = true;
   }
   TEST_ASSERT_TRUE(foundOverrideFreq14);
@@ -213,9 +225,146 @@ void test_meshtastic_companion_protobuf_and_tcp_framer() {
   TEST_ASSERT_EQUAL_INT(0, std::memcmp(framer.frame(), toRadio, trPos));
 }
 
+void test_meshtastic_admin_qr_channel_and_lora_config() {
+  namespace pbd = lily::core::meshtastic::detail;
+  const uint8_t passkey[8] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+
+  // 1. Parse ToRadio AdminPacket containing set_channel (SoCalMesh secondary channel + passkey)
+  uint8_t setBuf[64]{};
+  size_t sPos = 0;
+  const uint8_t scPsk[16] = {0xAA, 0xBB, 0xCC, 0xDD, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+  pbd::pbWriteBytesField(setBuf, sizeof(setBuf), sPos, 2, scPsk, 16);
+  pbd::pbWriteStringField(setBuf, sizeof(setBuf), sPos, 3, "SoCalMesh");
+
+  uint8_t chBuf[80]{};
+  size_t cPos = 0;
+  pbd::pbWriteVarintField(chBuf, sizeof(chBuf), cPos, 1, 1U);  // index = 1
+  pbd::pbWriteBytesField(chBuf, sizeof(chBuf), cPos, 2, setBuf, sPos);
+  pbd::pbWriteVarintField(chBuf, sizeof(chBuf), cPos, 3, 2U);  // role = SECONDARY
+
+  uint8_t adminBuf[120]{};
+  size_t aPos = 0;
+  pbd::pbWriteBytesField(adminBuf, sizeof(adminBuf), aPos, 33, chBuf, cPos);
+  pbd::pbWriteBytesField(adminBuf, sizeof(adminBuf), aPos, 101, passkey, 8);
+
+  uint8_t dataBuf[140]{};
+  size_t dPos = 0;
+  pbd::pbWriteVarintField(dataBuf, sizeof(dataBuf), dPos, 1,
+                          static_cast<uint64_t>(lily::core::meshtastic::PortNum::Admin));
+  pbd::pbWriteBytesField(dataBuf, sizeof(dataBuf), dPos, 2, adminBuf, aPos);
+  pbd::pbWriteVarintField(dataBuf, sizeof(dataBuf), dPos, 3, 1U);  // want_response
+
+  uint8_t pktBuf[180]{};
+  size_t pPos = 0;
+  pbd::pbWriteFixed32Field(pktBuf, sizeof(pktBuf), pPos, 1, 0x20EDCF8FU);
+  pbd::pbWriteFixed32Field(pktBuf, sizeof(pktBuf), pPos, 2, 0x20EDCF8FU);
+  pbd::pbWriteBytesField(pktBuf, sizeof(pktBuf), pPos, 4, dataBuf, dPos);
+  pbd::pbWriteFixed32Field(pktBuf, sizeof(pktBuf), pPos, 6, 0xDEADBEEFU);
+  pbd::pbWriteVarintField(pktBuf, sizeof(pktBuf), pPos, 10, 1U);  // want_ack
+
+  uint8_t toRadio[200]{};
+  size_t trPos = 0;
+  pbd::pbWriteBytesField(toRadio, sizeof(toRadio), trPos, 1, pktBuf, pPos);
+
+  mt::ToRadioParsed parsed{};
+  TEST_ASSERT_TRUE(mt::parseToRadio(toRadio, trPos, parsed));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(mt::ToRadioKind::AdminPacket),
+                          static_cast<uint8_t>(parsed.kind));
+  TEST_ASSERT_EQUAL_UINT32(0xDEADBEEFU, parsed.packetId);
+  TEST_ASSERT_TRUE(parsed.wantAck);
+  TEST_ASSERT_TRUE(parsed.wantResponse);
+  TEST_ASSERT_EQUAL_UINT32(aPos, parsed.rawPayloadLen);
+
+  mt::AdminParsed adm{};
+  TEST_ASSERT_TRUE(mt::parseAdminMessage(parsed.rawPayload, parsed.rawPayloadLen, adm));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(mt::AdminKind::SetChannel),
+                          static_cast<uint8_t>(adm.kind));
+  TEST_ASSERT_EQUAL_UINT8(1U, adm.channel.index);
+  TEST_ASSERT_EQUAL_UINT8(2U, adm.channel.role);
+  TEST_ASSERT_EQUAL_STRING("SoCalMesh", adm.channel.name);
+  TEST_ASSERT_EQUAL_UINT32(16U, adm.channel.pskLen);
+  TEST_ASSERT_EQUAL_INT(0, std::memcmp(adm.channel.psk, scPsk, 16));
+  TEST_ASSERT_EQUAL_UINT32(8U, adm.sessionPasskeyLen);
+  TEST_ASSERT_EQUAL_INT(0, std::memcmp(adm.sessionPasskey, passkey, 8));
+
+  // 2. Parse AdminMessage set_config -> LoRaConfig (US, LongTurbo, slot 14)
+  uint8_t loraBuf[48]{};
+  size_t lPos = 0;
+  pbd::pbWriteVarintField(loraBuf, sizeof(loraBuf), lPos, 1, 1U);   // use_preset = true
+  pbd::pbWriteVarintField(loraBuf, sizeof(loraBuf), lPos, 2, 9U);   // LONG_TURBO
+  pbd::pbWriteVarintField(loraBuf, sizeof(loraBuf), lPos, 7, 1U);   // US
+  pbd::pbWriteVarintField(loraBuf, sizeof(loraBuf), lPos, 9, 1U);   // tx_enabled
+  pbd::pbWriteVarintField(loraBuf, sizeof(loraBuf), lPos, 10, 20U); // tx_power
+  pbd::pbWriteVarintField(loraBuf, sizeof(loraBuf), lPos, 11, 14U); // channel_num = 14
+  uint8_t cfgBuf[64]{};
+  size_t cfgPos = 0;
+  pbd::pbWriteBytesField(cfgBuf, sizeof(cfgBuf), cfgPos, 6, loraBuf, lPos);
+  aPos = 0;
+  pbd::pbWriteBytesField(adminBuf, sizeof(adminBuf), aPos, 34, cfgBuf, cfgPos);
+
+  TEST_ASSERT_TRUE(mt::parseAdminMessage(adminBuf, aPos, adm));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(mt::AdminKind::SetConfig),
+                          static_cast<uint8_t>(adm.kind));
+  TEST_ASSERT_TRUE(adm.lora.present);
+  TEST_ASSERT_TRUE(adm.lora.usePreset);
+  TEST_ASSERT_EQUAL_UINT32(9U, adm.lora.modemPreset);
+  TEST_ASSERT_EQUAL_UINT32(1U, adm.lora.region);
+  TEST_ASSERT_EQUAL_UINT32(14U, adm.lora.channelNum);
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(ModemPresetId::MeshLongTurbo),
+                          static_cast<uint8_t>(mt::meshtasticModemPresetToId(adm.lora.modemPreset)));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(RegionId::US),
+                          static_cast<uint8_t>(mt::meshtasticEnumToRegionId(adm.lora.region)));
+
+  // 3. Parse get_config_request(SESSIONKEY=8), begin_edit_settings, commit_edit_settings
+  aPos = 0;
+  pbd::pbWriteVarintField(adminBuf, sizeof(adminBuf), aPos, 5, 8U);
+  TEST_ASSERT_TRUE(mt::parseAdminMessage(adminBuf, aPos, adm));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(mt::AdminKind::GetConfigRequest),
+                          static_cast<uint8_t>(adm.kind));
+  TEST_ASSERT_EQUAL_UINT32(8U, adm.requestArg);
+
+  aPos = 0;
+  pbd::pbWriteVarintField(adminBuf, sizeof(adminBuf), aPos, 64, 1U);
+  TEST_ASSERT_TRUE(mt::parseAdminMessage(adminBuf, aPos, adm));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(mt::AdminKind::BeginEditSettings),
+                          static_cast<uint8_t>(adm.kind));
+
+  aPos = 0;
+  pbd::pbWriteVarintField(adminBuf, sizeof(adminBuf), aPos, 65, 1U);
+  TEST_ASSERT_TRUE(mt::parseAdminMessage(adminBuf, aPos, adm));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(mt::AdminKind::CommitEditSettings),
+                          static_cast<uint8_t>(adm.kind));
+
+  // 4. Encode Routing ACK & AdminResponse (session_passkey included)
+  uint8_t out[256]{};
+  const size_t nAck = mt::encodeFromRadioRoutingAck(9, 0x20EDCF8FU, 0x20EDCF8FU, 77U,
+                                                    0xDEADBEEFU, 0U, out, sizeof(out));
+  TEST_ASSERT_TRUE(nAck > 20U);
+
+  uint8_t admResp[128]{};
+  const size_t nSess =
+      mt::encodeAdminConfigResponse(9U, nullptr, 0, passkey, 8, admResp, sizeof(admResp));
+  TEST_ASSERT_TRUE(nSess > 12U);
+  // session_passkey is field 101 wire type 2 -> varint tag = (101<<3)|2 = 810 = 0xAA 0x06
+  bool foundPasskeyTag = false;
+  for (size_t i = 0; i + 2 < nSess; ++i) {
+    if (admResp[i] == 0xAAU && admResp[i + 1] == 0x06U && admResp[i + 2] == 8U) {
+      foundPasskeyTag = true;
+    }
+  }
+  TEST_ASSERT_TRUE(foundPasskeyTag);
+
+  const size_t nWrap = mt::encodeFromRadioPacket(
+      10, 0x20EDCF8FU, 0x20EDCF8FU, 0, 78U,
+      static_cast<uint32_t>(lily::core::meshtastic::PortNum::Admin), admResp, nSess, 0xDEADBEEFU,
+      out, sizeof(out));
+  TEST_ASSERT_TRUE(nWrap > nSess + 15U);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_meshcore_companion_frames_and_tcp_framer);
   RUN_TEST(test_meshtastic_companion_protobuf_and_tcp_framer);
+  RUN_TEST(test_meshtastic_admin_qr_channel_and_lora_config);
   return UNITY_END();
 }

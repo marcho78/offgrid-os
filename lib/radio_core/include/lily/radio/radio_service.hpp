@@ -65,6 +65,7 @@ class RadioService {
   core::Error init(bsp::Bsp& bsp);
   RadioHardwareDiag readHardwareDiag();
   core::Error applyConfig(const core::RadioConfig& cfg, bool saveToNvs = true);
+  core::Error saveProfileConfig(core::RadioProfile profile, const core::RadioConfig& cfg);
   core::Error switchProfile(core::RadioProfile target);
   const core::RadioConfig& savedProfileConfig(core::RadioProfile profile) const;
   core::Error setEnabled(bool on);
