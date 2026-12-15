@@ -70,6 +70,7 @@ class WebConsoleServer {
 
   bool isRunning() const { return running_; }
   bool isMdnsActive() const { return mdnsActive_; }
+  bool isOtaActive() const { return otaBegun_; }
   void formatUrl(char* out, size_t outCap) const;
   void formatMdnsUrl(char* out, size_t outCap) const;
   uint32_t requestCount() const { return reqCount_; }

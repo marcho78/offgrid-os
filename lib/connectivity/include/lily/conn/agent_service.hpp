@@ -141,6 +141,7 @@ class AgentService {
   core::Error setApiKey(const char* rawKey);
   core::Error clearApiKey();
   bool hasApiKey() const { return apiKey_[0] != '\0'; }
+  bool isBusy() const { return workerBusy_.load(); }
 
   // Safe dry-run test against configured Grok / ChatGPT endpoint (zero LoRa TX)
   core::Error startTestPrompt(const char* promptText);

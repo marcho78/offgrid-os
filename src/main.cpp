@@ -1262,6 +1262,15 @@ void loop() {
   gBridge.tick(now);
   gShell.tick(now);
 
+  if (gWifi != nullptr) {
+    const bool wantWifiPs =
+        gWifi->isConnected() && !gWifi->isSoftApActive() && gBridge.isDisplaySleeping() &&
+        !gBridge.isMirrorCaptureEnabled() &&
+        !(gWebConsole != nullptr && gWebConsole->isOtaActive()) &&
+        !(gAgent != nullptr && gAgent->isBusy());
+    gWifi->setPowerSave(wantWifiPs);
+  }
+
   const auto curScreen = gShell.currentScreenId();
   const uint32_t stackFreeBytes =
       static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr)) * sizeof(StackType_t);

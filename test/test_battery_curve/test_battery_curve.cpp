@@ -9,11 +9,13 @@ void tearDown() {}
 void test_battery_lut_extremes_and_midpoint() {
   TEST_ASSERT_EQUAL_UINT8(0, batteryPercentFromMillivolts(0));
   TEST_ASSERT_EQUAL_UINT8(0, batteryPercentFromMillivolts(3200));
+  TEST_ASSERT_TRUE(batteryPercentFromMillivolts(4080) >= 97);  // Under-load full T-Deck cell
+  TEST_ASSERT_EQUAL_UINT8(100, batteryPercentFromMillivolts(4100));
   TEST_ASSERT_EQUAL_UINT8(100, batteryPercentFromMillivolts(4200));
   TEST_ASSERT_EQUAL_UINT8(100, batteryPercentFromMillivolts(4500));
 
   const uint8_t mid = batteryPercentFromMillivolts(3800);
-  TEST_ASSERT_TRUE(mid >= 40 && mid <= 60);
+  TEST_ASSERT_TRUE(mid >= 40 && mid <= 65);
 }
 
 void test_battery_lut_is_strictly_monotonic() {

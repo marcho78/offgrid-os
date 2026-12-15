@@ -718,9 +718,10 @@ void WebConsoleServer::handleStatus() {
   j.appendQuoted(wifi_->connectedSsid());
   j.append(",\"ip\":");
   j.appendQuoted(wifi_->ipAddress());
-  j.appendf(",\"rssi\":%d,\"autoConnect\":%s,\"ntpSynced\":%s,\"status\":",
+  j.appendf(",\"rssi\":%d,\"autoConnect\":%s,\"ntpSynced\":%s,\"powerSave\":%s,\"status\":",
             static_cast<int>(wifi_->rssiDbm()), wifi_->config().autoConnect ? "true" : "false",
-            wifi_->ntpSynced() ? "true" : "false");
+            wifi_->ntpSynced() ? "true" : "false",
+            wifi_->isPowerSaveActive() ? "true" : "false");
   j.appendQuoted(wifi_->statusText());
   j.appendf(",\"softApActive\":%s,\"softApSsid\":", wifi_->isSoftApActive() ? "true" : "false");
   j.appendQuoted(wifi_->softApSsid());
@@ -2975,6 +2976,7 @@ void WebConsoleServer::handleFsWrite() {
 void WebConsoleServer::handleFsUploadData() {
   HTTPUpload& up = server_.upload();
   if (up.status == UPLOAD_FILE_START) {
+    if (wifi_ != nullptr) wifi_->setPowerSave(false);
     uploadOk_ = false;
     uploadBytes_ = 0;
     uploadPath_[0] = '\0';
@@ -3583,6 +3585,7 @@ void WebConsoleServer::handleOtaStatus() {
 void WebConsoleServer::handleOtaUploadData() {
   HTTPUpload& up = server_.upload();
   if (up.status == UPLOAD_FILE_START) {
+    if (wifi_ != nullptr) wifi_->setPowerSave(false);
     if (otaBegun_) {
       abortAndWipeOtaSlot(otaHandle_, otaTarget_);
       otaBegun_ = false;

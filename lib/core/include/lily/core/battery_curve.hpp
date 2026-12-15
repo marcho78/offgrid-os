@@ -11,19 +11,21 @@ struct VoltagePoint {
   uint8_t pct;
 };
 
-// Standard single-cell Li-Po (3.7V nominal, 2000 mAh) discharge lookup table
+// T-Deck Plus single-cell Li-Po (3.7V nominal, 2000 mAh) under-load discharge table.
+// Calibrated for ~150-250 mA operating load (~70-90 mV IR sag across cell/protection/JST),
+// so a freshly unplugged full battery reading ~4.08-4.12V under load reports 98-100%.
 inline constexpr VoltagePoint kLipoLut[] = {
     {3250, 0},
     {3400, 5},
-    {3550, 12},
-    {3650, 22},
-    {3720, 35},
-    {3780, 48},
-    {3840, 60},
-    {3920, 74},
-    {4020, 86},
-    {4100, 94},
-    {4180, 100},
+    {3520, 12},
+    {3620, 22},
+    {3690, 35},
+    {3750, 48},
+    {3810, 62},
+    {3880, 76},
+    {3960, 88},
+    {4040, 95},
+    {4100, 100},
 };
 
 inline uint8_t batteryPercentFromMillivolts(uint16_t mv) {

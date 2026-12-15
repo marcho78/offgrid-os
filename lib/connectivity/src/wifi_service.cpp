@@ -97,6 +97,7 @@ core::Error WifiService::setEnabled(bool enabled, bool startInitialScan) {
     WiFi.setHostname(hostname_);
     WiFi.mode(softApActive_ ? WIFI_AP_STA : WIFI_STA);
     WiFi.setSleep(false);
+    powerSaveActive_ = false;
     WiFi.setTxPower(WIFI_POWER_19_5dBm);
     esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW20);
     WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
@@ -128,6 +129,7 @@ core::Error WifiService::setEnabled(bool enabled, bool startInitialScan) {
   WiFi.mode(softApActive_ ? WIFI_AP : WIFI_OFF);
   enabled_ = false;
   scanning_ = false;
+  powerSaveActive_ = false;
   pendingConnect_ = false;
   autoConnectAfterScan_ = false;
   userDisconnected_ = false;
@@ -151,6 +153,7 @@ core::Error WifiService::startScan() {
   }
   if (scanning_) return core::Error::Ok;
 
+  setPowerSave(false);
   WiFi.scanDelete();
   const int16_t res = WiFi.scanNetworks(/*async=*/true, /*show_hidden=*/false);
   if (res == WIFI_SCAN_FAILED) {
@@ -183,6 +186,7 @@ core::Error WifiService::connect(const char* ssid, const char* password) {
     scanning_ = false;
   }
   WiFi.setHostname(hostname_);
+  setPowerSave(false);
   WiFi.disconnect(false, false);
   if (pendingPass_[0] != '\0') {
     WiFi.begin(pendingSsid_, pendingPass_);
@@ -206,6 +210,7 @@ core::Error WifiService::connect(const char* ssid, const char* password) {
 
 void WifiService::disconnect() {
   if (!enabled_) return;
+  setPowerSave(false);
   WiFi.disconnect(false, false);
   pendingConnect_ = false;
   autoConnectAfterScan_ = false;
@@ -259,6 +264,7 @@ core::Error WifiService::setSoftApEnabled(bool enabled, const char* ssid, const 
 
     WiFi.mode(enabled_ ? WIFI_AP_STA : WIFI_AP);
     WiFi.setSleep(false);
+    powerSaveActive_ = false;
     const bool ok = (pass != nullptr && std::strlen(pass) >= 8)
                         ? WiFi.softAP(softApSsid_, pass, 6, 0, 4)
                         : WiFi.softAP(softApSsid_, nullptr, 6, 0, 4);
@@ -290,6 +296,21 @@ void WifiService::syncNtpNow() {
   configTime(0, 0, "pool.ntp.org", "time.nist.gov", "time.google.com");
   ntpRequested_ = true;
   ++revision_;
+}
+
+void WifiService::setPowerSave(bool enable) {
+  if (!initialized_) return;
+  // Never engage modem sleep while disconnected, scanning, or hosting SoftAP
+  const bool target = enable && enabled_ && !softApActive_ && !scanning_ &&
+                      (state_ == WifiState::Connected);
+  if (target == powerSaveActive_) {
+    return;
+  }
+  const esp_err_t err = esp_wifi_set_ps(target ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
+  if (err == ESP_OK) {
+    powerSaveActive_ = target;
+    Serial.printf("[WIFI] Modem sleep %s\n", target ? "ON (MIN_MODEM)" : "OFF (FULL)");
+  }
 }
 
 void WifiService::refreshSavedFlags() {
