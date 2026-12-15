@@ -1128,6 +1128,19 @@ void MeshService::handleMeshtasticRx(const radio::RadioPacket& pkt) {
 
   if (isDuplicate(meshDecScratch_.header.from, meshDecScratch_.header.id)) return;
 
+  // Optional RF -> MQTT gateway forwarding (only when packet carries OK to MQTT bit & not already via MQTT)
+  if (mqttUplinkCb_ != nullptr && !meshDecScratch_.header.viaMqtt &&
+      (meshDecScratch_.bitfield & core::meshtastic::kBitfieldOkToMqtt) != 0U) {
+    const char* upCh = "LongFast";
+    if (meshDecScratch_.pkiEncrypted) {
+      upCh = "PKI";
+    } else if (const auto* mch = findChannelById(meshDecScratch_.matchedChannelId);
+               mch != nullptr && mch->name[0] != '\0') {
+      upCh = mch->name;
+    }
+    mqttUplinkCb_(upCh, pkt.data, pkt.len, false, mqttUplinkCtx_);
+  }
+
   const uint8_t hops = (meshDecScratch_.header.hopStart >= meshDecScratch_.header.hopLimit)
                            ? static_cast<uint8_t>(meshDecScratch_.header.hopStart -
                                                   meshDecScratch_.header.hopLimit)
@@ -1268,6 +1281,189 @@ void MeshService::handleMeshtasticRx(const radio::RadioPacket& pkt) {
   ++revision_;
 }
 
+bool MeshService::handleMeshtasticMqttRx(const core::mqtt::ServiceEnvelopeParsed& env) {
+  if (!initialized_ || !env.valid || env.from == 0U) return false;
+
+  // Own packet echoed back by broker -> implicit MQTT delivery confirmation (matches official MQTT.cpp)
+  if (env.from == id_.meshtasticNodeId) {
+    for (size_t i = 0; i < kPendingMtTxCap; ++i) {
+      if (pendingMtTx_[i].active && pendingMtTx_[i].packetId == env.id) {
+        Serial.printf("[MQTT ACK] Broker echo ACK id=0x%08lx ch=%s\n",
+                      static_cast<unsigned long>(env.id), env.channelId);
+        resolveMeshtasticTx(env.id, 0U, id_.meshtasticNodeId);
+        break;
+      }
+    }
+    return false;
+  }
+
+  if (env.id != 0U && isDuplicate(env.from, env.id)) {
+    return false;
+  }
+
+  // Match channel by name first (ServiceEnvelope.channel_id), then hash fallback
+  const bool isPkiTopic = (std::strcmp(env.channelId, "PKI") == 0) || env.pkiEncrypted;
+  const core::MeshChannel* namedCh = nullptr;
+  if (!isPkiTopic && env.channelId[0] != '\0') {
+    for (size_t i = 0; i < channelCount_; ++i) {
+      if (channels_[i].protocol == core::MeshProtocol::Meshtastic &&
+          std::strcmp(channels_[i].name, env.channelId) == 0) {
+        namedCh = &channels_[i];
+        break;
+      }
+    }
+  }
+
+  meshDecScratch_ = core::meshtastic::DecodedPacket{};
+  bool decodedOk = false;
+
+  if (env.hasEncrypted && env.encryptedLen > 0U &&
+      (core::meshtastic::kHeaderSize + env.encryptedLen) <= sizeof(mqttRxWire_)) {
+    core::meshtastic::PacketHeader hdr{};
+    hdr.to = env.to;
+    hdr.from = env.from;
+    hdr.id = env.id;
+    hdr.hopLimit = env.hopLimit;
+    hdr.hopStart = env.hopStart;
+    hdr.wantAck = env.wantAck;
+    hdr.viaMqtt = true;
+    hdr.channelHash = isPkiTopic ? 0U : (namedCh != nullptr ? namedCh->hashByte : env.channelHash);
+    core::meshtastic::encodeHeader(hdr, mqttRxWire_);
+    std::memcpy(mqttRxWire_ + core::meshtastic::kHeaderSize, env.encrypted, env.encryptedLen);
+    const size_t wireLen = core::meshtastic::kHeaderSize + env.encryptedLen;
+    if (namedCh != nullptr && !isPkiTopic) {
+      decodedOk = core::meshtastic::decodePacket(mqttRxWire_, wireLen, id_.meshtasticNodeId,
+                                                 id_.x25519Priv, peers_, peerCount_, namedCh, 1,
+                                                 meshDecScratch_);
+    }
+    if (!decodedOk) {
+      decodedOk = core::meshtastic::decodePacket(mqttRxWire_, wireLen, id_.meshtasticNodeId,
+                                                 id_.x25519Priv, peers_, peerCount_, channels_,
+                                                 channelCount_, meshDecScratch_);
+    }
+  } else if (env.hasDecoded && env.decodedLen > 0U) {
+    meshDecScratch_.header.to = env.to;
+    meshDecScratch_.header.from = env.from;
+    meshDecScratch_.header.id = env.id;
+    meshDecScratch_.header.hopLimit = env.hopLimit;
+    meshDecScratch_.header.hopStart = env.hopStart;
+    meshDecScratch_.header.wantAck = env.wantAck;
+    meshDecScratch_.header.viaMqtt = true;
+    meshDecScratch_.header.channelHash = namedCh != nullptr ? namedCh->hashByte : env.channelHash;
+    if (core::meshtastic::detail::decodeDataPb(env.decodedData, env.decodedLen, meshDecScratch_)) {
+      meshDecScratch_.decrypted = true;
+      meshDecScratch_.matchedChannelId = namedCh != nullptr ? namedCh->id : 0U;
+      decodedOk = true;
+    }
+  }
+
+  if (!decodedOk) return false;
+
+  const uint8_t hops = (meshDecScratch_.header.hopStart >= meshDecScratch_.header.hopLimit)
+                           ? static_cast<uint8_t>(meshDecScratch_.header.hopStart -
+                                                  meshDecScratch_.header.hopLimit)
+                           : 0U;
+  const float rssiDbm = (env.rxRssi < 0 && env.rxRssi > -150) ? static_cast<float>(env.rxRssi)
+                                                              : -95.0f;
+  const float snrDb = env.rxSnr;
+
+  core::MeshPeer* peer = upsertPeer(core::MeshProtocol::Meshtastic, meshDecScratch_.header.from);
+  peer->lastRssiDbm = rssiDbm;
+  peer->lastSnrDb = snrDb;
+  peer->lastHops = hops;
+  peer->lastHeardSec = currentEpochSec();
+
+  if (meshDecScratch_.port == core::meshtastic::PortNum::NodeInfo) {
+    if (meshDecScratch_.longName[0] != '\0') {
+      snprintf(peer->longName, sizeof(peer->longName), "%s", meshDecScratch_.longName);
+    }
+    if (meshDecScratch_.shortName[0] != '\0') {
+      snprintf(peer->shortName, sizeof(peer->shortName), "%s", meshDecScratch_.shortName);
+    }
+    if (meshDecScratch_.hasPublicKey) {
+      std::memcpy(peer->pubKey, meshDecScratch_.publicKey, 32);
+      peer->hasPubKey = true;
+    }
+    dirtyPeers_ = true;
+    if (peerUpdatedCb_ != nullptr) {
+      peerUpdatedCb_(*peer, peerUpdatedCtx_);
+    }
+    ++revision_;
+    return true;
+  }
+
+  if (meshDecScratch_.port == core::meshtastic::PortNum::Position && meshDecScratch_.hasPosition) {
+    peer->hasPosition = true;
+    peer->latE7 = meshDecScratch_.latE7;
+    peer->lonE7 = meshDecScratch_.lonE7;
+    peer->altMeters = meshDecScratch_.altMeters;
+    snprintf(peer->lastPreview, sizeof(peer->lastPreview), "Pos %.4f, %.4f",
+             static_cast<double>(peer->latE7) / 1e7, static_cast<double>(peer->lonE7) / 1e7);
+    dirtyPeers_ = true;
+    if (peerUpdatedCb_ != nullptr) {
+      peerUpdatedCb_(*peer, peerUpdatedCtx_);
+    }
+    ++revision_;
+    return true;
+  }
+
+  if (meshDecScratch_.port == core::meshtastic::PortNum::Routing) {
+    if (meshDecScratch_.header.to == id_.meshtasticNodeId && meshDecScratch_.requestId != 0U) {
+      resolveMeshtasticTx(meshDecScratch_.requestId, meshDecScratch_.routingError,
+                          meshDecScratch_.header.from);
+    }
+    return true;
+  }
+
+  if (meshDecScratch_.port == core::meshtastic::PortNum::TextMessage &&
+      meshDecScratch_.text[0] != '\0') {
+    const bool isDm = (meshDecScratch_.header.to == id_.meshtasticNodeId);
+    const bool isChannel = (meshDecScratch_.header.to == core::meshtastic::kBroadcastAddr);
+    if (!isDm && !isChannel) return false;
+
+    core::MeshMessage msg{};
+    msg.protocol = core::MeshProtocol::Meshtastic;
+    msg.isChannel = isChannel;
+    msg.channelId = (namedCh != nullptr) ? namedCh->id : meshDecScratch_.matchedChannelId;
+    msg.viaMqtt = true;
+    msg.peerNodeId = meshDecScratch_.header.from;
+    msg.packetId = meshDecScratch_.header.id;
+    msg.timestampSec = currentEpochSec();
+    msg.rssiDbm = rssiDbm;
+    msg.snrDb = snrDb;
+    msg.hops = hops;
+    msg.outgoing = false;
+    msg.pkiEncrypted = meshDecScratch_.pkiEncrypted;
+    copyStr(msg.senderName, peer->longName);
+    copyStr(msg.text, meshDecScratch_.text);
+    appendMessage(msg);
+
+    if (isChannel) {
+      core::MeshChannel* ch = findChannelMut(msg.channelId);
+      if (ch != nullptr) {
+        ++ch->unread;
+        ch->lastActivitySec = msg.timestampSec;
+        char prefix[12]{};
+        snprintf(prefix, sizeof(prefix), "%.8s: ", peer->shortName);
+        formatPreview(ch->lastPreview, prefix, msg.text);
+      }
+    } else {
+      ++peer->unread;
+      copyStr(peer->lastPreview, msg.text);
+    }
+
+    Serial.printf("[MQTT MSG] %s[%s] from=%s: %s\n", isChannel ? "CH" : "DM", env.channelId,
+                  msg.senderName, msg.text);
+    if (msgCb_ != nullptr) {
+      msgCb_(msg, msgCtx_);
+    }
+    return true;
+  }
+
+  ++revision_;
+  return true;
+}
+
 core::Error MeshService::sendChannelMessage(uint8_t channelId,
                                             const char* text,
                                             uint32_t externalPacketId,
@@ -1314,6 +1510,9 @@ core::Error MeshService::sendChannelMessage(uint8_t channelId,
   pendingTxMsgSeq_ = nextSeqId_ - 1U;
   if (ch->protocol == core::MeshProtocol::Meshtastic) {
     trackMeshtasticTx(pktId, pendingTxMsgSeq_, wantAck, txWire_, wireLen);
+    if (mqttUplinkCb_ != nullptr) {
+      mqttUplinkCb_(ch->name, txWire_, wireLen, true, mqttUplinkCtx_);
+    }
   }
 
   ch->lastActivitySec = msg.timestampSec;
@@ -1384,6 +1583,15 @@ core::Error MeshService::sendDirectMessage(uint32_t peerNodeId,
   pendingTxMsgSeq_ = nextSeqId_ - 1U;
   if (peer->protocol == core::MeshProtocol::Meshtastic) {
     trackMeshtasticTx(pktId, pendingTxMsgSeq_, wantAck, txWire_, wireLen);
+    if (mqttUplinkCb_ != nullptr) {
+      const char* upCh = usedPki ? "PKI" : "LongFast";
+      if (!usedPki) {
+        if (const auto* defCh = findChannelById(0); defCh != nullptr && defCh->name[0] != '\0') {
+          upCh = defCh->name;
+        }
+      }
+      mqttUplinkCb_(upCh, txWire_, wireLen, true, mqttUplinkCtx_);
+    }
   }
 
   formatPreview(peer->lastPreview, "You: ", text);
@@ -1422,7 +1630,11 @@ core::Error MeshService::sendAnnounce() {
       id_.x25519Pub, txWire_, sizeof(txWire_), true, core::meshtastic::kBroadcastAddr, 0,
       mtBitfield);
   if (wireLen == 0) return core::Error::InvalidArg;
-  return radio_->transmit(txWire_, wireLen);
+  const core::Error txErr = radio_->transmit(txWire_, wireLen);
+  if (txErr == core::Error::Ok && mqttUplinkCb_ != nullptr) {
+    mqttUplinkCb_(defCh->name, txWire_, wireLen, true, mqttUplinkCtx_);
+  }
+  return txErr;
 }
 
 core::Error MeshService::sendPosition(int32_t latE7,
@@ -1448,7 +1660,11 @@ core::Error MeshService::sendPosition(int32_t latE7,
       id_.meshtasticNodeId, nextPacketId(), *defCh, latE7, lonE7, altMeters, ts, txWire_,
       sizeof(txWire_), mtBitfield);
   if (wireLen == 0) return core::Error::InvalidArg;
-  return radio_->transmit(txWire_, wireLen);
+  const core::Error txErr = radio_->transmit(txWire_, wireLen);
+  if (txErr == core::Error::Ok && mqttUplinkCb_ != nullptr) {
+    mqttUplinkCb_(defCh->name, txWire_, wireLen, true, mqttUplinkCtx_);
+  }
+  return txErr;
 }
 
 void MeshService::handleTxDone(uint32_t airtimeMs, bool ok) {

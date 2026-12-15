@@ -998,6 +998,67 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             </div>
           </div>
         </div>
+
+        <div class="sec-label">Meshtastic MQTT Bridge (Wi-Fi)</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title" id="mqttStatusTitle">MQTT Bridge · Off</div>
+              <div class="row-sub" id="mqttStatusSub">Connect to SoCalMesh or any Meshtastic broker over Wi-Fi (never downlinks onto LoRa)</div>
+            </div>
+            <div class="row-ctrl">
+              <label class="switch"><input type="checkbox" id="mqttEn" onchange="saveMqttConfig(this.checked)"><span class="slider"></span></label>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Quick Broker Presets</div><div class="row-sub">Fills broker, root topic &amp; public credentials</div></div>
+            <div class="row-ctrl" style="flex-wrap:wrap">
+              <button class="btn btn-sm" onclick="applyMqttPreset('socal')">SoCalMesh</button>
+              <button class="btn btn-sm" onclick="applyMqttPreset('us')">Meshtastic US</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Broker Host &amp; Port</div><div class="row-sub">e.g. mqtt.socalmesh.org · 1883 (TCP) or 8883 (TLS)</div></div>
+            <div class="row-ctrl">
+              <input class="input input-sm mono" id="mqttHost" style="width:185px" placeholder="mqtt.socalmesh.org" oninput="mqttDirty=true">
+              <input class="input input-sm num" id="mqttPort" type="number" min="1" max="65535" style="width:78px" placeholder="1883" oninput="mqttDirty=true">
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Root Topic (Case Sensitive)</div><div class="row-sub">Subscribes to &lt;root&gt;/2/e/&lt;channel&gt;/+ for all joined Meshtastic channels</div></div>
+            <input class="input input-sm mono" id="mqttRoot" style="width:210px" placeholder="msh/US/CA/socalmesh" oninput="mqttDirty=true">
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Username &amp; Password</div><div class="row-sub" id="mqttAuthSub">Leave password blank to keep saved password</div></div>
+            <div class="row-ctrl">
+              <input class="input input-sm mono" id="mqttUser" style="width:110px" placeholder="meshdev" oninput="mqttDirty=true">
+              <input class="input input-sm mono" id="mqttPass" type="password" style="width:120px" placeholder="••••••••" oninput="mqttDirty=true">
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Receive Channels (Display Only)</div><div class="row-sub">Stream subscribed channels into T-Deck, Web Chat &amp; App · never retransmits to LoRa</div></div>
+            <label class="switch"><input type="checkbox" id="mqttSub" onchange="mqttDirty=true"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Publish My Messages (Uplink)</div><div class="row-sub">Send your outgoing Meshtastic messages to MQTT so channels hear you indoors</div></div>
+            <label class="switch"><input type="checkbox" id="mqttUp" onchange="mqttDirty=true"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">RF → MQTT Gateway</div><div class="row-sub">Opt-in: forward other nodes' heard LoRa packets that allow OK to MQTT</div></div>
+            <label class="switch"><input type="checkbox" id="mqttGw" onchange="mqttDirty=true"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">TLS Encryption</div><div class="row-sub">Verified TLS (port 8883) · keep off for mqtt.socalmesh.org:1883</div></div>
+            <label class="switch"><input type="checkbox" id="mqttTls" onchange="mqttDirty=true"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Subscribed Channels</div><div class="row-sub mono" id="mqttSubList">--</div></div>
+            <div class="row-ctrl">
+              <button class="btn btn-sm" onclick="mqttAction('reconnect')">Reconnect</button>
+              <button class="btn btn-sm btn-primary" onclick="saveMqttConfig()">Save &amp; Apply</button>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- TAB 4: SETTINGS (ALL DEVICE SETTINGS) -->
@@ -2094,6 +2155,7 @@ function render(s){
   $('ovCompList').innerHTML=`
     <div>MeshCore TCP (:5000): <strong>${c.companion.mcTcpConn?'Connected':'Listening'}</strong></div>
     <div>Meshtastic TCP (:4403): <strong>${c.companion.mtTcpConn?'Connected':'Listening'}</strong></div>
+    <div>MQTT Bridge: <strong>${c.mqtt&&c.mqtt.connected?'Connected ('+c.mqtt.rxDecoded+' rx)':'Off'+(c.mqtt&&c.mqtt.connecting?' · Connecting':'')}</strong></div>
     <div>Bluetooth: <strong>${c.ble.enabled?'On · '+esc(c.ble.profileName):'Off · '+esc(c.ble.profileName)}</strong></div>
     <div>Mesh: <strong class="num">${s.mesh.channelCount} ch · ${s.mesh.peerCount} peers · ${s.mesh.msgCount} msgs</strong></div>`;
   $('ovHealthList').innerHTML=`
@@ -2125,6 +2187,28 @@ function render(s){
   $('mirOverlay').classList.toggle('show',!mirEnabled);
   if(activeTab==='mirror'&&mirEnabled&&!mirLoopRunning)startMirrorLoop(true);
   if(!mirEnabled)stopMirrorLoop();
+
+  // MQTT Bridge status & form sync (avoid clobbering focused inputs)
+  if(c.mqtt){
+    const mq=c.mqtt;
+    $('mqttEn').checked=!!mq.enabled;
+    $('mqttStatusTitle').textContent=mq.connected?`Connected · ${mq.host}`:(mq.connecting?`Connecting · ${mq.host}...`:(mq.enabled?`Reconnecting · ${mq.host}`:'MQTT Bridge · Off'));
+    $('mqttStatusSub').textContent=mq.connected
+      ? `RX ${mq.rxPackets} (${mq.rxDecoded} decoded) · TX ${mq.txPackets} · ${mq.subCount} topic(s)`
+      : (mq.lastError?`Error: ${mq.lastError}`:'Connect to SoCalMesh or any Meshtastic broker over Wi-Fi (never downlinks onto LoRa)');
+    $('mqttSubList').textContent=mq.subSummary||(mq.connected?'None':'Connect to subscribe to joined Meshtastic channels');
+    $('mqttAuthSub').textContent=mq.hasPassword?'Password saved · leave blank to keep existing':'No password set';
+    if(!mqttDirty){
+      $('mqttHost').value=mq.host||'';
+      $('mqttPort').value=mq.port||1883;
+      $('mqttRoot').value=mq.rootTopic||'';
+      $('mqttUser').value=mq.username||'';
+      $('mqttSub').checked=mq.subscribeEnabled!==false;
+      $('mqttUp').checked=mq.uplinkEnabled!==false;
+      $('mqttGw').checked=!!mq.gatewayUplink;
+      $('mqttTls').checked=!!mq.tlsEnabled;
+    }
+  }
 
   // Settings Tab (avoid clobbering focused text inputs)
   if(document.activeElement!==$('setNodeName'))$('setNodeName').value=st.nodeName;
@@ -2385,6 +2469,57 @@ async function toggleSoftAp(on){
 }
 async function postBle(patch){
   try{await api('/api/v1/connectivity/ble',patch);toast('Bluetooth updated','ok');await pollStatus();}
+  catch(e){toast(e.message,'err');}
+}
+let mqttDirty=false;
+function applyMqttPreset(kind){
+  mqttDirty=true;
+  if(kind==='socal'){
+    $('mqttHost').value='mqtt.socalmesh.org';
+    $('mqttPort').value=1883;
+    $('mqttRoot').value='msh/US/CA/socalmesh';
+    $('mqttUser').value='meshdev';
+    $('mqttPass').value='large4cats';
+    $('mqttTls').checked=false;
+    $('mqttSub').checked=true;
+    $('mqttUp').checked=true;
+    $('mqttGw').checked=false;
+    toast('Loaded SoCalMesh preset — click Save & Apply','ok');
+  }else if(kind==='us'){
+    $('mqttHost').value='mqtt.meshtastic.org';
+    $('mqttPort').value=1883;
+    $('mqttRoot').value='msh/US';
+    $('mqttUser').value='meshdev';
+    $('mqttPass').value='large4cats';
+    $('mqttTls').checked=false;
+    toast('Loaded Meshtastic US preset — click Save & Apply','ok');
+  }
+}
+async function saveMqttConfig(forceEnable){
+  const enabled=(forceEnable!==undefined)?!!forceEnable:$('mqttEn').checked;
+  const payload={
+    enabled,
+    host:$('mqttHost').value.trim(),
+    port:+$('mqttPort').value||1883,
+    rootTopic:$('mqttRoot').value.trim(),
+    username:$('mqttUser').value.trim(),
+    subscribeEnabled:$('mqttSub').checked,
+    uplinkEnabled:$('mqttUp').checked,
+    gatewayUplink:$('mqttGw').checked,
+    tlsEnabled:$('mqttTls').checked
+  };
+  const pass=$('mqttPass').value;
+  if(pass)payload.password=pass;
+  try{
+    await api('/api/v1/connectivity/mqtt',payload);
+    mqttDirty=false;
+    $('mqttPass').value='';
+    toast(enabled?'MQTT settings saved & connecting':'MQTT disconnected','ok');
+    await pollStatus();
+  }catch(e){toast(e.message,'err');}
+}
+async function mqttAction(action){
+  try{await api('/api/v1/connectivity/mqtt',{action});toast('MQTT '+action,'ok');await pollStatus();}
   catch(e){toast(e.message,'err');}
 }
 async function saveWebSec(){

@@ -6,6 +6,7 @@
 #include "lily/core/mesh_types.hpp"
 #include "lily/core/meshcore_codec.hpp"
 #include "lily/core/meshtastic_codec.hpp"
+#include "lily/core/mqtt_protocol.hpp"
 #include "lily/core/result.hpp"
 #include "lily/radio/radio_service.hpp"
 
@@ -26,6 +27,11 @@ using MeshRoutingAckCallback = void (*)(uint32_t requestId,
                                         uint32_t fromNode,
                                         void* ctx);
 using MeshPeerUpdatedCallback = void (*)(const core::MeshPeer& peer, void* ctx);
+using MeshMqttUplinkCallback = void (*)(const char* channelId,
+                                        const uint8_t* wirePacket,
+                                        size_t wireLen,
+                                        bool isOwnPacket,
+                                        void* ctx);
 
 struct MeshIdentity {
   static constexpr uint16_t kVersion = 1;
@@ -52,7 +58,7 @@ class MeshService {
   static constexpr size_t kMaxPeers = 64;
   static constexpr size_t kMaxMessages = 96;
   static constexpr size_t kMaxHeardHints = 12;
-  static constexpr size_t kDedupCap = 32;
+  static constexpr size_t kDedupCap = 128;
 
   core::Error init(bsp::Bsp& bsp, radio::RadioService& radio);
   void tick(uint32_t nowMs);
@@ -60,6 +66,8 @@ class MeshService {
   // Called by RadioService callbacks wired in main.cpp
   void handleRxPacket(const radio::RadioPacket& pkt);
   void handleTxDone(uint32_t airtimeMs, bool ok);
+  // Display-only Meshtastic MQTT ingress (NEVER retransmitted onto LoRa RF)
+  bool handleMeshtasticMqttRx(const core::mqtt::ServiceEnvelopeParsed& env);
 
   // Keeps default Meshtastic primary channel synced with active RadioConfig preset
   void syncDefaultMeshtasticChannel();
@@ -110,6 +118,11 @@ class MeshService {
   void setPeerUpdatedCallback(MeshPeerUpdatedCallback cb, void* ctx) {
     peerUpdatedCb_ = cb;
     peerUpdatedCtx_ = ctx;
+  }
+
+  void setMqttUplinkCallback(MeshMqttUplinkCallback cb, void* ctx) {
+    mqttUplinkCb_ = cb;
+    mqttUplinkCtx_ = ctx;
   }
 
   uint32_t nextExternalPacketId() { return nextPacketId(); }
@@ -272,9 +285,12 @@ class MeshService {
   void* routingAckCtx_ = nullptr;
   MeshPeerUpdatedCallback peerUpdatedCb_ = nullptr;
   void* peerUpdatedCtx_ = nullptr;
+  MeshMqttUplinkCallback mqttUplinkCb_ = nullptr;
+  void* mqttUplinkCtx_ = nullptr;
 
   // Scratch buffers kept off loopTask stack
   uint8_t txWire_[255]{};
+  uint8_t mqttRxWire_[255]{};
   core::meshtastic::DecodedPacket meshDecScratch_{};
   core::meshcore::DecodedPacket mcDecScratch_{};
   core::MeshChannel oldChScratch_[kMaxChannels]{};

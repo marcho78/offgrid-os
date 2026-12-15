@@ -50,6 +50,7 @@ struct MeshMessage {
   MeshProtocol protocol = MeshProtocol::Meshtastic;
   bool isChannel = true;
   uint8_t channelId = 0;
+  bool viaMqtt = false;     // Fits in existing 1-byte padding before peerNodeId (ABI-safe!)
   uint32_t peerNodeId = 0;
   uint32_t packetId = 0;
   uint32_t timestampSec = 0;

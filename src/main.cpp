@@ -19,6 +19,7 @@
 #include "lily/conn/companion_bridge.hpp"
 #include "lily/conn/conn_screens.hpp"
 #include "lily/conn/map_download_service.hpp"
+#include "lily/conn/mqtt_service.hpp"
 #include "lily/conn/web_console_server.hpp"
 #include "lily/conn/wifi_service.hpp"
 #include "lily/core/radio_regions.hpp"
@@ -60,6 +61,7 @@ lily::audio::AudioService* gAudio = nullptr;
 lily::conn::WifiService* gWifi = nullptr;
 lily::conn::BleService* gBle = nullptr;
 lily::conn::CompanionBridge* gCompanion = nullptr;
+lily::conn::MqttService* gMqtt = nullptr;
 lily::conn::WebConsoleServer* gWebConsole = nullptr;
 lily::conn::AgentService* gAgent = nullptr;
 lily::conn::MapDownloadService* gMapDl = nullptr;
@@ -134,11 +136,11 @@ void onMeshIncoming(const lily::core::MeshMessage& msg, void*) {
   if (gLuaRt != nullptr && gLuaRt->isRunning()) {
     gLuaRt->dispatchMeshMsg(msg);
   }
-  if (gAgent != nullptr && !msg.outgoing) {
+  if (gAgent != nullptr && !msg.outgoing && !msg.viaMqtt) {
     gAgent->onIncomingMessage(msg);
   }
   char pill[24];
-  snprintf(pill, sizeof(pill), "MSG · %.14s", msg.senderName);
+  snprintf(pill, sizeof(pill), "%s · %.14s", msg.viaMqtt ? "MQTT" : "MSG", msg.senderName);
   gShell.setTransientLivePill(lily::ui::LivePillMode::Message, pill, 4500);
 }
 
@@ -795,6 +797,18 @@ void setup() {
     gCompanion->init(gBsp, gRadio, *gMesh, *gGps, *gWifi, *gBle);
   }
 
+  gMqtt = allocInPsram<lily::conn::MqttService>();
+  if (gMqtt != nullptr && gMesh != nullptr && gWifi != nullptr) {
+    gMqtt->init(gBsp, *gMesh, *gWifi);
+    gMesh->setMqttUplinkCallback(
+        [](const char* chId, const uint8_t* wire, size_t len, bool isOwn, void*) {
+          if (gMqtt != nullptr) {
+            gMqtt->publishMeshtasticWire(chId, wire, len, isOwn);
+          }
+        },
+        nullptr);
+  }
+
   gMapDl = allocInPsram<lily::conn::MapDownloadService>();
   if (gMapDl != nullptr && gWifi != nullptr) {
     gMapDl->init(gBsp, *gWifi);
@@ -852,6 +866,7 @@ void setup() {
     wh.lvgl = &gBridge;
     wh.secNotes = gSecNotes;
     wh.agent = gAgent;
+    wh.mqtt = gMqtt;
     wh.onAgentStateUpdated = [](void*) {
       if (gAgent != nullptr) {
         gShell.state().agentModeOn = gAgent->config().enabled;
@@ -1214,6 +1229,9 @@ void loop() {
   }
   if (gCompanion != nullptr) {
     gCompanion->tick(now);
+  }
+  if (gMqtt != nullptr) {
+    gMqtt->tick(now);
   }
   if (gWebConsole != nullptr) {
     gWebConsole->tick(now);

@@ -9,6 +9,7 @@
 #include "lily/conn/agent_service.hpp"
 #include "lily/conn/ble_service.hpp"
 #include "lily/conn/companion_bridge.hpp"
+#include "lily/conn/mqtt_service.hpp"
 #include "lily/conn/wifi_service.hpp"
 #include "lily/core/crypto_primitives.hpp"
 #include "lily/core/result.hpp"
@@ -39,6 +40,7 @@ struct WebConsoleHooks {
   ui::LvglBridge* lvgl = nullptr;
   mesh::SecureNoteService* secNotes = nullptr;
   AgentService* agent = nullptr;
+  MqttService* mqtt = nullptr;
   void (*onAgentStateUpdated)(void* ctx) = nullptr;
   void* ctx = nullptr;
 };
@@ -111,6 +113,7 @@ class WebConsoleServer {
   void handleWifiScan();
   void handleWifiAction();
   void handleBleAction();
+  void handleMqttAction();
   void handleWebConfig();
   void handleSystemAction();
   void handleMirrorFrame();

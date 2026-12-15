@@ -740,6 +740,7 @@ function renderChat(forceScroll=false){
     if(m.ts)meta.push(fmtTime(m.ts));
     if(m.pending)meta.push('Sending…');
     else if(m.outgoing)meta.push(m.failed?'✕ Failed':(m.delivered?'✓✓ Delivered':'✓ Sent'));
+    else if(m.viaMqtt){meta.push('MQTT');if(m.hops)meta.push(`${m.hops}h`);}
     else{meta.push(`${m.rssi.toFixed(0)} dBm`);meta.push(`SNR ${m.snr.toFixed(1)}`);if(m.hops)meta.push(`${m.hops}h`);}
     if(m.pki)meta.push('🔒');
 

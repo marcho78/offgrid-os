@@ -244,6 +244,7 @@ void WebConsoleServer::registerRoutes() {
   server_.on("/api/v1/connectivity/wifi/scan", HTTP_GET, [this]() { handleWifiScan(); });
   server_.on("/api/v1/connectivity/wifi", HTTP_POST, [this]() { handleWifiAction(); });
   server_.on("/api/v1/connectivity/ble", HTTP_POST, [this]() { handleBleAction(); });
+  server_.on("/api/v1/connectivity/mqtt", HTTP_POST, [this]() { handleMqttAction(); });
   server_.on("/api/v1/web/config", HTTP_POST, [this]() { handleWebConfig(); });
   server_.on("/api/v1/system/action", HTTP_POST, [this]() { handleSystemAction(); });
   server_.on("/api/v1/mirror/frame", HTTP_GET, [this]() { handleMirrorFrame(); });
@@ -749,7 +750,36 @@ void WebConsoleServer::handleStatus() {
             config_.enabled ? "true" : "false", config_.pinEnabled ? "true" : "false",
             config_.mirrorEnabled ? "true" : "false", mirrorSessionActive_ ? "true" : "false");
   j.appendQuoted(config_.hostname);
-  j.appendf(",\"apPassSet\":%s}},", config_.apPass[0] != '\0' ? "true" : "false");
+  j.appendf(",\"apPassSet\":%s}", config_.apPass[0] != '\0' ? "true" : "false");
+  j.append(",\"mqtt\":{");
+  if (hooks_.mqtt != nullptr) {
+    const auto& mc = hooks_.mqtt->config();
+    const auto& mm = hooks_.mqtt->metrics();
+    j.appendf("\"enabled\":%s,\"connected\":%s,\"connecting\":%s,\"tlsEnabled\":%s,"
+              "\"subscribeEnabled\":%s,\"uplinkEnabled\":%s,\"gatewayUplink\":%s,"
+              "\"port\":%u,\"hasPassword\":%s,\"rxPackets\":%lu,\"rxDecoded\":%lu,"
+              "\"txPackets\":%lu,\"txDropped\":%lu,\"subCount\":%u,\"lastRxSec\":%lu,\"host\":",
+              mc.enabled ? "true" : "false", mm.connected ? "true" : "false",
+              mm.connecting ? "true" : "false", mc.tlsEnabled ? "true" : "false",
+              mc.subscribeEnabled ? "true" : "false", mc.uplinkEnabled ? "true" : "false",
+              mc.gatewayUplink ? "true" : "false", static_cast<unsigned>(mc.port),
+              mc.password[0] != '\0' ? "true" : "false", static_cast<unsigned long>(mm.rxPackets),
+              static_cast<unsigned long>(mm.rxDecoded), static_cast<unsigned long>(mm.txPackets),
+              static_cast<unsigned long>(mm.txDropped), static_cast<unsigned>(mm.subCount),
+              static_cast<unsigned long>(mm.lastRxEpochSec));
+    j.appendQuoted(mc.host);
+    j.append(",\"username\":");
+    j.appendQuoted(mc.username);
+    j.append(",\"rootTopic\":");
+    j.appendQuoted(mc.rootTopic);
+    j.append(",\"subSummary\":");
+    j.appendQuoted(mm.subSummary);
+    j.append(",\"lastError\":");
+    j.appendQuoted(mm.lastError);
+  } else {
+    j.append("\"enabled\":false,\"connected\":false,\"connecting\":false");
+  }
+  j.append("}},");
 
   j.append("\"settings\":{");
   j.appendf("\"displayBrightnessPct\":%u,\"displayTimeoutSec\":%u,\"kbBrightnessPct\":%u,"
@@ -1305,6 +1335,69 @@ void WebConsoleServer::handleBleAction() {
   sendOkJson();
 }
 
+void WebConsoleServer::handleMqttAction() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (hooks_.mqtt == nullptr) {
+    sendErrJson(503, "MQTT_UNAVAILABLE", "MQTT service not initialized");
+    return;
+  }
+  const String body = server_.arg("plain");
+  const char* s = body.c_str();
+  const size_t n = body.length();
+
+  char action[24]{};
+  if (core::web::jsonGetString(s, n, "action", action, sizeof(action))) {
+    if (std::strcmp(action, "disconnect") == 0) {
+      auto next = hooks_.mqtt->config();
+      next.enabled = false;
+      hooks_.mqtt->saveConfig(next, false);
+      sendOkJson();
+      return;
+    }
+    if (std::strcmp(action, "reconnect") == 0) {
+      hooks_.mqtt->reconnectNow();
+      sendOkJson();
+      return;
+    }
+  }
+
+  auto next = hooks_.mqtt->config();
+  bool bv = false;
+  int64_t iv = 0;
+  char strBuf[80]{};
+
+  if (core::web::jsonGetBool(s, n, "enabled", bv)) next.enabled = bv;
+  if (core::web::jsonGetBool(s, n, "tlsEnabled", bv)) next.tlsEnabled = bv;
+  if (core::web::jsonGetBool(s, n, "subscribeEnabled", bv)) next.subscribeEnabled = bv;
+  if (core::web::jsonGetBool(s, n, "uplinkEnabled", bv)) next.uplinkEnabled = bv;
+  if (core::web::jsonGetBool(s, n, "gatewayUplink", bv)) next.gatewayUplink = bv;
+  if (core::web::jsonGetInt(s, n, "port", iv) && iv >= 1 && iv <= 65535) {
+    next.port = static_cast<uint16_t>(iv);
+  }
+  if (core::web::jsonGetString(s, n, "host", strBuf, sizeof(strBuf))) {
+    snprintf(next.host, sizeof(next.host), "%.63s", strBuf);
+  }
+  if (core::web::jsonGetString(s, n, "username", strBuf, sizeof(strBuf))) {
+    snprintf(next.username, sizeof(next.username), "%.31s", strBuf);
+  }
+  if (core::web::jsonGetString(s, n, "password", strBuf, sizeof(strBuf))) {
+    // Blank password preserves saved password unless clearPassword=true
+    if (strBuf[0] != '\0') {
+      snprintf(next.password, sizeof(next.password), "%.31s", strBuf);
+    }
+  }
+  if (core::web::jsonGetBool(s, n, "clearPassword", bv) && bv) {
+    next.password[0] = '\0';
+  }
+  if (core::web::jsonGetString(s, n, "rootTopic", strBuf, sizeof(strBuf))) {
+    snprintf(next.rootTopic, sizeof(next.rootTopic), "%.47s", strBuf);
+  }
+
+  hooks_.mqtt->saveConfig(next, true);
+  sendOkJson();
+}
+
 void WebConsoleServer::handleWebConfig() {
   ++reqCount_;
   if (!requireAuth()) return;
@@ -1662,15 +1755,16 @@ void WebConsoleServer::handleMeshState() {
     const auto* m = mesh_->messageAt(i);
     if (m == nullptr) continue;
     j.appendf("%s{\"seqId\":%lu,\"protocol\":%u,\"isChannel\":%s,\"channelId\":%u,"
-              "\"peerNodeId\":%lu,\"outgoing\":%s,\"delivered\":%s,\"failed\":%s,\"pki\":%s,"
-              "\"ts\":%lu,\"rssi\":%.1f,\"snr\":%.1f,\"hops\":%u,\"sender\":",
+              "\"viaMqtt\":%s,\"peerNodeId\":%lu,\"outgoing\":%s,\"delivered\":%s,\"failed\":%s,"
+              "\"pki\":%s,\"ts\":%lu,\"rssi\":%.1f,\"snr\":%.1f,\"hops\":%u,\"sender\":",
               (i > 0) ? "," : "", static_cast<unsigned long>(m->seqId),
               static_cast<unsigned>(m->protocol), m->isChannel ? "true" : "false",
-              static_cast<unsigned>(m->channelId), static_cast<unsigned long>(m->peerNodeId),
-              m->outgoing ? "true" : "false", m->delivered ? "true" : "false",
-              m->failed ? "true" : "false", m->pkiEncrypted ? "true" : "false",
-              static_cast<unsigned long>(m->timestampSec), static_cast<double>(m->rssiDbm),
-              static_cast<double>(m->snrDb), static_cast<unsigned>(m->hops));
+              static_cast<unsigned>(m->channelId), m->viaMqtt ? "true" : "false",
+              static_cast<unsigned long>(m->peerNodeId), m->outgoing ? "true" : "false",
+              m->delivered ? "true" : "false", m->failed ? "true" : "false",
+              m->pkiEncrypted ? "true" : "false", static_cast<unsigned long>(m->timestampSec),
+              static_cast<double>(m->rssiDbm), static_cast<double>(m->snrDb),
+              static_cast<unsigned>(m->hops));
     j.appendQuoted(m->senderName);
     j.append(",\"text\":");
     j.appendQuoted(m->text);
