@@ -19,6 +19,7 @@ namespace lily::conn {
 struct AgentLogEntry {
   uint32_t id = 0;
   uint32_t epochSec = 0;
+  uint32_t unixSec = 0;
   uint32_t latencyMs = 0;
   core::MeshProtocol protocol = core::MeshProtocol::MeshCore;
   core::agent::TriggerKind trigger = core::agent::TriggerKind::DirectMessage;
@@ -26,11 +27,45 @@ struct AgentLogEntry {
   bool offlineFallback = false;
   bool dryRun = false;
   uint8_t chunksSent = 0;
+  char dayKey[11]{};
+  char timeHm[6]{};
   char threadLabel[28]{};
   char senderName[28]{};
   char incomingText[180]{};
   char replyText[core::agent::kMaxReplyChars + 1]{};
   char modelTag[44]{};
+};
+
+struct AgentDayCount {
+  char day[11]{};
+  uint16_t count = 0;
+};
+
+struct AgentLogStorageStats {
+  bool sdMounted = false;
+  uint32_t activeBytes = 0;
+  uint32_t archiveBytes = 0;
+  uint16_t totalEntries = 0;
+  uint16_t uncaughtUpCount = 0;
+  uint32_t latestId = 0;
+  char todayDay[11]{};
+  char yesterdayDay[11]{};
+  AgentDayCount days[14]{};
+  size_t dayCount = 0;
+};
+
+struct AgentSummaryStatus {
+  bool running = false;
+  bool hasResult = false;
+  bool ok = false;
+  uint16_t entryCount = 0;
+  uint32_t latencyMs = 0;
+  char scope[16]{};
+  char targetDay[11]{};
+  char scopeLabel[44]{};
+  char model[core::agent::kMaxModelLen]{};
+  char text[2048]{};
+  char error[140]{};
 };
 
 struct AgentTestStatus {
@@ -70,14 +105,23 @@ struct AgentRuntimeSnapshot {
 };
 
 using AgentReplyCallback = void (*)(const AgentLogEntry& entry, void* ctx);
+using AgentTzProvider = int16_t (*)(void* ctx);
 
-// PSRAM-allocated Agent Mode service with Core 0 HTTPS TLS worker and paced Core 1 LoRa TX.
+// PSRAM-allocated Agent Mode service with Core 0 HTTPS TLS worker, persistent MicroSD JSONL
+// conversation log, Catch-Up AI summarizer, and paced Core 1 LoRa TX.
 class AgentService {
  public:
-  static constexpr size_t kLogCap = 24;
+  static constexpr size_t kLogCap = 64;
   static constexpr size_t kPeerGuardCap = 16;
-  static constexpr size_t kReqBufCap = 4096;
-  static constexpr size_t kRespBufCap = 8192;
+  static constexpr size_t kReqBufCap = 12288;
+  static constexpr size_t kRespBufCap = 12288;
+  static constexpr const char* kSdLogPath = "/logs/agent_history.jsonl";
+  static constexpr const char* kSdArchivePath = "/logs/agent_history.prev.jsonl";
+
+  void setTimezoneProvider(AgentTzProvider fn, void* ctx) {
+    tzFn_ = fn;
+    tzCtx_ = ctx;
+  }
 
   core::Error init(bsp::Bsp& bsp,
                    radio::RadioService& radio,
@@ -114,7 +158,18 @@ class AgentService {
   AgentRuntimeSnapshot snapshot() const;
   size_t logCount() const;
   bool copyLogEntry(size_t newestIdx, AgentLogEntry& out) const;
-  void clearLog();
+  void clearLog(const char* onlyDay = nullptr);
+
+  // Persistent MicroSD log settings, retention, stats & Catch-Up AI summary
+  const core::agent::AgentLogSettings& logSettings() const { return logSettings_; }
+  core::Error applyLogSettings(const core::agent::AgentLogSettings& cfg, bool saveToNvs = true);
+  void markCaughtUp();
+  uint32_t pruneOldEntries();
+  void copyStorageStats(AgentLogStorageStats& out);
+  size_t exportRamLogJsonl(char* out, size_t outCap) const;
+
+  core::Error startSummary(const char* scope, const char* targetDay = nullptr);
+  void copySummaryStatus(AgentSummaryStatus& out) const;
 
   void setReplyCallback(AgentReplyCallback cb, void* ctx) {
     replyCb_ = cb;
@@ -134,6 +189,11 @@ class AgentService {
   struct PendingJob {
     bool dryRun = false;
     bool keyTest = false;
+    bool summarize = false;
+    uint16_t summaryEntryCount = 0;
+    char summaryScope[16]{};
+    char summaryTargetDay[11]{};
+    char summaryScopeLabel[44]{};
     core::agent::AgentProvider testProvider = core::agent::AgentProvider::Grok;
     char testModel[core::agent::kMaxModelLen]{};
     char testCustomUrl[core::agent::kMaxUrlLen]{};
@@ -157,9 +217,14 @@ class AgentService {
     bool ok = false;
     bool dryRun = false;
     bool keyTest = false;
+    bool summarize = false;
+    uint16_t summaryEntryCount = 0;
     uint16_t httpStatus = 0;
     uint32_t latencyMs = 0;
     char providerName[28]{};
+    char summaryScope[16]{};
+    char summaryTargetDay[11]{};
+    char summaryScopeLabel[44]{};
     core::MeshProtocol protocol = core::MeshProtocol::MeshCore;
     bool isChannel = false;
     uint8_t channelId = 0;
@@ -188,6 +253,20 @@ class AgentService {
   void runHttpsWorker();
   void loadFromNvs();
   void saveConfigToNvs() const;
+  void saveLogSettingsToNvs() const;
+  void loadLogFromSd();
+  void appendEntryToSd(const AgentLogEntry& entry);
+  uint32_t rewriteSdLogFiltered(uint32_t minUnixSec, const char* excludeDay);
+  void refreshStorageStats();
+  void stampEntryTime(AgentLogEntry& entry) const;
+  int16_t tzOffsetMinutes() const;
+  uint32_t currentWallUnixSec() const;
+  size_t formatLogLine(const AgentLogEntry& entry, char* out, size_t outCap) const;
+  bool parseLogLine(const char* line, size_t len, AgentLogEntry& out) const;
+  uint16_t buildTranscriptForScope(const char* scope,
+                                   const char* targetDay,
+                                   char* outBuf,
+                                   size_t outCap) const;
   void setStatus(const char* msg);
   void setLastError(const char* msg);
   uint16_t countHourlyReplies(uint32_t nowMs) const;
@@ -209,6 +288,7 @@ class AgentService {
   bool initialized_ = false;
 
   core::agent::AgentConfig config_{};
+  core::agent::AgentLogSettings logSettings_{};
   char apiKey_[core::agent::kMaxApiKeyLen + 1]{};
 
   std::atomic<bool> workerBusy_{false};
@@ -234,17 +314,29 @@ class AgentService {
   OutboundQueue txQueue_{};
   AgentTestStatus testStatus_{};
   AgentKeyTestStatus keyTestStatus_{};
+  AgentSummaryStatus summaryStatus_{};
+  AgentLogStorageStats storageStats_{};
+  bool statsDirty_ = true;
+  uint32_t lastAutoPruneMs_ = 0;
 
   AgentReplyCallback replyCb_ = nullptr;
   void* replyCtx_ = nullptr;
+  AgentTzProvider tzFn_ = nullptr;
+  void* tzCtx_ = nullptr;
 
-  // PSRAM HTTP JSON & tick scratch buffers (zero loopTask stack bloat!)
+  // PSRAM HTTP JSON, MicroSD JSONL & summary scratch buffers (zero loopTask stack bloat!)
   WorkerOutput workerDoneScratch_{};
   WorkerOutput workerRunOut_{};
   AgentLogEntry logScratch_{};
+  AgentLogEntry appendScratch_{};
+  mutable AgentLogEntry sdEntryScratch_{};
+  AgentLogStorageStats statsWorkScratch_{};
   core::agent::ReplySplit splitScratch_{};
   char reqBuf_[kReqBufCap]{};
   char respBuf_[kRespBufCap]{};
+  char summaryTranscript_[8192]{};
+  char workerSummaryText_[2048]{};
+  mutable char sdLineBuf_[768]{};
   size_t respLen_ = 0;
 };
 

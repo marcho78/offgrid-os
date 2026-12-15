@@ -150,11 +150,56 @@ void test_lora_reply_splitter_up_to_200_chars() {
   TEST_ASSERT_LESS_OR_EQUAL_UINT32(200U, totalChars);
 }
 
+void test_log_settings_date_math_and_summary_prompt() {
+  auto ls = defaultAgentLogSettings();
+  TEST_ASSERT_TRUE(ls.persistToSd);
+  TEST_ASSERT_EQUAL_UINT16(7U, ls.retentionDays);
+  TEST_ASSERT_EQUAL_UINT16(500U, ls.maxFileKb);
+  TEST_ASSERT_FALSE(ls.clearOnDisarm);
+
+  ls.retentionDays = 999U;
+  ls.maxFileKb = 10U;
+  ls = sanitizeLogSettings(ls);
+  TEST_ASSERT_EQUAL_UINT16(365U, ls.retentionDays);
+  TEST_ASSERT_EQUAL_UINT16(100U, ls.maxFileKb);
+
+  // 2026-12-15 06:15:00 UTC == 2026-12-14 22:15 PST (UTC-8 = -480 min)
+  const uint32_t utcTs = 1797315300U;
+  char day[11]{};
+  char hm[6]{};
+  TEST_ASSERT_TRUE(formatLocalDateTime(utcTs, -480, day, hm));
+  TEST_ASSERT_EQUAL_STRING("2026-12-14", day);
+  TEST_ASSERT_EQUAL_STRING("22:15", hm);
+  TEST_ASSERT_TRUE(isValidDayKey(day));
+  TEST_ASSERT_FALSE(isValidDayKey("2026/12/14"));
+
+  char yday[11]{};
+  TEST_ASSERT_TRUE(shiftDayKey(utcTs, -480, -1, yday));
+  TEST_ASSERT_EQUAL_STRING("2026-12-13", yday);
+
+  // Multi-line summary extraction preserves newlines when keepNewlines=true
+  const char* sumResp =
+      R"({"choices":[{"message":{"content":"- DMs: None\n- #public: Discussed 21700 battery heat durability."}}]})";
+  char out[256]{};
+  TEST_ASSERT_TRUE(extractAssistantContent(sumResp, std::strlen(sumResp), out, sizeof(out), true));
+  TEST_ASSERT_NOT_NULL(std::strchr(out, '\n'));
+
+  auto cfg = defaultAgentConfig();
+  char req[2048]{};
+  const size_t n = buildSummaryRequest(cfg, "DevsecAI", "Day 2026-12-14",
+                                       "[22:15 #public] Alice: Battery tips? -> Agent: 21700s run cooler.\n",
+                                       req, sizeof(req));
+  TEST_ASSERT_GREATER_THAN_UINT32(120U, n);
+  TEST_ASSERT_NOT_NULL(std::strstr(req, "Day 2026-12-14"));
+  TEST_ASSERT_NOT_NULL(std::strstr(req, "21700s run cooler."));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_agent_config_sanitize_and_masking);
   RUN_TEST(test_trigger_classifier_and_anti_loop);
   RUN_TEST(test_openai_and_grok_json_request_and_response_parser);
   RUN_TEST(test_lora_reply_splitter_up_to_200_chars);
+  RUN_TEST(test_log_settings_date_math_and_summary_prompt);
   return UNITY_END();
 }

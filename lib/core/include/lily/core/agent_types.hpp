@@ -17,6 +17,7 @@
 namespace lily::core::agent {
 
 inline constexpr uint16_t kAgentConfigSchemaVersion = 1U;
+inline constexpr uint16_t kAgentLogSettingsSchemaVersion = 1U;
 inline constexpr size_t kMaxModelLen = 44U;
 inline constexpr size_t kMaxUrlLen = 128U;
 inline constexpr size_t kMaxPersonaLen = 280U;
@@ -66,6 +67,95 @@ struct AgentConfig {
   uint8_t maxConsecutivePeer = 4U;
   uint8_t maxRepliesPerHour = 20U;
 };
+
+struct AgentLogSettings {
+  uint16_t schemaVersion = kAgentLogSettingsSchemaVersion;
+  bool persistToSd = true;
+  uint16_t retentionDays = 7U;   // 0 = forever (bounded by maxFileKb auto-rotate), else 1..365
+  uint16_t maxFileKb = 500U;     // 100..2048 KB before rotating to .prev.jsonl
+  bool clearOnDisarm = false;    // optional: auto-clear active log when turning Agent OFF
+  uint32_t lastCaughtUpId = 0U;  // bookmark for "Since Last Catch-Up" summaries
+};
+
+inline AgentLogSettings defaultAgentLogSettings() { return AgentLogSettings{}; }
+
+inline void sanitizeLogSettingsInPlace(AgentLogSettings& s) {
+  if (s.schemaVersion != kAgentLogSettingsSchemaVersion) {
+    s = defaultAgentLogSettings();
+    return;
+  }
+  if (s.retentionDays > 365U) s.retentionDays = 365U;
+  if (s.maxFileKb < 100U) s.maxFileKb = 100U;
+  if (s.maxFileKb > 2048U) s.maxFileKb = 2048U;
+}
+
+inline AgentLogSettings sanitizeLogSettings(AgentLogSettings s) {
+  sanitizeLogSettingsInPlace(s);
+  return s;
+}
+
+// Converts a Unix epoch timestamp + timezone offset (minutes) into local YYYY-MM-DD and HH:MM
+// using Howard Hinnant's civil-from-days algorithm (zero libc TZ state dependency).
+inline bool formatLocalDateTime(uint32_t unixSec,
+                                int16_t tzOffsetMin,
+                                char dayOut[11],
+                                char hmOut[6]) {
+  if (dayOut != nullptr) dayOut[0] = '\0';
+  if (hmOut != nullptr) hmOut[0] = '\0';
+  if (unixSec < 1577836800U) {  // before 2020-01-01 => clock not synced
+    return false;
+  }
+  const int64_t localSec = static_cast<int64_t>(unixSec) + static_cast<int64_t>(tzOffsetMin) * 60LL;
+  int64_t days = localSec / 86400LL;
+  int64_t rem = localSec % 86400LL;
+  if (rem < 0) {
+    rem += 86400LL;
+    --days;
+  }
+  const int64_t z = days + 719468LL;
+  const int64_t era = (z >= 0 ? z : z - 146096LL) / 146097LL;
+  const uint32_t doe = static_cast<uint32_t>(z - era * 146097LL);
+  const uint32_t yoe = (doe - doe / 1460U + doe / 36524U - doe / 146096U) / 365U;
+  int64_t y = static_cast<int64_t>(yoe) + era * 400LL;
+  const uint32_t doy = doe - (365U * yoe + yoe / 4U - yoe / 100U);
+  const uint32_t mp = (5U * doy + 2U) / 153U;
+  const uint32_t d = doy - (153U * mp + 2U) / 5U + 1U;
+  const uint32_t m = mp + (mp < 10U ? 3U : -9U);
+  if (m <= 2U) ++y;
+
+  if (dayOut != nullptr) {
+    const unsigned yy = (y < 0) ? 0U : (y > 9999LL ? 9999U : static_cast<unsigned>(y));
+    const unsigned mo = static_cast<unsigned>(m % 100U);
+    const unsigned da = static_cast<unsigned>(d % 100U);
+    snprintf(dayOut, 11, "%04u-%02u-%02u", yy, mo, da);
+  }
+  if (hmOut != nullptr) {
+    const unsigned hh = static_cast<unsigned>((rem / 3600LL) % 24LL);
+    const unsigned mm = static_cast<unsigned>(((rem % 3600LL) / 60LL) % 60LL);
+    snprintf(hmOut, 6, "%02u:%02u", hh, mm);
+  }
+  return true;
+}
+
+inline bool shiftDayKey(uint32_t unixSec, int16_t tzOffsetMin, int32_t deltaDays, char dayOut[11]) {
+  if (unixSec < 1577836800U) {
+    if (dayOut != nullptr) dayOut[0] = '\0';
+    return false;
+  }
+  const int64_t shifted = static_cast<int64_t>(unixSec) + static_cast<int64_t>(deltaDays) * 86400LL;
+  if (shifted < 1577836800LL) return false;
+  return formatLocalDateTime(static_cast<uint32_t>(shifted), tzOffsetMin, dayOut, nullptr);
+}
+
+inline bool isValidDayKey(const char* day) {
+  if (day == nullptr || std::strlen(day) != 10U) return false;
+  if (day[4] != '-' || day[7] != '-') return false;
+  for (size_t i = 0; i < 10U; ++i) {
+    if (i == 4 || i == 7) continue;
+    if (day[i] < '0' || day[i] > '9') return false;
+  }
+  return true;
+}
 
 struct ContextTurn {
   bool fromSelf = false;
@@ -247,7 +337,8 @@ inline bool decodeJsonStringSlice(const char* s,
                                   size_t vs,
                                   size_t ve,
                                   char* out,
-                                  size_t outCap) {
+                                  size_t outCap,
+                                  bool keepNewlines = false) {
   if (out == nullptr || outCap == 0 || ve < vs + 2U || s[vs] != '"' || s[ve - 1] != '"') {
     return false;
   }
@@ -269,8 +360,10 @@ inline bool decodeJsonStringSlice(const char* s,
           pushCh('/');
           break;
         case 'n':
+          pushCh(keepNewlines ? '\n' : ' ');
+          break;
         case 'r':
-          pushCh(' ');
+          if (!keepNewlines) pushCh(' ');
           break;
         case 't':
           pushCh(' ');
@@ -376,7 +469,11 @@ inline TriggerKind classifyTrigger(bool isChannel,
 }
 
 // Extracts choices[0].message.content from OpenAI / xAI Grok /chat/completions JSON
-inline bool extractAssistantContent(const char* json, size_t jsonLen, char* out, size_t outCap) {
+inline bool extractAssistantContent(const char* json,
+                                    size_t jsonLen,
+                                    char* out,
+                                    size_t outCap,
+                                    bool keepNewlines = false) {
   if (json == nullptr || jsonLen == 0 || out == nullptr || outCap == 0) return false;
   out[0] = '\0';
 
@@ -397,7 +494,7 @@ inline bool extractAssistantContent(const char* json, size_t jsonLen, char* out,
   }
   cntS += msgS;
   cntE += msgS;
-  return detail::decodeJsonStringSlice(json, cntS, cntE, out, outCap);
+  return detail::decodeJsonStringSlice(json, cntS, cntE, out, outCap, keepNewlines);
 }
 
 inline bool extractApiErrorMessage(const char* json, size_t jsonLen, char* out, size_t outCap) {
@@ -514,6 +611,48 @@ inline size_t buildKeyTestRequest(const char* model, char* out, size_t outCap) {
       escModel);
   if (n <= 0 || static_cast<size_t>(n) >= outCap) return 0U;
   return static_cast<size_t>(n);
+}
+
+// Builds a "Catch Me Up" briefing prompt over logged Agent Mode exchanges (by day or since catch-up)
+inline size_t buildSummaryRequest(const AgentConfig& cfg,
+                                  const char* nodeName,
+                                  const char* scopeLabel,
+                                  const char* transcriptText,
+                                  char* outBuf,
+                                  size_t outCap) {
+  if (outBuf == nullptr || outCap < 1024U || transcriptText == nullptr || transcriptText[0] == '\0') {
+    return 0U;
+  }
+  size_t pos = 0;
+  auto ap = [&](const char* s) {
+    if (s == nullptr) return;
+    while (*s && pos + 1 < outCap) outBuf[pos++] = *s++;
+    outBuf[pos] = '\0';
+  };
+  auto apEsc = [&](const char* s) {
+    if (pos + 2 >= outCap) return;
+    pos += web::jsonEscape(s ? s : "", outBuf + pos, outCap - pos - 1);
+    outBuf[pos] = '\0';
+  };
+
+  char sysPrompt[512]{};
+  snprintf(sysPrompt, sizeof(sysPrompt),
+           "You are summarizing off-grid LoRa mesh conversations that %.24s's Away Agent participated in (%s). "
+           "Be concise, clear, and factual using only the log below. Format in clean plain text with short bullet lines grouped into:\n"
+           "- Direct Messages & Mentions (who reached out and any follow-ups needed)\n"
+           "- Channel Highlights (key topics discussed per channel)\n"
+           "- Quick Takeaway (1 sentence overview). Keep total summary under 1200 characters.",
+           (nodeName && nodeName[0]) ? nodeName : "OffGrid",
+           (scopeLabel && scopeLabel[0]) ? scopeLabel : "Recent");
+
+  ap("{\"model\":\"");
+  apEsc(cfg.model[0] ? cfg.model : defaultModelForProvider(cfg.provider));
+  ap("\",\"temperature\":0.3,\"max_tokens\":700,\"messages\":[{\"role\":\"system\",\"content\":\"");
+  apEsc(sysPrompt);
+  ap("\"},{\"role\":\"user\",\"content\":\"Here are the logged exchanges where my agent replied:\\n");
+  apEsc(transcriptText);
+  ap("\"}]}");
+  return (pos + 2 < outCap) ? pos : 0U;
 }
 
 // Normalizes whitespace, caps total length to maxCharsTotal (<= 200), optionally prepends "[Auto] ",

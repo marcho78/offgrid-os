@@ -1654,6 +1654,81 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           </div>
         </div>
 
+        <div class="sec-label">Log Storage &amp; Auto-Retention</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">Persist Conversations to MicroSD</div>
+              <div class="row-sub mono" id="agSdStatsSub">/logs/agent_history.jsonl · survives reboots</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="agLogSd" onchange="saveAgentLogSettings()"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">Auto-Retention Window</div>
+              <div class="row-sub">Automatically expires entries older than this window</div>
+            </div>
+            <select class="select" id="agLogRet" onchange="saveAgentLogSettings()">
+              <option value="0">Forever (Auto-Rotate Cap)</option>
+              <option value="1">Keep 1 Day</option>
+              <option value="3">Keep 3 Days</option>
+              <option value="7">Keep 7 Days</option>
+              <option value="14">Keep 14 Days</option>
+              <option value="30">Keep 30 Days</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">Max File Size Before Rotate</div>
+              <div class="row-sub">Rotates into .prev.jsonl so storage stays strictly bounded</div>
+            </div>
+            <select class="select num" id="agLogMaxKb" onchange="saveAgentLogSettings()">
+              <option value="250">250 KB (~800 msgs)</option>
+              <option value="500">500 KB (~1,600 msgs)</option>
+              <option value="1024">1 MB (~3,200 msgs)</option>
+              <option value="2048">2 MB (~6,400 msgs)</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">Auto-Clear Log When Agent Turns Off</div>
+              <div class="row-sub">Wipe active log automatically whenever you disarm Agent Mode</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="agLogClrDisarm" onchange="saveAgentLogSettings()"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">Archive &amp; Maintenance</div>
+              <div class="row-sub">Export raw JSONL log or prune expired entries now</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn btn-sm" onclick="downloadAgentLog()">Download JSONL</button>
+              <button type="button" class="btn btn-sm" onclick="agentLogAction('prune')">Prune Old</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec-label">Catch Me Up — AI Summary by Day</div>
+        <div class="group">
+          <div class="row row-col">
+            <div class="row-info">
+              <div class="row-title">Summarize Agent Conversations</div>
+              <div class="row-sub">Generates a clean briefing of DMs, mentions, and channel topics your Agent participated in</div>
+            </div>
+            <div style="display:flex;gap:8px;width:100%;flex-wrap:wrap;align-items:center">
+              <select class="select" id="agSumScope" style="flex:1;min-width:210px">
+                <option value="catchup">Since Last Catch-Up</option>
+                <option value="today">Today</option>
+                <option value="yesterday">Yesterday</option>
+                <option value="recent">All Recent (up to 50)</option>
+              </select>
+              <button type="button" class="btn btn-primary btn-sm" id="agSumBtn" onclick="runAgentSummary()">Summarize</button>
+              <button type="button" class="btn btn-sm" id="agCatchUpBtn" onclick="agentLogAction('markCaughtUp')">Mark Caught Up</button>
+            </div>
+            <div class="agent-test-box" id="agSumOut"></div>
+          </div>
+        </div>
+
         <div class="sec-label">Dry-Run Test (Zero LoRa TX)</div>
         <div class="group">
           <div class="row row-col">
@@ -1669,13 +1744,15 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           </div>
         </div>
 
-        <div class="sec-label" style="display:flex;align-items:center;justify-content:space-between;margin-right:4px">
+        <div class="sec-label" style="display:flex;align-items:center;justify-content:space-between;margin-right:4px;flex-wrap:wrap;gap:6px">
           <span>While You Were Away <span class="num" id="agentLogCnt">(0)</span></span>
-          <div style="display:flex;gap:6px">
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn btn-sm" id="agClearDayBtn" style="display:none" onclick="clearSelectedAgentDay()">Clear Day</button>
             <button type="button" class="btn btn-sm" onclick="loadAgentState(true)">Refresh</button>
-            <button type="button" class="btn btn-sm btn-danger" onclick="clearAgentLog()">Clear Log</button>
+            <button type="button" class="btn btn-sm btn-danger" onclick="clearAgentLog()">Clear All</button>
           </div>
         </div>
+        <div class="chip-row" id="agentDayChips" style="margin-bottom:8px;display:none"></div>
         <div class="group" id="agentLogList">
           <div class="row"><div class="row-sub">No Agent activity yet. Arm Agent Mode or run a Dry-Run Test above.</div></div>
         </div>
@@ -4111,7 +4188,7 @@ async function otaConfirmNow(){
 // ============================================================================
 // Agent Mode (Grok / ChatGPT / Custom OpenAI-Compat LoRa Auto-Responder)
 // ============================================================================
-let AG=null, agentRev=0, agentDirty=false, agentStagedProv=0, agentTestPolling=false;
+let AG=null, agentRev=0, agentDirty=false, agentStagedProv=0, agentTestPolling=false, agentDayFilter='all';
 const AGENT_MODEL_PRESETS={
   0:['grok-3-mini','grok-3','grok-4-fast'],
   1:['gpt-4o-mini','gpt-4.1-mini','gpt-4o'],
@@ -4191,7 +4268,7 @@ function syncAgentFormFromState(d){
 }
 function renderAgentState(d){
   AG=d;agentRev=d.revision||0;
-  const rt=d.runtime||{}, cfg=d.config||{}, ts=d.test||{}, kt=d.keyTest||{}, log=d.log||[];
+  const rt=d.runtime||{}, cfg=d.config||{}, lcfg=d.logConfig||{}, stg=d.storage||{}, sm=d.summary||{}, ts=d.test||{}, kt=d.keyTest||{}, log=d.log||[];
   $('agentHero').classList.toggle('armed',!!rt.enabled);
   $('agEn').checked=!!rt.enabled;
   $('agentArmLabel').textContent=rt.enabled?'ARMED':'Off';
@@ -4250,9 +4327,69 @@ function renderAgentState(d){
     }
   }
 
+  // Log Storage & Retention Controls
+  if($('agLogSd'))$('agLogSd').checked=!!lcfg.persistToSd;
+  if($('agLogRet'))$('agLogRet').value=String(lcfg.retentionDays??7);
+  if($('agLogMaxKb'))$('agLogMaxKb').value=String(lcfg.maxFileKb||500);
+  if($('agLogClrDisarm'))$('agLogClrDisarm').checked=!!lcfg.clearOnDisarm;
+  if($('agSdStatsSub')){
+    const actKb=((stg.activeBytes||0)/1024).toFixed(1);
+    const arcKb=stg.archiveBytes?(' + '+(stg.archiveBytes/1024).toFixed(1)+' KB prev'):'';
+    const dCnt=(stg.days&&stg.days.length)||0;
+    $('agSdStatsSub').textContent=stg.sdMounted
+      ? `/logs/agent_history.jsonl · ${actKb} KB${arcKb} · ${stg.totalEntries||0} saved across ${dCnt} day${dCnt===1?'':'s'}`
+      : `MicroSD not mounted (holding ${log.length} live entries in PSRAM)`;
+  }
+
+  // Catch Me Up Scope Dropdown (preserve current selection while updating counts/days)
+  const sel=$('agSumScope');
+  if(sel){
+    const prev=sel.value||'catchup';
+    const opts=[
+      {v:'catchup',t:`Since Last Catch-Up (${stg.uncaughtUpCount||0} new)`},
+      {v:'today',t:stg.todayDay?`Today (${stg.todayDay})`:'Today'},
+      {v:'yesterday',t:stg.yesterdayDay?`Yesterday (${stg.yesterdayDay})`:'Yesterday'}
+    ];
+    (stg.days||[]).forEach(dy=>{
+      opts.push({v:'day:'+dy.day,t:`Day ${dy.day} (${dy.count} ${dy.count===1?'reply':'replies'})`});
+    });
+    opts.push({v:'recent',t:'All Recent (up to 50)'});
+    sel.innerHTML=opts.map(o=>`<option value="${esc(o.v)}">${esc(o.t)}</option>`).join('');
+    if(opts.some(o=>o.v===prev))sel.value=prev;
+  }
+
+  // Catch Me Up Summary Output
+  const anyBusy=!!(ts.running||kt.running||sm.running);
+  if($('agSumBtn')){
+    $('agSumBtn').disabled=anyBusy;
+    $('agSumBtn').textContent=sm.running?'Summarizing...':'Summarize';
+  }
+  const sBox=$('agSumOut');
+  if(sBox){
+    if(sm.running){
+      sBox.className='agent-test-box show';
+      sBox.innerHTML=`<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tag accent">Summarizing</span><span>Reviewing <strong>${sm.entryCount||0}</strong> logged conversations (${esc(sm.scopeLabel||'')}) via ${esc(sm.model||cfg.model||'')}...</span></div>`;
+    }else if(sm.hasResult){
+      sBox.className='agent-test-box show';
+      if(sm.ok){
+        sBox.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span class="tag ok">Briefing Ready</span><span class="tag">${esc(sm.scopeLabel||'')}</span></div>
+          <div style="display:flex;align-items:center;gap:8px"><span class="row-sub num">${sm.entryCount||0} msgs · ${esc(sm.model||'')} · ${sm.latencyMs||0} ms</span><button type="button" class="btn btn-sm" onclick="copyText(AG&&AG.summary?AG.summary.text:'')">Copy</button></div>
+        </div>
+        <div class="agent-log-out" style="line-height:1.55">${esc(sm.text||'')}</div>`;
+      }else{
+        sBox.innerHTML=`<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px"><span class="tag danger">Summary Failed</span><span class="row-sub num">${sm.latencyMs||0} ms</span></div>
+        <div style="color:var(--danger)">${esc(sm.error||'Summary failed')}</div>`;
+      }
+    }else{
+      sBox.className='agent-test-box';
+    }
+  }
+
   // Dry-Run Test Panel
-  agentTestPolling=!!(ts.running||kt.running);
-  $('agTestBtn').disabled=!!(ts.running||kt.running);
+  agentTestPolling=anyBusy;
+  if($('agKeyTestBtn'))$('agKeyTestBtn').disabled=anyBusy;
+  $('agTestBtn').disabled=anyBusy;
   $('agTestBtn').textContent=ts.running?'Testing...':'Run Dry-Run Test';
   const box=$('agTestOut');
   if(ts.running){
@@ -4274,15 +4411,35 @@ function renderAgentState(d){
     box.className='agent-test-box';
   }
 
-  // Activity Log
-  $('agentLogCnt').textContent=`(${log.length})`;
+  // Day Filter Chips + Activity Log
+  const days=stg.days||[];
+  const chipWrap=$('agentDayChips');
+  if(chipWrap){
+    if(days.length>0){
+      chipWrap.style.display='flex';
+      if(agentDayFilter!=='all'&&!days.some(dy=>dy.day===agentDayFilter))agentDayFilter='all';
+      chipWrap.innerHTML=[`<button type="button" class="chip ${agentDayFilter==='all'?'active':''}" onclick="setAgentDayFilter('all')">All (${log.length})</button>`]
+        .concat(days.map(dy=>`<button type="button" class="chip ${agentDayFilter===dy.day?'active':''}" onclick="setAgentDayFilter('${esc(dy.day)}')">${esc(dy.day)} (${dy.count})</button>`)).join('');
+    }else{
+      chipWrap.style.display='none';
+      agentDayFilter='all';
+    }
+  }
+  if($('agClearDayBtn')){
+    $('agClearDayBtn').style.display=(agentDayFilter!=='all')?'inline-flex':'none';
+    if(agentDayFilter!=='all')$('agClearDayBtn').textContent='Clear '+agentDayFilter;
+  }
+
+  const filteredLog=(agentDayFilter==='all')?log:log.filter(it=>it.day===agentDayFilter);
+  $('agentLogCnt').textContent=`(${filteredLog.length}${stg.totalEntries>log.length?' of '+stg.totalEntries+' on SD':''})`;
   const list=$('agentLogList');
-  if(!log.length){
-    list.innerHTML='<div class="row"><div class="row-sub">No Agent activity yet. Arm Agent Mode or run a Dry-Run Test above.</div></div>';
+  if(!filteredLog.length){
+    list.innerHTML='<div class="row"><div class="row-sub">No Agent activity for this view yet. Arm Agent Mode or run a Dry-Run Test above.</div></div>';
   }else{
-    list.innerHTML=log.map(it=>{
+    list.innerHTML=filteredLog.map(it=>{
       const badgeCls=it.dryRun?'accent':(it.offlineFallback?'warn':'ok');
       const net=it.protocol===0?'MT':'MC';
+      const tsStr=(it.day&&it.time)?(it.day+' '+it.time):(it.day||it.time||'');
       return `<div class="agent-log-item">
         <div class="agent-log-top">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
@@ -4290,6 +4447,7 @@ function renderAgentState(d){
             <strong style="color:var(--text)">${esc(it.thread||it.sender||'Mesh')}</strong>
             <span>from ${esc(it.sender||'Peer')}</span>
             <span class="tag">${net}</span>
+            ${tsStr?`<span class="num">${esc(tsStr)}</span>`:''}
           </div>
           <span class="num">${esc(it.model||'')}${it.latencyMs?(' · '+it.latencyMs+' ms'):''} · ${it.chunks||1} pkt${(it.chunks||1)>1?'s':''}</span>
         </div>
@@ -4409,11 +4567,73 @@ async function runAgentTest(){
   }catch(e){toast(e.message,'err');await loadAgentState(false);}
 }
 async function clearAgentLog(){
-  if(!confirm('Clear the "While You Were Away" Agent activity log?'))return;
+  if(!confirm('Delete ALL Agent conversation logs (RAM + MicroSD)?'))return;
   try{
     await api('/api/v1/agent/clear_log',{});
-    toast('Agent activity log cleared','ok');
+    agentDayFilter='all';
+    toast('All Agent logs cleared','ok');
     await loadAgentState(false);
+  }catch(e){toast(e.message,'err');}
+}
+function setAgentDayFilter(day){
+  agentDayFilter=day||'all';
+  if(AG)renderAgentState(AG);
+}
+async function clearSelectedAgentDay(){
+  if(agentDayFilter==='all')return;
+  if(!confirm(`Delete logged Agent conversations for ${agentDayFilter}?`))return;
+  try{
+    await api('/api/v1/agent/log_action',{action:'clearDay',day:agentDayFilter});
+    toast(`Cleared logs for ${agentDayFilter}`,'ok');
+    agentDayFilter='all';
+    await loadAgentState(false);
+  }catch(e){toast(e.message,'err');}
+}
+async function saveAgentLogSettings(){
+  try{
+    await api('/api/v1/agent/config',{
+      persistToSd:$('agLogSd').checked,
+      retentionDays:+$('agLogRet').value||0,
+      maxFileKb:+$('agLogMaxKb').value||500,
+      clearOnDisarm:$('agLogClrDisarm').checked
+    });
+    toast('Log storage settings saved','ok');
+    await loadAgentState(false);
+  }catch(e){toast(e.message,'err');}
+}
+async function agentLogAction(action){
+  try{
+    const r=await api('/api/v1/agent/log_action',{action});
+    if(action==='markCaughtUp')toast('Marked caught up — next summary starts from now','ok');
+    else if(action==='prune')toast(`Pruned ${r.removed||0} expired log entries`,'ok');
+    await loadAgentState(false);
+  }catch(e){toast(e.message,'err');}
+}
+async function runAgentSummary(){
+  const raw=($('agSumScope')?$('agSumScope').value:'catchup')||'catchup';
+  const payload=raw.startsWith('day:')?{scope:'day',day:raw.slice(4)}:{scope:raw};
+  try{
+    await api('/api/v1/agent/summarize',payload);
+    agentTestPolling=true;
+    toast('Generating AI summary...','ok');
+    await loadAgentState(false);
+    setTimeout(()=>{if(agentTestPolling)loadAgentState(false);},1200);
+    setTimeout(()=>{if(agentTestPolling)loadAgentState(false);},2800);
+    setTimeout(()=>{if(agentTestPolling)loadAgentState(false);},5000);
+  }catch(e){toast(e.message,'err');await loadAgentState(false);}
+}
+async function downloadAgentLog(){
+  try{
+    const hdrs={};if(authTok)hdrs['X-OffGrid-Token']=authTok;
+    const r=await fetch('/api/v1/agent/log_download',{headers:hdrs,credentials:'same-origin'});
+    if(!r.ok)throw new Error('Download failed ('+r.status+')');
+    const blob=await r.blob();
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);
+    a.download='offgrid-agent-log.jsonl';
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1500);
+    toast('Downloaded offgrid-agent-log.jsonl','ok');
   }catch(e){toast(e.message,'err');}
 }
 

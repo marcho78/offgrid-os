@@ -788,6 +788,9 @@ void setup() {
 
   gAgent = allocInPsram<lily::conn::AgentService>();
   if (gAgent != nullptr && gMesh != nullptr && gWifi != nullptr) {
+    gAgent->setTimezoneProvider(
+        [](void*) -> int16_t { return gGps != nullptr ? gGps->config().tzOffsetMinutes : -480; },
+        nullptr);
     gAgent->init(gBsp, gRadio, *gMesh, *gWifi);
     gAgent->setReplyCallback(onAgentReplied, nullptr);
     gShell.state().agentModeOn = gAgent->config().enabled;

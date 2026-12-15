@@ -292,6 +292,9 @@ void WebConsoleServer::registerRoutes() {
   server_.on("/api/v1/agent/config", HTTP_POST, [this]() { handleAgentConfig(); });
   server_.on("/api/v1/agent/test", HTTP_POST, [this]() { handleAgentTest(); });
   server_.on("/api/v1/agent/test_key", HTTP_POST, [this]() { handleAgentTestKey(); });
+  server_.on("/api/v1/agent/summarize", HTTP_POST, [this]() { handleAgentSummarize(); });
+  server_.on("/api/v1/agent/log_action", HTTP_POST, [this]() { handleAgentLogAction(); });
+  server_.on("/api/v1/agent/log_download", HTTP_GET, [this]() { handleAgentLogDownload(); });
   server_.on("/api/v1/agent/clear_log", HTTP_POST, [this]() { handleAgentClearLog(); });
 
   server_.onNotFound([this]() {
@@ -4242,7 +4245,10 @@ void WebConsoleServer::handleAgentState() {
   hooks_.agent->copySnapshot(agentSnapScratch_);
   hooks_.agent->copyTestStatus(agentTestScratch_);
   hooks_.agent->copyKeyTestStatus(agentKeyTestScratch_);
+  hooks_.agent->copySummaryStatus(agentSummaryScratch_);
+  hooks_.agent->copyStorageStats(agentStorageScratch_);
   const auto& cfg = hooks_.agent->config();
+  const auto& lcfg = hooks_.agent->logSettings();
 
   JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
   j.appendf("{\"revision\":%lu,\"runtime\":{",
@@ -4317,19 +4323,69 @@ void WebConsoleServer::handleAgentState() {
   j.append(",\"message\":");
   j.appendQuoted(agentKeyTestScratch_.message);
 
+  j.append("},\"logConfig\":{");
+  j.appendf("\"persistToSd\":%s,\"retentionDays\":%u,\"maxFileKb\":%u,"
+            "\"clearOnDisarm\":%s,\"lastCaughtUpId\":%lu",
+            lcfg.persistToSd ? "true" : "false", static_cast<unsigned>(lcfg.retentionDays),
+            static_cast<unsigned>(lcfg.maxFileKb), lcfg.clearOnDisarm ? "true" : "false",
+            static_cast<unsigned long>(lcfg.lastCaughtUpId));
+
+  j.append("},\"storage\":{");
+  j.appendf("\"sdMounted\":%s,\"activeBytes\":%lu,\"archiveBytes\":%lu,\"totalEntries\":%u,"
+            "\"uncaughtUpCount\":%u,\"latestId\":%lu,\"todayDay\":",
+            agentStorageScratch_.sdMounted ? "true" : "false",
+            static_cast<unsigned long>(agentStorageScratch_.activeBytes),
+            static_cast<unsigned long>(agentStorageScratch_.archiveBytes),
+            static_cast<unsigned>(agentStorageScratch_.totalEntries),
+            static_cast<unsigned>(agentStorageScratch_.uncaughtUpCount),
+            static_cast<unsigned long>(agentStorageScratch_.latestId));
+  j.appendQuoted(agentStorageScratch_.todayDay);
+  j.append(",\"yesterdayDay\":");
+  j.appendQuoted(agentStorageScratch_.yesterdayDay);
+  j.append(",\"days\":[");
+  for (size_t i = 0; i < agentStorageScratch_.dayCount; ++i) {
+    j.appendf("%s{\"day\":", (i > 0) ? "," : "");
+    j.appendQuoted(agentStorageScratch_.days[i].day);
+    j.appendf(",\"count\":%u}", static_cast<unsigned>(agentStorageScratch_.days[i].count));
+  }
+  j.append("]},\"summary\":{");
+  j.appendf("\"running\":%s,\"hasResult\":%s,\"ok\":%s,\"entryCount\":%u,\"latencyMs\":%lu,"
+            "\"scope\":",
+            agentSummaryScratch_.running ? "true" : "false",
+            agentSummaryScratch_.hasResult ? "true" : "false",
+            agentSummaryScratch_.ok ? "true" : "false",
+            static_cast<unsigned>(agentSummaryScratch_.entryCount),
+            static_cast<unsigned long>(agentSummaryScratch_.latencyMs));
+  j.appendQuoted(agentSummaryScratch_.scope);
+  j.append(",\"targetDay\":");
+  j.appendQuoted(agentSummaryScratch_.targetDay);
+  j.append(",\"scopeLabel\":");
+  j.appendQuoted(agentSummaryScratch_.scopeLabel);
+  j.append(",\"model\":");
+  j.appendQuoted(agentSummaryScratch_.model);
+  j.append(",\"text\":");
+  j.appendQuoted(agentSummaryScratch_.text);
+  j.append(",\"error\":");
+  j.appendQuoted(agentSummaryScratch_.error);
+
   j.append("},\"log\":[");
   const size_t cnt = hooks_.agent->logCount();
   for (size_t i = 0; i < cnt; ++i) {
     if (!hooks_.agent->copyLogEntry(i, agentLogScratch_)) continue;
     const auto& e = agentLogScratch_;
-    j.appendf("%s{\"id\":%lu,\"epochSec\":%lu,\"latencyMs\":%lu,\"protocol\":%u,\"trigger\":%u,"
-              "\"isChannel\":%s,\"offlineFallback\":%s,\"dryRun\":%s,\"chunks\":%u,"
-              "\"triggerName\":",
+    j.appendf("%s{\"id\":%lu,\"epochSec\":%lu,\"unixSec\":%lu,\"latencyMs\":%lu,\"protocol\":%u,"
+              "\"trigger\":%u,\"isChannel\":%s,\"offlineFallback\":%s,\"dryRun\":%s,\"chunks\":%u,"
+              "\"day\":",
               (i > 0) ? "," : "", static_cast<unsigned long>(e.id),
-              static_cast<unsigned long>(e.epochSec), static_cast<unsigned long>(e.latencyMs),
-              static_cast<unsigned>(e.protocol), static_cast<unsigned>(e.trigger),
-              e.isChannel ? "true" : "false", e.offlineFallback ? "true" : "false",
-              e.dryRun ? "true" : "false", static_cast<unsigned>(e.chunksSent));
+              static_cast<unsigned long>(e.epochSec), static_cast<unsigned long>(e.unixSec),
+              static_cast<unsigned long>(e.latencyMs), static_cast<unsigned>(e.protocol),
+              static_cast<unsigned>(e.trigger), e.isChannel ? "true" : "false",
+              e.offlineFallback ? "true" : "false", e.dryRun ? "true" : "false",
+              static_cast<unsigned>(e.chunksSent));
+    j.appendQuoted(e.dayKey);
+    j.append(",\"time\":");
+    j.appendQuoted(e.timeHm);
+    j.append(",\"triggerName\":");
     j.appendQuoted(agentTriggerLabel(e.trigger, e.offlineFallback, e.dryRun));
     j.append(",\"thread\":");
     j.appendQuoted(e.threadLabel);
@@ -4462,6 +4518,34 @@ void WebConsoleServer::handleAgentConfig() {
   }
 
   hooks_.agent->applyConfig(cfg, true);
+
+  // Optional persistent log & retention configuration updates
+  auto logCfg = hooks_.agent->logSettings();
+  bool logCfgChanged = false;
+  if (core::web::jsonGetBool(s, n, "persistToSd", bv)) {
+    logCfg.persistToSd = bv;
+    logCfgChanged = true;
+  }
+  if (core::web::jsonGetInt(s, n, "retentionDays", iv)) {
+    if (iv < 0) iv = 0;
+    if (iv > 365) iv = 365;
+    logCfg.retentionDays = static_cast<uint16_t>(iv);
+    logCfgChanged = true;
+  }
+  if (core::web::jsonGetInt(s, n, "maxFileKb", iv)) {
+    if (iv < 100) iv = 100;
+    if (iv > 2048) iv = 2048;
+    logCfg.maxFileKb = static_cast<uint16_t>(iv);
+    logCfgChanged = true;
+  }
+  if (core::web::jsonGetBool(s, n, "clearOnDisarm", bv)) {
+    logCfg.clearOnDisarm = bv;
+    logCfgChanged = true;
+  }
+  if (logCfgChanged) {
+    hooks_.agent->applyLogSettings(logCfg, true);
+  }
+
   if (hooks_.onAgentStateUpdated != nullptr) {
     hooks_.onAgentStateUpdated(hooks_.ctx);
   }
@@ -4588,6 +4672,115 @@ void WebConsoleServer::handleAgentTestKey() {
   sendJson(200, jsonBuf_);
 }
 
+void WebConsoleServer::handleAgentSummarize() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (hooks_.agent == nullptr) {
+    sendErrJson(503, "UNAVAILABLE", "Agent Mode service not ready");
+    return;
+  }
+
+  const String body = server_.arg("plain");
+  char scope[16] = "catchup";
+  char day[16]{};
+  core::web::jsonGetString(body.c_str(), body.length(), "scope", scope, sizeof(scope));
+  core::web::jsonGetString(body.c_str(), body.length(), "day", day, sizeof(day));
+
+  const auto err = hooks_.agent->startSummary(scope, day[0] ? day : nullptr);
+  if (err != core::Error::Ok) {
+    hooks_.agent->copySnapshot(agentSnapScratch_);
+    const char* msg = agentSnapScratch_.lastError[0] ? agentSnapScratch_.lastError
+                                                     : "Could not start conversation summary";
+    if (err == core::Error::BusBusy) {
+      sendErrJson(409, "AGENT_BUSY", "Agent is already handling a request");
+    } else if (err == core::Error::Blocked) {
+      sendErrJson(409, "WIFI_OFFLINE", msg);
+    } else if (err == core::Error::NotFound) {
+      sendErrJson(404, "NO_LOGS", msg);
+    } else if (err == core::Error::OutOfMemory) {
+      sendErrJson(503, "LOW_RAM", msg);
+    } else {
+      sendErrJson(422, "SUMMARY_FAILED", msg);
+    }
+    return;
+  }
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"ok\":true,\"revision\":%lu}",
+            static_cast<unsigned long>(hooks_.agent->revision()));
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleAgentLogAction() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (hooks_.agent == nullptr) {
+    sendErrJson(503, "UNAVAILABLE", "Agent Mode service not ready");
+    return;
+  }
+
+  const String body = server_.arg("plain");
+  char act[24]{};
+  char day[16]{};
+  if (!core::web::jsonGetString(body.c_str(), body.length(), "action", act, sizeof(act))) {
+    sendErrJson(422, "VALIDATION_ERROR", "Missing action");
+    return;
+  }
+  core::web::jsonGetString(body.c_str(), body.length(), "day", day, sizeof(day));
+
+  uint32_t removed = 0;
+  if (std::strcmp(act, "markCaughtUp") == 0) {
+    hooks_.agent->markCaughtUp();
+  } else if (std::strcmp(act, "prune") == 0) {
+    removed = hooks_.agent->pruneOldEntries();
+  } else if (std::strcmp(act, "clearDay") == 0) {
+    if (!core::agent::isValidDayKey(day)) {
+      sendErrJson(422, "VALIDATION_ERROR", "Valid YYYY-MM-DD day required");
+      return;
+    }
+    hooks_.agent->clearLog(day);
+  } else if (std::strcmp(act, "clearAll") == 0) {
+    hooks_.agent->clearLog(nullptr);
+  } else {
+    sendErrJson(422, "VALIDATION_ERROR", "Unknown log action");
+    return;
+  }
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"ok\":true,\"removed\":%lu,\"revision\":%lu}",
+            static_cast<unsigned long>(removed),
+            static_cast<unsigned long>(hooks_.agent->revision()));
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleAgentLogDownload() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (hooks_.agent == nullptr) {
+    sendErrJson(503, "UNAVAILABLE", "Agent Mode service not ready");
+    return;
+  }
+
+  server_.sendHeader("Content-Disposition", "attachment; filename=\"offgrid-agent-log.jsonl\"");
+  server_.sendHeader("Cache-Control", "no-store");
+
+  if (bsp_ != nullptr && bsp_->storage().sdMounted()) {
+    bsp::SpiGuard guard(bsp_->spi(), 400);
+    if (guard.acquired() && SD.exists(AgentService::kSdLogPath)) {
+      File f = SD.open(AgentService::kSdLogPath, FILE_READ);
+      if (f && !f.isDirectory()) {
+        server_.streamFile(f, "application/x-ndjson");
+        f.close();
+        return;
+      }
+      if (f) f.close();
+    }
+  }
+
+  const size_t n = hooks_.agent->exportRamLogJsonl(jsonBuf_, sizeof(jsonBuf_));
+  server_.send_P(200, "application/x-ndjson", jsonBuf_, n);
+}
+
 void WebConsoleServer::handleAgentClearLog() {
   ++reqCount_;
   if (!requireAuth()) return;
@@ -4595,7 +4788,10 @@ void WebConsoleServer::handleAgentClearLog() {
     sendErrJson(503, "UNAVAILABLE", "Agent Mode service not ready");
     return;
   }
-  hooks_.agent->clearLog();
+  const String body = server_.arg("plain");
+  char day[16]{};
+  core::web::jsonGetString(body.c_str(), body.length(), "day", day, sizeof(day));
+  hooks_.agent->clearLog(core::agent::isValidDayKey(day) ? day : nullptr);
   JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
   j.appendf("{\"ok\":true,\"revision\":%lu}",
             static_cast<unsigned long>(hooks_.agent->revision()));

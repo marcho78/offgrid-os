@@ -150,6 +150,9 @@ class WebConsoleServer {
   void handleAgentConfig();
   void handleAgentTest();
   void handleAgentTestKey();
+  void handleAgentSummarize();
+  void handleAgentLogAction();
+  void handleAgentLogDownload();
   void handleAgentClearLog();
   void releaseMirrorResources();
 
@@ -232,6 +235,8 @@ class WebConsoleServer {
   AgentRuntimeSnapshot agentSnapScratch_{};
   AgentTestStatus agentTestScratch_{};
   AgentKeyTestStatus agentKeyTestScratch_{};
+  AgentSummaryStatus agentSummaryScratch_{};
+  AgentLogStorageStats agentStorageScratch_{};
   AgentLogEntry agentLogScratch_{};
 };
 
