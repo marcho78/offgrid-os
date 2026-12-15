@@ -624,6 +624,8 @@ struct AdminLoRaSpec {
   bool boostedGain = true;
   bool hasOverrideFreq = false;
   float overrideFreqMhz = 0.0f;
+  bool hasOkToMqtt = false;
+  bool okToMqtt = false;
 };
 
 struct AdminParsed {
@@ -982,6 +984,10 @@ inline bool parseAdminMessage(const uint8_t* buf, size_t len, AdminParsed& out) 
                 case 13U:
                   out.lora.hasBoostedGain = true;
                   out.lora.boostedGain = (v != 0);
+                  break;
+                case 105U:
+                  out.lora.hasOkToMqtt = true;
+                  out.lora.okToMqtt = (v != 0);
                   break;
                 default:
                   break;
@@ -1369,7 +1375,8 @@ inline size_t encodeLoRaConfigInner(core::RegionId region,
                                     uint16_t channelSlot,
                                     bool emitOverrideFreq,
                                     uint8_t* loraBuf,
-                                    size_t cap) {
+                                    size_t cap,
+                                    bool okToMqtt = true) {
   size_t lpos = 0;
   uint8_t modemPreset = 0;
   if (inferMeshtasticModemPreset(sf, bwKhz, modemPreset)) {
@@ -1398,6 +1405,9 @@ inline size_t encodeLoRaConfigInner(core::RegionId region,
   if (emitOverrideFreq && freqMhz >= 150.0f) {
     detail::pbWriteFloatField(loraBuf, cap, lpos, 14, freqMhz);
   }
+  if (okToMqtt) {
+    core::meshtastic::detail::pbWriteVarintField(loraBuf, cap, lpos, 105, 1U);
+  }
   return lpos;
 }
 
@@ -1412,13 +1422,14 @@ inline size_t encodeFromRadioLoRaConfig(uint32_t seqId,
                                         uint8_t* out,
                                         size_t cap,
                                         uint16_t channelSlot = 0,
-                                        bool emitOverrideFreq = false) {
-  uint8_t loraBuf[72]{};
+                                        bool emitOverrideFreq = false,
+                                        bool okToMqtt = true) {
+  uint8_t loraBuf[80]{};
   const size_t lpos = encodeLoRaConfigInner(region, sf, bwKhz, crDenom, freqMhz, txPowerDbm,
                                             txEnabled, channelSlot, emitOverrideFreq, loraBuf,
-                                            sizeof(loraBuf));
+                                            sizeof(loraBuf), okToMqtt);
 
-  uint8_t cfgBuf[80]{};
+  uint8_t cfgBuf[88]{};
   size_t cpos = 0;
   core::meshtastic::detail::pbWriteBytesField(cfgBuf, sizeof(cfgBuf), cpos, 6, loraBuf, lpos);
 

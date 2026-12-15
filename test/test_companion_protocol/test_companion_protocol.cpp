@@ -294,8 +294,9 @@ void test_meshtastic_admin_qr_channel_and_lora_config() {
   pbd::pbWriteVarintField(loraBuf, sizeof(loraBuf), lPos, 2, 9U);   // LONG_TURBO
   pbd::pbWriteVarintField(loraBuf, sizeof(loraBuf), lPos, 7, 1U);   // US
   pbd::pbWriteVarintField(loraBuf, sizeof(loraBuf), lPos, 9, 1U);   // tx_enabled
-  pbd::pbWriteVarintField(loraBuf, sizeof(loraBuf), lPos, 10, 20U); // tx_power
-  pbd::pbWriteVarintField(loraBuf, sizeof(loraBuf), lPos, 11, 14U); // channel_num = 14
+  pbd::pbWriteVarintField(loraBuf, sizeof(loraBuf), lPos, 10, 22U);   // tx_power
+  pbd::pbWriteVarintField(loraBuf, sizeof(loraBuf), lPos, 11, 14U);   // channel_num = 14
+  pbd::pbWriteVarintField(loraBuf, sizeof(loraBuf), lPos, 105, 1U);   // config_ok_to_mqtt = true
   uint8_t cfgBuf[64]{};
   size_t cfgPos = 0;
   pbd::pbWriteBytesField(cfgBuf, sizeof(cfgBuf), cfgPos, 6, loraBuf, lPos);
@@ -310,6 +311,8 @@ void test_meshtastic_admin_qr_channel_and_lora_config() {
   TEST_ASSERT_EQUAL_UINT32(9U, adm.lora.modemPreset);
   TEST_ASSERT_EQUAL_UINT32(1U, adm.lora.region);
   TEST_ASSERT_EQUAL_UINT32(14U, adm.lora.channelNum);
+  TEST_ASSERT_TRUE(adm.lora.hasOkToMqtt);
+  TEST_ASSERT_TRUE(adm.lora.okToMqtt);
   TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(ModemPresetId::MeshLongTurbo),
                           static_cast<uint8_t>(mt::meshtasticModemPresetToId(adm.lora.modemPreset)));
   TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(RegionId::US),
@@ -359,6 +362,25 @@ void test_meshtastic_admin_qr_channel_and_lora_config() {
       static_cast<uint32_t>(lily::core::meshtastic::PortNum::Admin), admResp, nSess, 0xDEADBEEFU,
       out, sizeof(out));
   TEST_ASSERT_TRUE(nWrap > nSess + 15U);
+
+  // 5. Verify encodeLoRaConfigInner emits field 105 (config_ok_to_mqtt) only when enabled
+  // Tag for field 105 varint = (105 << 3) | 0 = 840 = 0xC8 0x06, followed by 0x01
+  uint8_t loraOn[80]{};
+  const size_t nOn = mt::encodeLoRaConfigInner(RegionId::US, 11, 500, 8, 908.75f, 22, true, 14,
+                                               false, loraOn, sizeof(loraOn), true);
+  uint8_t loraOff[80]{};
+  const size_t nOff = mt::encodeLoRaConfigInner(RegionId::US, 11, 500, 8, 908.75f, 22, true, 14,
+                                                false, loraOff, sizeof(loraOff), false);
+  bool foundOn = false;
+  for (size_t i = 0; i + 2 < nOn; ++i) {
+    if (loraOn[i] == 0xC8U && loraOn[i + 1] == 0x06U && loraOn[i + 2] == 0x01U) foundOn = true;
+  }
+  bool foundOff = false;
+  for (size_t i = 0; i + 2 < nOff; ++i) {
+    if (loraOff[i] == 0xC8U && loraOff[i + 1] == 0x06U) foundOff = true;
+  }
+  TEST_ASSERT_TRUE(foundOn);
+  TEST_ASSERT_FALSE(foundOff);
 }
 
 int main() {

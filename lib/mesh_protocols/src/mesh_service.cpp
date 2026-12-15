@@ -1281,9 +1281,11 @@ core::Error MeshService::sendChannelMessage(uint8_t channelId,
   uint32_t pktId = 0;
   if (ch->protocol == core::MeshProtocol::Meshtastic) {
     pktId = (externalPacketId != 0U) ? externalPacketId : nextPacketId();
+    const uint32_t mtBitfield =
+        radio_->okToMqtt() ? core::meshtastic::kBitfieldOkToMqtt : 0U;
     wireLen = core::meshtastic::encodeTextPacket(
         id_.meshtasticNodeId, core::meshtastic::kBroadcastAddr, pktId, *ch, text, wantAck, txWire_,
-        sizeof(txWire_));
+        sizeof(txWire_), mtBitfield);
   } else {
     pktId = currentEpochSec();
     wireLen = core::meshcore::encodeGrpTxtPacket(*ch, pktId, bsp_->settings().nodeName, text,
@@ -1333,18 +1335,21 @@ core::Error MeshService::sendDirectMessage(uint32_t peerNodeId,
 
   if (peer->protocol == core::MeshProtocol::Meshtastic) {
     pktId = (externalPacketId != 0U) ? externalPacketId : nextPacketId();
+    const uint32_t mtBitfield =
+        radio_->okToMqtt() ? core::meshtastic::kBitfieldOkToMqtt : 0U;
     if (peer->hasPubKey) {
       const uint32_t extraNonce = esp_random();
-      wireLen = core::meshtastic::encodePkiTextPacket(id_.meshtasticNodeId, peerNodeId, pktId,
-                                                      extraNonce, id_.x25519Priv, peer->pubKey,
-                                                      text, wantAck, txWire_, sizeof(txWire_));
+      wireLen = core::meshtastic::encodePkiTextPacket(
+          id_.meshtasticNodeId, peerNodeId, pktId, extraNonce, id_.x25519Priv, peer->pubKey, text,
+          wantAck, txWire_, sizeof(txWire_), mtBitfield);
       usedPki = (wireLen > 0);
     }
     if (!usedPki) {
       const core::MeshChannel* defCh = findChannelById(0);
       if (defCh == nullptr) return core::Error::NotFound;
       wireLen = core::meshtastic::encodeTextPacket(id_.meshtasticNodeId, peerNodeId, pktId, *defCh,
-                                                   text, wantAck, txWire_, sizeof(txWire_));
+                                                   text, wantAck, txWire_, sizeof(txWire_),
+                                                   mtBitfield);
     }
   } else {
     if (!peer->hasPubKey) return core::Error::NotFound;
@@ -1411,9 +1416,11 @@ core::Error MeshService::sendAnnounce() {
 
   char shortName[5]{};
   formatShortName(shortName);
+  const uint32_t mtBitfield = radio_->okToMqtt() ? core::meshtastic::kBitfieldOkToMqtt : 0U;
   const size_t wireLen = core::meshtastic::encodeNodeInfoPacket(
       id_.meshtasticNodeId, nextPacketId(), *defCh, bsp_->settings().nodeName, shortName,
-      id_.x25519Pub, txWire_, sizeof(txWire_));
+      id_.x25519Pub, txWire_, sizeof(txWire_), true, core::meshtastic::kBroadcastAddr, 0,
+      mtBitfield);
   if (wireLen == 0) return core::Error::InvalidArg;
   return radio_->transmit(txWire_, wireLen);
 }
@@ -1436,9 +1443,10 @@ core::Error MeshService::sendPosition(int32_t latE7,
 
   const core::MeshChannel* defCh = findChannelById(0);
   if (defCh == nullptr) return core::Error::NotFound;
+  const uint32_t mtBitfield = radio_->okToMqtt() ? core::meshtastic::kBitfieldOkToMqtt : 0U;
   const size_t wireLen = core::meshtastic::encodePositionPacket(
       id_.meshtasticNodeId, nextPacketId(), *defCh, latE7, lonE7, altMeters, ts, txWire_,
-      sizeof(txWire_));
+      sizeof(txWire_), mtBitfield);
   if (wireLen == 0) return core::Error::InvalidArg;
   return radio_->transmit(txWire_, wireLen);
 }
@@ -1496,9 +1504,11 @@ void MeshService::tick(uint32_t nowMs) {
       const core::MeshChannel* ch = findChannelById(pendingAck_.channelId);
       if (ch == nullptr) ch = findChannelById(0);
       if (ch != nullptr) {
+        const uint32_t mtBitfield =
+            radio_->okToMqtt() ? core::meshtastic::kBitfieldOkToMqtt : 0U;
         const size_t n = core::meshtastic::encodeAckPacket(
             id_.meshtasticNodeId, pendingAck_.toNode, nextPacketId(), pendingAck_.requestId, *ch,
-            txWire_, sizeof(txWire_));
+            txWire_, sizeof(txWire_), mtBitfield);
         if (n > 0) {
           radio_->transmit(txWire_, n);
         }
@@ -1549,10 +1559,12 @@ void MeshService::tick(uint32_t nowMs) {
       if (ch != nullptr) {
         char shortName[5]{};
         formatShortName(shortName);
+        const uint32_t mtBitfield =
+            radio_->okToMqtt() ? core::meshtastic::kBitfieldOkToMqtt : 0U;
         const size_t n = core::meshtastic::encodeNodeInfoPacket(
             id_.meshtasticNodeId, nextPacketId(), *ch, bsp_->settings().nodeName, shortName,
             id_.x25519Pub, txWire_, sizeof(txWire_), false, pendingNodeInfoReply_.toNode,
-            pendingNodeInfoReply_.requestId);
+            pendingNodeInfoReply_.requestId, mtBitfield);
         if (n > 0) {
           lastAutoNodeInfoReplyMs_ = (nowMs == 0U) ? 1U : nowMs;
           radio_->transmit(txWire_, n);

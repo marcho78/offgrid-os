@@ -383,7 +383,7 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
         lonE6 = gps_->snapshot().lonE7 / 10;
       }
       const size_t n = mc::encodeSelfInfo(
-          1, static_cast<uint8_t>(rc.txPowerDbm > 0 ? rc.txPowerDbm : 20), 22,
+          1, static_cast<uint8_t>(rc.txPowerDbm > 0 ? rc.txPowerDbm : 22), 22,
           mesh_->identity().ed25519Pub, latE6, lonE6, rc.freqKhz, rc.bwHz, rc.sf, rc.crDenom,
           bsp_->settings().nodeName, txScratch_, sizeof(txScratch_));
       sendMeshCoreResp(txScratch_, n, viaTcp);
@@ -835,7 +835,7 @@ void CompanionBridge::sendMeshtasticLoRaConfig(bool viaTcp) {
   const size_t n = mt::encodeFromRadioLoRaConfig(
       nextMtSeq(), rc.region, rc.sf, rc.bwHz / 1000U, rc.crDenom,
       static_cast<float>(rc.freqKhz) / 1000.0f, rc.txPowerDbm, !radio_->metrics().listenOnly,
-      txScratch_, sizeof(txScratch_), rc.channelSlot, emitOverride);
+      txScratch_, sizeof(txScratch_), rc.channelSlot, emitOverride, radio_->okToMqtt());
   sendMeshtasticFromRadio(txScratch_, n, viaTcp);
 }
 
@@ -939,12 +939,18 @@ void CompanionBridge::applyAdminLoRaSpec(const mt::AdminLoRaSpec& spec,
 void CompanionBridge::commitPendingMeshtasticEdits(bool pushUpdates, bool viaTcp) {
   const bool didLora = mtEditHasLora_;
   const bool didCh = mtEditHasChannels_;
+  const bool didOkMqtt = mtEditHasOkToMqtt_;
+  const bool pendingOkMqtt = mtPendingOkToMqtt_;
   const core::RadioConfig stagedLora = mtPendingLoraCfg_;
 
   mtEditActive_ = false;
   mtEditHasChannels_ = false;
   mtEditHasLora_ = false;
+  mtEditHasOkToMqtt_ = false;
 
+  if (didOkMqtt && radio_ != nullptr) {
+    radio_->setOkToMqtt(pendingOkMqtt);
+  }
   if (didLora && radio_ != nullptr) {
     radio_->saveProfileConfig(core::RadioProfile::Meshtastic, stagedLora);
   }
@@ -1059,12 +1065,12 @@ void CompanionBridge::handleMeshtasticAdmin(const mt::ToRadioParsed& parsed, boo
             core::computeMeshtasticSlotFreqKhz(rc.region, rc.bwHz, rc.channelSlot, primName);
         const bool emitOverride =
             (rc.freqKhz > slotFreq + 10U) || (rc.freqKhz + 10U < slotFreq);
-        uint8_t loraInner[72]{};
+        uint8_t loraInner[80]{};
         const size_t lLen = mt::encodeLoRaConfigInner(
             rc.region, rc.sf, rc.bwHz / 1000U, rc.crDenom,
             static_cast<float>(rc.freqKhz) / 1000.0f, rc.txPowerDbm,
             !radio_->metrics().listenOnly, rc.channelSlot, emitOverride, loraInner,
-            sizeof(loraInner));
+            sizeof(loraInner), radio_->okToMqtt());
         rLen = mt::encodeAdminConfigResponse(6U, loraInner, lLen, mtSessionPasskey_,
                                              sizeof(mtSessionPasskey_), mtAdminRespScratch_,
                                              sizeof(mtAdminRespScratch_));
@@ -1108,9 +1114,11 @@ void CompanionBridge::handleMeshtasticAdmin(const mt::ToRadioParsed& parsed, boo
     case mt::AdminKind::BeginEditSettings: {
       snapshotMeshtasticSlots(mtEditSlots_);
       mtPendingLoraCfg_ = getMeshtasticRadioConfig();
+      mtPendingOkToMqtt_ = (radio_ != nullptr) ? radio_->okToMqtt() : true;
       mtEditActive_ = true;
       mtEditHasChannels_ = false;
       mtEditHasLora_ = false;
+      mtEditHasOkToMqtt_ = false;
       mtEditViaTcp_ = viaTcp;
       mtEditStartedMs_ = millis();
       Serial.println("[COMPANION MT] Admin begin_edit_settings");
@@ -1158,17 +1166,30 @@ void CompanionBridge::handleMeshtasticAdmin(const mt::ToRadioParsed& parsed, boo
       if (adm.lora.present) {
         core::RadioConfig nextCfg{};
         applyAdminLoRaSpec(adm.lora, nextCfg);
+        // Proto3 omits false booleans; full LoRaConfig saves from the app carry region+preset.
+        const bool updateOkMqtt =
+            adm.lora.hasOkToMqtt || (adm.lora.hasRegion && adm.lora.hasUsePreset);
+        const bool nextOkMqtt = adm.lora.hasOkToMqtt ? adm.lora.okToMqtt : false;
         Serial.printf(
-            "[COMPANION MT] Admin set_config(LoRa) region=%u preset=%u slot=%u freq=%lu kHz%s\n",
+            "[COMPANION MT] Admin set_config(LoRa) region=%u preset=%u slot=%u freq=%lu kHz"
+            " okMqtt=%s%s\n",
             static_cast<unsigned>(nextCfg.region), static_cast<unsigned>(nextCfg.preset),
             static_cast<unsigned>(nextCfg.channelSlot), static_cast<unsigned long>(nextCfg.freqKhz),
+            updateOkMqtt ? (nextOkMqtt ? "true" : "false") : "keep",
             mtEditActive_ ? " (batched)" : " (live)");
         if (mtEditActive_) {
           mtPendingLoraCfg_ = nextCfg;
           mtEditHasLora_ = true;
+          if (updateOkMqtt) {
+            mtPendingOkToMqtt_ = nextOkMqtt;
+            mtEditHasOkToMqtt_ = true;
+          }
           mtEditStartedMs_ = millis();
           sendRoutingAck(0U);
         } else {
+          if (updateOkMqtt) {
+            radio_->setOkToMqtt(nextOkMqtt);
+          }
           radio_->saveProfileConfig(core::RadioProfile::Meshtastic, nextCfg);
           mesh_->syncDefaultMeshtasticChannel();
           sendRoutingAck(0U);

@@ -885,8 +885,16 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <label class="switch"><input type="checkbox" id="radCrc" onchange="markRadioDirty()"><span class="slider"></span></label>
           </div>
           <div class="row">
-            <div class="row-info"><div class="row-title">Boosted RX Gain</div><div class="row-sub">+3 dB LNA sensitivity (~+2 mA)</div></div>
+            <div class="row-info"><div class="row-title">Boosted RX Gain</div><div class="row-sub">+3 dB LNA sensitivity (~+2 mA) · <span id="radRxPatchMeta">0x8B5 RX patch</span></div></div>
             <label class="switch"><input type="checkbox" id="radBoost" onchange="markRadioDirty()"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">OK to MQTT (Meshtastic)</div><div class="row-sub">Allow community gateways &amp; maps (e.g. SoCalMesh) to forward your packets</div></div>
+            <label class="switch"><input type="checkbox" id="radOkMqtt" onchange="markRadioDirty()"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">SX1262 AGC Calibration</div><div class="row-sub" id="radAgcMeta">Auto-recalibrates every 5 min when idle</div></div>
+            <button class="btn btn-sm" onclick="triggerAgcReset()">Reset AGC</button>
           </div>
           <div class="row">
             <div class="row-info"><div class="row-title">Power-Save Duty RX</div><div class="row-sub">Sleep between preambles (saves battery)</div></div>
@@ -2221,9 +2229,20 @@ function syncRadioFormFromState(r){
   $('radSync').value='0x'+r.syncWord.toString(16).toUpperCase().padStart(2,'0');
   $('radCrc').checked=!!r.crcEnabled;
   $('radBoost').checked=!!r.boostedRxGain;
+  $('radOkMqtt').checked=r.okToMqtt!==false;
   $('radPs').checked=!!r.powerSaveRx;
   $('radIq').checked=!!r.invertIq;
+  const regHex=(r.reg08B5||0).toString(16).toUpperCase().padStart(2,'0');
+  $('radRxPatchMeta').textContent=(r.rxPatchApplied?'0x8B5 patch ON':'0x8B5 patch OFF')+' (0x'+regHex+')';
+  $('radAgcMeta').textContent='Auto every 5 min · Resets: '+(r.agcResetCount||0);
   $('radioDock').classList.remove('show');
+}
+async function triggerAgcReset(){
+  try{
+    await api('/api/v1/radio/config',{resetAgc:true});
+    toast('SX1262 AGC recalibrated','ok');
+    await pollStatus();
+  }catch(e){toast(e.message,'err');}
 }
 function markRadioDirty(){radioDirty=true;$('radioDock').classList.add('show');}
 function revertRadioForm(){radioDirty=false;if(S)syncRadioFormFromState(S.radio);toast('Reverted');}
@@ -2287,6 +2306,7 @@ async function saveRadioForm(){
       syncWord,
       crcEnabled:$('radCrc').checked,
       boostedRxGain:$('radBoost').checked,
+      okToMqtt:$('radOkMqtt').checked,
       powerSaveRx:$('radPs').checked,
       invertIq:$('radIq').checked
     });

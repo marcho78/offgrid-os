@@ -55,6 +55,16 @@ void test_meshtastic_channel_text_nodeinfo_ack_roundtrip() {
   TEST_ASSERT_EQUAL_UINT8(3, dec.header.hopStart);
   TEST_ASSERT_EQUAL(PortNum::TextMessage, dec.port);
   TEST_ASSERT_EQUAL_STRING("Hello SoCal Mesh!", dec.text);
+  TEST_ASSERT_EQUAL_UINT32(kBitfieldOkToMqtt, dec.bitfield);
+
+  // 1b. Text Message with OK to MQTT disabled (bitfield == 0)
+  const size_t nNoMqtt =
+      encodeTextPacket(0xAABBCCDD, kBroadcastAddr, 0x1234567A, ch, "LoRa only", false, wire,
+                       sizeof(wire), 0U);
+  TEST_ASSERT_TRUE(nNoMqtt > kHeaderSize);
+  TEST_ASSERT_TRUE(decodePacket(wire, nNoMqtt, 0x11223344, nullptr, nullptr, 0, &ch, 1, dec));
+  TEST_ASSERT_EQUAL_STRING("LoRa only", dec.text);
+  TEST_ASSERT_EQUAL_UINT32(0U, dec.bitfield);
 
   // 2. NodeInfo roundtrip (with X25519 public key)
   uint8_t priv[32]{0x11, 0x22, 0x33}, pub[32]{};
@@ -69,6 +79,7 @@ void test_meshtastic_channel_text_nodeinfo_ack_roundtrip() {
   TEST_ASSERT_EQUAL_STRING("LILY", dec.shortName);
   TEST_ASSERT_TRUE(dec.hasPublicKey);
   TEST_ASSERT_EQUAL_UINT8_ARRAY(pub, dec.publicKey, 32);
+  TEST_ASSERT_EQUAL_UINT32(kBitfieldOkToMqtt, dec.bitfield);
 
   // 3. Routing ACK roundtrip
   const size_t nAck =
@@ -78,6 +89,7 @@ void test_meshtastic_channel_text_nodeinfo_ack_roundtrip() {
   TEST_ASSERT_EQUAL(PortNum::Routing, dec.port);
   TEST_ASSERT_EQUAL_UINT32(0x12345678, dec.requestId);
   TEST_ASSERT_EQUAL_UINT32(0, dec.routingError);
+  TEST_ASSERT_EQUAL_UINT32(kBitfieldOkToMqtt, dec.bitfield);
 }
 
 void test_meshtastic_2_5_pki_dm_roundtrip_and_tamper_rejection() {
@@ -106,6 +118,7 @@ void test_meshtastic_2_5_pki_dm_roundtrip_and_tamper_rejection() {
   TEST_ASSERT_TRUE(dec.pkiEncrypted);
   TEST_ASSERT_EQUAL(PortNum::TextMessage, dec.port);
   TEST_ASSERT_EQUAL_STRING("Private PKI DM!", dec.text);
+  TEST_ASSERT_EQUAL_UINT32(kBitfieldOkToMqtt, dec.bitfield);
 
   // Tampering with ciphertext must fail AES-256-CCM auth tag verification
   wire[kHeaderSize + 1] ^= 0x04U;
@@ -160,6 +173,7 @@ void test_meshtastic_position_roundtrip() {
   TEST_ASSERT_EQUAL_INT32(-1182436800, dec.lonE7);
   TEST_ASSERT_EQUAL_INT32(95, dec.altMeters);
   TEST_ASSERT_EQUAL_UINT32(1797013447U, dec.posTimeSec);
+  TEST_ASSERT_EQUAL_UINT32(kBitfieldOkToMqtt, dec.bitfield);
 }
 
 int main() {

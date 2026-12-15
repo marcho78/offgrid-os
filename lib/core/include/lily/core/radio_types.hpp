@@ -80,7 +80,7 @@ struct RadioConfig {
   uint32_t bwHz = 250000U;
   uint8_t sf = 11;
   uint8_t crDenom = 5;  // 5..8 -> CR 4/5..4/8
-  int8_t txPowerDbm = 20;
+  int8_t txPowerDbm = 22;
   uint16_t preambleLen = 16;
   uint8_t syncWord = 0x2B;
   uint16_t channelSlot = 0;  // 0 = auto-hash default slot for Meshtastic

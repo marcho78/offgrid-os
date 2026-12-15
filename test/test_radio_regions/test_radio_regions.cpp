@@ -101,6 +101,8 @@ void test_meshtastic_presets_use_0x2b_syncword_and_exact_modulation() {
 }
 
 void test_sanitize_and_staged_diff_counter() {
+  TEST_ASSERT_EQUAL_INT8(22, defaultRadioConfig().txPowerDbm);
+
   RadioConfig bad{};
   bad.schemaVersion = kRadioConfigSchemaVersion;
   bad.region = RegionId::EU_433;

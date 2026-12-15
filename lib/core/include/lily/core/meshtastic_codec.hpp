@@ -20,6 +20,7 @@ inline constexpr size_t kHeaderSize = 16;
 inline constexpr uint32_t kBroadcastAddr = 0xFFFFFFFFU;
 inline constexpr size_t kPkiOverhead = 12;  // 8B CCM tag + 4B extraNonce
 inline constexpr uint32_t kHwModelTDeck = 50U;
+inline constexpr uint32_t kBitfieldOkToMqtt = 0x01U;  // Data.bitfield bit 0 (mesh.proto)
 
 enum class PortNum : uint32_t {
   Unknown = 0,
@@ -58,6 +59,7 @@ struct DecodedPacket {
   uint8_t matchedChannelId = 0;
   uint32_t requestId = 0;
   uint32_t replyId = 0;
+  uint32_t bitfield = 0;
   uint32_t routingError = 0;  // 0 = NONE (delivery ACK)
 
   // TextMessage
@@ -352,6 +354,10 @@ inline bool decodeDataPb(const uint8_t* buf, size_t len, DecodedPacket& out) {
       if (pos + 4 > len) return false;
       out.replyId = readLe32(buf + pos);
       pos += 4;
+    } else if (field == 9 && wt == 0) {
+      uint64_t bf = 0;
+      if (!pbReadVarint(buf, len, pos, bf)) return false;
+      out.bitfield = static_cast<uint32_t>(bf);
     } else {
       if (!pbSkipField(buf, len, pos, wt)) return false;
     }
@@ -483,7 +489,8 @@ inline size_t encodeChannelDataPacket(const PacketHeader& header,
                                       size_t expandedKeyLen,
                                       uint8_t* outBuf,
                                       size_t outCap,
-                                      bool wantResponse = false) {
+                                      bool wantResponse = false,
+                                      uint32_t bitfield = 0) {
   uint8_t pb[224];
   size_t pbLen = 0;
   if (!detail::pbWriteVarintField(pb, sizeof(pb), pbLen, 1, static_cast<uint32_t>(port))) return 0;
@@ -495,6 +502,9 @@ inline size_t encodeChannelDataPacket(const PacketHeader& header,
   }
   if (requestId != 0) {
     if (!detail::pbWriteFixed32Field(pb, sizeof(pb), pbLen, 6, requestId)) return 0;
+  }
+  if (bitfield != 0U) {
+    if (!detail::pbWriteVarintField(pb, sizeof(pb), pbLen, 9, bitfield)) return 0;
   }
   if (kHeaderSize + pbLen > outCap) return 0;
 
@@ -518,7 +528,8 @@ inline size_t encodeTextPacket(uint32_t fromNode,
                                const char* text,
                                bool wantAck,
                                uint8_t* outBuf,
-                               size_t outCap) {
+                               size_t outCap,
+                               uint32_t bitfield = kBitfieldOkToMqtt) {
   if (text == nullptr || text[0] == '\0') return 0;
   PacketHeader h{};
   h.to = toNode;
@@ -530,7 +541,7 @@ inline size_t encodeTextPacket(uint32_t fromNode,
   h.channelHash = ch.hashByte;
   return encodeChannelDataPacket(h, PortNum::TextMessage,
                                  reinterpret_cast<const uint8_t*>(text), std::strlen(text), 0,
-                                 ch.psk, ch.pskLen, outBuf, outCap);
+                                 ch.psk, ch.pskLen, outBuf, outCap, false, bitfield);
 }
 
 inline size_t encodeNodeInfoPacket(uint32_t fromNode,
@@ -543,7 +554,8 @@ inline size_t encodeNodeInfoPacket(uint32_t fromNode,
                                    size_t outCap,
                                    bool wantResponse = true,
                                    uint32_t toNode = kBroadcastAddr,
-                                   uint32_t requestId = 0) {
+                                   uint32_t requestId = 0,
+                                   uint32_t bitfield = kBitfieldOkToMqtt) {
   char idStr[12];
   snprintf(idStr, sizeof(idStr), "!%08lx", static_cast<unsigned long>(fromNode));
 
@@ -566,7 +578,7 @@ inline size_t encodeNodeInfoPacket(uint32_t fromNode,
   h.wantAck = false;
   h.channelHash = ch.hashByte;
   return encodeChannelDataPacket(h, PortNum::NodeInfo, userPb, userLen, requestId, ch.psk,
-                                 ch.pskLen, outBuf, outCap, wantResponse);
+                                 ch.pskLen, outBuf, outCap, wantResponse, bitfield);
 }
 
 inline size_t encodePositionPacket(uint32_t fromNode,
@@ -577,7 +589,8 @@ inline size_t encodePositionPacket(uint32_t fromNode,
                                    int32_t altMeters,
                                    uint32_t epochSec,
                                    uint8_t* outBuf,
-                                   size_t outCap) {
+                                   size_t outCap,
+                                   uint32_t bitfield = kBitfieldOkToMqtt) {
   uint8_t posPb[32]{};
   size_t posLen = 0;
   // Position proto: 1=sfixed32 latitude_i, 2=sfixed32 longitude_i, 3=int32 altitude, 4=fixed32 time
@@ -608,7 +621,7 @@ inline size_t encodePositionPacket(uint32_t fromNode,
   h.wantAck = false;
   h.channelHash = ch.hashByte;
   return encodeChannelDataPacket(h, PortNum::Position, posPb, posLen, 0, ch.psk, ch.pskLen, outBuf,
-                                 outCap, false);
+                                 outCap, false, bitfield);
 }
 
 inline size_t encodeAckPacket(uint32_t fromNode,
@@ -617,7 +630,8 @@ inline size_t encodeAckPacket(uint32_t fromNode,
                               uint32_t requestId,
                               const MeshChannel& ch,
                               uint8_t* outBuf,
-                              size_t outCap) {
+                              size_t outCap,
+                              uint32_t bitfield = kBitfieldOkToMqtt) {
   uint8_t routingPb[8];
   size_t routingLen = 0;
   // Routing.error_reason = NONE (0)
@@ -632,7 +646,7 @@ inline size_t encodeAckPacket(uint32_t fromNode,
   h.wantAck = false;
   h.channelHash = ch.hashByte;
   return encodeChannelDataPacket(h, PortNum::Routing, routingPb, routingLen, requestId, ch.psk,
-                                 ch.pskLen, outBuf, outCap);
+                                 ch.pskLen, outBuf, outCap, false, bitfield);
 }
 
 // Meshtastic PRIVATE_APP (PortNum 256) opaque binary carrier (relayed by Meshtastic repeaters,
@@ -668,7 +682,8 @@ inline size_t encodePkiTextPacket(uint32_t fromNode,
                                   const char* text,
                                   bool wantAck,
                                   uint8_t* outBuf,
-                                  size_t outCap) {
+                                  size_t outCap,
+                                  uint32_t bitfield = kBitfieldOkToMqtt) {
   if (text == nullptr || text[0] == '\0' || toNode == kBroadcastAddr) return 0;
 
   uint8_t pb[200];
@@ -680,6 +695,11 @@ inline size_t encodePkiTextPacket(uint32_t fromNode,
   if (!detail::pbWriteBytesField(pb, sizeof(pb), pbLen, 2,
                                  reinterpret_cast<const uint8_t*>(text), std::strlen(text))) {
     return 0;
+  }
+  if (bitfield != 0U) {
+    if (!detail::pbWriteVarintField(pb, sizeof(pb), pbLen, 9, bitfield)) {
+      return 0;
+    }
   }
   if (kHeaderSize + pbLen + kPkiOverhead > outCap) return 0;
 

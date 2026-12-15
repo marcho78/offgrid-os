@@ -131,6 +131,8 @@ class CompanionBridge {
   bool mtEditActive_ = false;
   bool mtEditHasChannels_ = false;
   bool mtEditHasLora_ = false;
+  bool mtEditHasOkToMqtt_ = false;
+  bool mtPendingOkToMqtt_ = true;
   bool mtEditViaTcp_ = true;
   uint32_t mtEditStartedMs_ = 0;
   mesh::MeshtasticSlotSpec mtEditSlots_[8]{};

@@ -630,6 +630,7 @@ void WebConsoleServer::handleStatus() {
   j.appendf(",\"freqKhz\":%lu,\"bwHz\":%lu,\"sf\":%u,\"crDenom\":%u,\"txPowerDbm\":%d,"
             "\"preambleLen\":%u,\"syncWord\":%u,\"channelSlot\":%u,"
             "\"crcEnabled\":%s,\"invertIq\":%s,\"boostedRxGain\":%s,\"powerSaveRx\":%s,"
+            "\"okToMqtt\":%s,\"rxPatchApplied\":%s,\"reg08B5\":%u,\"agcResetCount\":%lu,"
             "\"rxCount\":%lu,\"txCount\":%lu,\"crcErrCount\":%lu,"
             "\"instantRssiDbm\":%.1f,\"lastRssiDbm\":%.1f,\"lastSnrDb\":%.1f,\"rssiHistory\":[",
             static_cast<unsigned long>(rc.freqKhz), static_cast<unsigned long>(rc.bwHz),
@@ -638,6 +639,8 @@ void WebConsoleServer::handleStatus() {
             static_cast<unsigned>(rc.syncWord), static_cast<unsigned>(rc.channelSlot),
             rc.crcEnabled ? "true" : "false", rc.invertIq ? "true" : "false",
             rc.boostedRxGain ? "true" : "false", rc.powerSaveRx ? "true" : "false",
+            radio_->okToMqtt() ? "true" : "false", rm.rxPatchApplied ? "true" : "false",
+            static_cast<unsigned>(rm.reg08B5), static_cast<unsigned long>(rm.agcResetCount),
             static_cast<unsigned long>(rm.rxCount), static_cast<unsigned long>(rm.txCount),
             static_cast<unsigned long>(rm.crcErrCount), static_cast<double>(rm.instantRssiDbm),
             static_cast<double>(rm.lastRssiDbm), static_cast<double>(rm.lastSnrDb));
@@ -900,6 +903,15 @@ void WebConsoleServer::handleRadioConfig() {
   int64_t iv = 0;
   bool bv = false;
 
+  if (core::web::jsonGetBool(s, n, "resetAgc", bv) && bv && n < 32U) {
+    if (!radio_->resetAgcNow()) {
+      sendErrJson(409, "RADIO_BUSY", "Radio busy or offline; try again in a moment");
+      return;
+    }
+    sendOkJson();
+    return;
+  }
+
   if (core::web::jsonGetInt(s, n, "profile", iv) && iv >= 0 && iv <= 2) {
     cfg.profile = static_cast<core::RadioProfile>(iv);
   }
@@ -939,6 +951,7 @@ void WebConsoleServer::handleRadioConfig() {
   if (core::web::jsonGetBool(s, n, "invertIq", bv)) cfg.invertIq = bv;
   if (core::web::jsonGetBool(s, n, "boostedRxGain", bv)) cfg.boostedRxGain = bv;
   if (core::web::jsonGetBool(s, n, "powerSaveRx", bv)) cfg.powerSaveRx = bv;
+  if (core::web::jsonGetBool(s, n, "okToMqtt", bv)) radio_->setOkToMqtt(bv);
 
   cfg.preset = core::detectMatchingPreset(cfg);
   const auto err = radio_->applyConfig(cfg, true);
@@ -947,6 +960,9 @@ void WebConsoleServer::handleRadioConfig() {
   }
   if (core::web::jsonGetBool(s, n, "listenOnly", bv)) {
     radio_->setListenOnly(bv);
+  }
+  if (core::web::jsonGetBool(s, n, "resetAgc", bv) && bv) {
+    radio_->resetAgcNow();
   }
   mesh_->syncDefaultMeshtasticChannel();
   if (hooks_.onRadioConfigUpdated != nullptr) {

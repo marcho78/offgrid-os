@@ -38,6 +38,9 @@ struct RadioMetrics {
   bool listenOnly = false;
   bool transmitting = false;
   bool listening = false;
+  bool rxPatchApplied = false;
+  uint8_t reg08B5 = 0;
+  uint32_t agcResetCount = 0;
   int16_t lastDriverCode = 0;
 };
 
@@ -48,6 +51,7 @@ struct RadioHardwareDiag {
   uint32_t irqFlags = 0;
   uint8_t dio1Level = 0;
   uint8_t busyLevel = 0;
+  uint8_t reg08B5 = 0;
   float rssiInstDbm = -120.0f;
 };
 
@@ -70,6 +74,9 @@ class RadioService {
   const core::RadioConfig& savedProfileConfig(core::RadioProfile profile) const;
   core::Error setEnabled(bool on);
   void setListenOnly(bool listenOnly);
+  bool okToMqtt() const { return okToMqtt_; }
+  void setOkToMqtt(bool ok);
+  bool resetAgcNow();
 
   core::Error transmit(const uint8_t* data, size_t len);
   core::Error sendTestPing(const char* nodeName);
@@ -106,6 +113,8 @@ class RadioService {
   static core::RadioConfig defaultConfigForProfile(core::RadioProfile profile);
   core::Error configureHardware(const core::RadioConfig& cfg);
   core::Error startRxMode();
+  void applyRxSensitivityPatch();
+  bool tryResetAgc(uint32_t nowMs, bool force);
   void handleDio1Event(uint32_t nowMs);
   void pushRssiSample(float rssiDbm);
   void pushPacketLog(const RadioPacket& pkt);
@@ -124,7 +133,9 @@ class RadioService {
   uint32_t txStartMs_ = 0;
   uint32_t txTimeoutMs_ = 5000;
   uint32_t lastRssiSampleMs_ = 0;
+  uint32_t lastAgcResetMs_ = 0;
   uint32_t pingSeq_ = 0;
+  bool okToMqtt_ = true;
 
   int8_t rssiHistory_[kRssiHistoryLen]{};
   size_t rssiHead_ = 0;

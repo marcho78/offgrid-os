@@ -15,6 +15,9 @@ constexpr const char* kNvsRadioKey = "radio_v1";
 constexpr const char* kNvsRadioMtKey = "rad_mt_v1";
 constexpr const char* kNvsRadioMcKey = "rad_mc_v1";
 constexpr const char* kNvsRadioRawKey = "rad_raw_v1";
+constexpr const char* kNvsMtOkMqttKey = "mt_ok_mqtt";
+constexpr uint32_t kAgcResetIntervalMs = 300000U;  // 5 minutes (idle-only)
+constexpr uint32_t kAgcResetDeferMs = 10000U;      // Defer 10 s if mid-RX/TX
 
 volatile bool gDio1Flag = false;
 
@@ -24,6 +27,53 @@ class DiagSx1262 final : public SX1262 {
   uint8_t diagStatus() { return getStatus(); }
   uint16_t diagDeviceErrors() { return getDeviceErrors(); }
   int16_t diagClearIrq() { return clearIrqStatus(); }
+  uint8_t diagReadReg08B5() {
+    uint8_t val = 0;
+    readRegister(0x08B5U, &val, 1);
+    return val;
+  }
+  int16_t diagApplyRxSensitivityPatch(uint8_t& outRegVal) {
+    // Undocumented SX1262 register 0x08B5 bit 0 patch (Semtech/Heltec/Meshtastic #9571):
+    // Improves SX1262 receiver sensitivity by ~2-3 dB.
+    Module* m = getMod();
+    if (m == nullptr) return RADIOLIB_ERR_UNKNOWN;
+    const int16_t st = m->SPIsetRegValue(0x08B5U, 0x01U, 0, 0);
+    outRegVal = diagReadReg08B5();
+    return st;
+  }
+  int16_t diagResetAgc(float freqMhz, int8_t txPowerDbm, bool boostedRxGain, uint8_t& outRegVal) {
+    // Matches official Meshtastic SX126xInterface::resetAGC():
+    // Warm sleep powers down analog frontend to clear stuck AGC gain state.
+    int16_t st = sleep(true);
+    if (st != RADIOLIB_ERR_NONE) return st;
+
+    st = standby(RADIOLIB_SX126X_STANDBY_RC, true);
+    if (st != RADIOLIB_ERR_NONE) return st;
+
+    st = calibrate(RADIOLIB_SX126X_CALIBRATE_ALL);
+    if (st != RADIOLIB_ERR_NONE) return st;
+
+    delay(5);
+    const uint32_t startMs = millis();
+    while (digitalRead(bsp::pins::kRadioBusy) == HIGH) {
+      if ((millis() - startMs) > 50U) {
+        return RADIOLIB_ERR_SPI_CMD_TIMEOUT;
+      }
+      yield();
+    }
+
+    // Calibrate(0x7F) resets image rejection and clears register 0x08B5 bit 0.
+    st = calibrateImage(freqMhz);
+    if (st != RADIOLIB_ERR_NONE) return st;
+
+    setFrequency(freqMhz, true);
+    setDio2AsRfSwitch(true);
+    setCurrentLimit(140.0f);
+    fixPaClamping(true);
+    setOutputPower(txPowerDbm);
+    setRxBoostedGainMode(boostedRxGain);
+    return diagApplyRxSensitivityPatch(outRegVal);
+  }
 };
 
 }  // namespace
@@ -106,9 +156,19 @@ core::Error RadioService::loadConfigFromNvs() {
     savedProfiles_[activeIdx] = config_;
     prefs.putBytes(nvsKeyForProfile(config_.profile), &config_, sizeof(config_));
   }
+  okToMqtt_ = prefs.getBool(kNvsMtOkMqttKey, true);
 
   prefs.end();
   return core::Error::Ok;
+}
+
+void RadioService::setOkToMqtt(bool ok) {
+  okToMqtt_ = ok;
+  Preferences prefs;
+  if (prefs.begin(kNvsNamespace, false)) {
+    prefs.putBool(kNvsMtOkMqttKey, okToMqtt_);
+    prefs.end();
+  }
 }
 
 core::Error RadioService::saveConfigToNvs() const {
@@ -202,7 +262,59 @@ core::Error RadioService::init(bsp::Bsp& bsp) {
   if (cfgErr != core::Error::Ok) {
     return cfgErr;
   }
+  lastAgcResetMs_ = millis();
   return startRxMode();
+}
+
+void RadioService::applyRxSensitivityPatch() {
+  if (radio_ == nullptr || !metrics_.initialized) return;
+  auto* drv = static_cast<DiagSx1262*>(radio_);
+  uint8_t regVal = 0;
+  const int16_t st = drv->diagApplyRxSensitivityPatch(regVal);
+  metrics_.reg08B5 = regVal;
+  metrics_.rxPatchApplied = (st == RADIOLIB_ERR_NONE) && ((regVal & 0x01U) != 0U);
+}
+
+bool RadioService::tryResetAgc(uint32_t nowMs, bool force) {
+  if (!metrics_.initialized || !metrics_.enabled || radio_ == nullptr) return false;
+  if (metrics_.transmitting || gDio1Flag || digitalRead(bsp::pins::kRadioDio1) == HIGH) {
+    if (!force) {
+      lastAgcResetMs_ = nowMs - (kAgcResetIntervalMs - kAgcResetDeferMs);
+    }
+    return false;
+  }
+  const uint32_t irq = radio_->getIrqFlags();
+  constexpr uint32_t kActiveMask = RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED |
+                                   RADIOLIB_SX126X_IRQ_HEADER_VALID |
+                                   RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_TX_DONE;
+  if ((irq & kActiveMask) != 0U) {
+    if (!force) {
+      lastAgcResetMs_ = nowMs - (kAgcResetIntervalMs - kAgcResetDeferMs);
+    }
+    return false;
+  }
+
+  auto* drv = static_cast<DiagSx1262*>(radio_);
+  const float freqMhz = static_cast<float>(config_.freqKhz) / 1000.0f;
+  uint8_t regVal = 0;
+  const int16_t st = drv->diagResetAgc(freqMhz, config_.txPowerDbm, config_.boostedRxGain, regVal);
+  metrics_.lastDriverCode = st;
+  metrics_.reg08B5 = regVal;
+  metrics_.rxPatchApplied = (st == RADIOLIB_ERR_NONE) && ((regVal & 0x01U) != 0U);
+  lastAgcResetMs_ = nowMs;
+  if (st == RADIOLIB_ERR_NONE) {
+    ++metrics_.agcResetCount;
+  }
+  startRxMode();
+  Serial.printf("[RADIO] SX1262 AGC reset #%lu st=%d 0x8B5=0x%02x devErr=0x%04x\n",
+                static_cast<unsigned long>(metrics_.agcResetCount), static_cast<int>(st),
+                static_cast<unsigned>(metrics_.reg08B5),
+                static_cast<unsigned>(drv->diagDeviceErrors()));
+  return st == RADIOLIB_ERR_NONE;
+}
+
+bool RadioService::resetAgcNow() {
+  return tryResetAgc(millis(), true);
 }
 
 core::Error RadioService::configureHardware(const core::RadioConfig& cfg) {
@@ -240,6 +352,9 @@ core::Error RadioService::configureHardware(const core::RadioConfig& cfg) {
   }
   if (st == RADIOLIB_ERR_NONE) {
     st = radio_->setRxBoostedGainMode(cfg.boostedRxGain);
+  }
+  if (st == RADIOLIB_ERR_NONE) {
+    applyRxSensitivityPatch();
   }
 
   metrics_.lastDriverCode = st;
@@ -279,6 +394,7 @@ core::Error RadioService::applyConfig(const core::RadioConfig& cfg, bool saveToN
   if (err != core::Error::Ok) {
     return err;
   }
+  lastAgcResetMs_ = millis();
   if (metrics_.enabled) {
     return startRxMode();
   }
@@ -437,6 +553,7 @@ RadioHardwareDiag RadioService::readHardwareDiag() {
   d.chipMode = static_cast<uint8_t>((d.statusByte >> 4) & 0x07U);
   d.deviceErrors = drv->diagDeviceErrors();
   d.irqFlags = radio_->getIrqFlags();
+  d.reg08B5 = drv->diagReadReg08B5();
   d.rssiInstDbm = radio_->getRSSI(false);
   return d;
 }
@@ -467,6 +584,12 @@ void RadioService::tick(uint32_t nowMs) {
       metrics_.instantRssiDbm = rssi;
       pushRssiSample(rssi);
     }
+  }
+
+  // Periodic SX1262 AGC recalibration when idle (prevents RX desensitization in noisy RF)
+  if (metrics_.listening && !metrics_.transmitting &&
+      (nowMs - lastAgcResetMs_) >= kAgcResetIntervalMs) {
+    tryResetAgc(nowMs, false);
   }
 }
 
