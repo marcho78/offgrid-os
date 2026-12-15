@@ -961,18 +961,33 @@ class DisplaySettingsScreen final : public IScreen {
     kbSlider_.create(kbCard, 0, 100, mgr.bsp().settings().kbBrightnessPct, colors::kPrimary, true,
                      &lily_icon_keyboard, "Keys", onKbChange, this, group);
 
-    createSectionHeader(body, "AUTO-DIM TIMEOUT");
-    static constexpr SegmentedOption kOpts[4] = {{"15s"}, {"30s"}, {"60s"}, {"Never"}};
+    createSectionHeader(body, "SCREEN SLEEP TIMEOUT");
+    static constexpr SegmentedOption kOpts[5] = {{"15s"}, {"30s"}, {"1m"}, {"5m"}, {"Never"}};
     size_t initIdx = 1;
     const uint16_t t = mgr.bsp().settings().displayTimeoutSec;
-    if (t == 15) {
+    if (t == 0) {
+      initIdx = 4;
+    } else if (t <= 20) {
       initIdx = 0;
-    } else if (t == 60) {
+    } else if (t <= 45) {
+      initIdx = 1;
+    } else if (t <= 180) {
       initIdx = 2;
-    } else if (t == 0) {
+    } else {
       initIdx = 3;
     }
-    timeoutSeg_.create(body, kOpts, 4, initIdx, false, onTimeoutSelect, this, group);
+    timeoutSeg_.create(body, kOpts, 5, initIdx, false, onTimeoutSelect, this, group);
+
+    createSectionHeader(body, "DISPLAY POWER");
+    lv_obj_t* pwrCard = createGroupedList(body);
+    ListRowSpec sleepRow{};
+    sleepRow.title = "Screen Off Now";
+    sleepRow.subtitle = "LCD off · LoRa, Wi-Fi & OS stay live";
+    sleepRow.rightKind = RowRightKind::Chevron;
+    sleepRow.showTopDivider = false;
+    sleepRow.onClick = onSleepNow;
+    sleepRow.ctx = this;
+    addListRow(pwrCard, sleepRow, group);
   }
 
   void onHide(ScreenManager& mgr) override {
@@ -1001,10 +1016,17 @@ class DisplaySettingsScreen final : public IScreen {
 
   static void onTimeoutSelect(int32_t idx, void* ctx) {
     auto* self = static_cast<DisplaySettingsScreen*>(ctx);
-    static constexpr uint16_t kSecs[4] = {15, 30, 60, 0};
-    if (idx >= 0 && idx < 4) {
+    static constexpr uint16_t kSecs[5] = {15, 30, 60, 300, 0};
+    if (idx >= 0 && idx < 5) {
       self->mgr_->bsp().settings().displayTimeoutSec = kSecs[idx];
       self->dirty_ = true;
+    }
+  }
+
+  static void onSleepNow(void* ctx) {
+    auto* self = static_cast<DisplaySettingsScreen*>(ctx);
+    if (self != nullptr && self->mgr_ != nullptr) {
+      self->mgr_->sleepDisplay();
     }
   }
 

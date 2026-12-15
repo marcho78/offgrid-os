@@ -144,17 +144,17 @@ void QuickControlsOverlay::create(lv_obj_t* topLayer, ScreenManager& mgr) {
 
   sheet_ = lv_obj_create(backdrop_);
   clearChrome(sheet_);
-  lv_obj_set_size(sheet_, layout::kScreenW, 236);
+  lv_obj_set_size(sheet_, layout::kScreenW, 238);
   lv_obj_set_pos(sheet_, 0, 0);
   lv_obj_set_style_bg_color(sheet_, lv_color_hex(colors::kSheet), 0);
   lv_obj_set_style_bg_opa(sheet_, LV_OPA_COVER, 0);
   lv_obj_set_style_radius(sheet_, 18, 0);
-  lv_obj_set_style_pad_top(sheet_, 6, 0);
+  lv_obj_set_style_pad_top(sheet_, 5, 0);
   lv_obj_set_style_pad_left(sheet_, 10, 0);
   lv_obj_set_style_pad_right(sheet_, 10, 0);
-  lv_obj_set_style_pad_bottom(sheet_, 2, 0);
+  lv_obj_set_style_pad_bottom(sheet_, 3, 0);
   lv_obj_set_flex_flow(sheet_, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_style_pad_row(sheet_, 6, 0);
+  lv_obj_set_style_pad_row(sheet_, 5, 0);
 
   // Header: clock + date | battery + Settings gear
   lv_obj_t* hdr = lv_obj_create(sheet_);
@@ -337,7 +337,7 @@ void QuickControlsOverlay::create(lv_obj_t* topLayer, ScreenManager& mgr) {
   clearChrome(sliderCol);
   lv_obj_set_size(sliderCol, 300, LV_SIZE_CONTENT);
   lv_obj_set_flex_flow(sliderCol, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_style_pad_row(sliderCol, 6, 0);
+  lv_obj_set_style_pad_row(sliderCol, 5, 0);
 
   focusOrder_[6] = brightnessSlider_.create(
       sliderCol, 10, 100, mgr.bsp().settings().displayBrightnessPct, colors::kPrimary, true,
@@ -346,33 +346,67 @@ void QuickControlsOverlay::create(lv_obj_t* topLayer, ScreenManager& mgr) {
       sliderCol, 0, 100, mgr.bsp().settings().volumePct, colors::kPrimary, true, &lily_icon_sound,
       "Volume", onVolumeChange, this, group_);
 
-  // Bottom Drag Handle to close
-  closeHandleBtn_ = lv_button_create(sheet_);
+  // Bottom Footer: 1-tap Sleep Screen + Close pill
+  lv_obj_t* footerRow = lv_obj_create(sheet_);
+  clearChrome(footerRow);
+  lv_obj_set_size(footerRow, 300, 20);
+  lv_obj_set_flex_flow(footerRow, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(footerRow, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+                        LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(footerRow, 6, 0);
+
+  sleepBtn_ = lv_button_create(footerRow);
+  clearChrome(sleepBtn_);
+  lv_obj_set_size(sleepBtn_, 147, 20);
+  lv_obj_set_style_radius(sleepBtn_, 10, 0);
+  lv_obj_set_style_bg_color(sleepBtn_, lv_color_hex(colors::kTile), 0);
+  lv_obj_set_style_bg_opa(sleepBtn_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_color(sleepBtn_, lv_color_hex(colors::kDivider), 0);
+  lv_obj_set_style_border_width(sleepBtn_, 1, 0);
+  lv_obj_set_style_outline_color(sleepBtn_, lv_color_hex(colors::kPrimary), LV_STATE_FOCUS_KEY);
+  lv_obj_set_style_outline_width(sleepBtn_, 2, LV_STATE_FOCUS_KEY);
+  lv_obj_set_style_outline_pad(sleepBtn_, 1, LV_STATE_FOCUS_KEY);
+  lv_obj_add_event_cb(
+      sleepBtn_,
+      [](lv_event_t* e) { onSleepClick(lv_event_get_user_data(e)); },
+      LV_EVENT_CLICKED, this);
+
+  lv_obj_t* sleepLbl = lv_label_create(sleepBtn_);
+  lv_label_set_text(sleepLbl, "Screen Off");
+  lv_obj_set_style_text_font(sleepLbl, Theme::fontLabel10(), 0);
+  lv_obj_set_style_text_color(sleepLbl, lv_color_hex(colors::kTextPrimary), 0);
+  lv_obj_center(sleepLbl);
+  lv_obj_set_event_bubble(sleepLbl, true);
+
+  closeHandleBtn_ = lv_button_create(footerRow);
   clearChrome(closeHandleBtn_);
-  lv_obj_set_size(closeHandleBtn_, 300, 16);
+  lv_obj_set_size(closeHandleBtn_, 147, 20);
+  lv_obj_set_style_radius(closeHandleBtn_, 10, 0);
+  lv_obj_set_style_bg_color(closeHandleBtn_, lv_color_hex(colors::kTile), 0);
+  lv_obj_set_style_bg_opa(closeHandleBtn_, LV_OPA_COVER, 0);
+  lv_obj_set_style_outline_color(closeHandleBtn_, lv_color_hex(colors::kPrimary), LV_STATE_FOCUS_KEY);
+  lv_obj_set_style_outline_width(closeHandleBtn_, 2, LV_STATE_FOCUS_KEY);
+  lv_obj_set_style_outline_pad(closeHandleBtn_, 1, LV_STATE_FOCUS_KEY);
   lv_obj_set_flex_flow(closeHandleBtn_, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(closeHandleBtn_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
                         LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_radius(closeHandleBtn_, 8, LV_STATE_FOCUS_KEY);
-  lv_obj_set_style_bg_color(closeHandleBtn_, lv_color_hex(colors::kFocusBg), LV_STATE_FOCUS_KEY);
-  lv_obj_set_style_bg_opa(closeHandleBtn_, LV_OPA_COVER, LV_STATE_FOCUS_KEY);
   lv_obj_add_event_cb(
       closeHandleBtn_,
       [](lv_event_t* e) { onCloseClick(lv_event_get_user_data(e)); },
       LV_EVENT_CLICKED, this);
 
-  lv_obj_t* bar = lv_obj_create(closeHandleBtn_);
-  clearChrome(bar);
-  lv_obj_set_size(bar, 34, 4);
-  lv_obj_set_style_radius(bar, 2, 0);
-  lv_obj_set_style_bg_color(bar, lv_color_hex(colors::kControlBorder), 0);
-  lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
-  lv_obj_set_event_bubble(bar, true);
+  lv_obj_t* closeLbl = lv_label_create(closeHandleBtn_);
+  lv_label_set_text(closeLbl, "Close");
+  lv_obj_set_style_text_font(closeLbl, Theme::fontLabel10(), 0);
+  lv_obj_set_style_text_color(closeLbl, lv_color_hex(colors::kTextSecondary), 0);
+  lv_obj_set_event_bubble(closeLbl, true);
 
-  focusOrder_[8] = closeHandleBtn_;
-  focusOrder_[9] = settingsBtn_;
-  focusOrder_[10] = netBtn_;
-  focusOrder_[11] = agentBtn_;
+  focusOrder_[8] = sleepBtn_;
+  focusOrder_[9] = closeHandleBtn_;
+  focusOrder_[10] = settingsBtn_;
+  focusOrder_[11] = netBtn_;
+  focusOrder_[12] = agentBtn_;
+  lv_group_add_obj(group_, sleepBtn_);
   lv_group_add_obj(group_, closeHandleBtn_);
   lv_group_add_obj(group_, settingsBtn_);
   lv_group_add_obj(group_, netBtn_);
@@ -528,7 +562,7 @@ void QuickControlsOverlay::toggleByIndex(size_t idx) {
 
 int32_t QuickControlsOverlay::currentFocusIdx() const {
   lv_obj_t* focused = lv_group_get_focused(group_);
-  for (int32_t i = 0; i < 12; ++i) {
+  for (int32_t i = 0; i < 13; ++i) {
     if (focusOrder_[i] == focused) {
       return i;
     }
@@ -537,7 +571,7 @@ int32_t QuickControlsOverlay::currentFocusIdx() const {
 }
 
 void QuickControlsOverlay::focusByIndex(int32_t idx) {
-  if (idx < 0 || idx >= 12 || focusOrder_[idx] == nullptr) {
+  if (idx < 0 || idx >= 13 || focusOrder_[idx] == nullptr) {
     return;
   }
   lv_group_focus_obj(focusOrder_[idx]);
@@ -578,7 +612,7 @@ bool QuickControlsOverlay::handleTrackball(core::TrackballAction action, uint8_t
       return true;
     }
     if (action == core::TrackballAction::Up) {
-      focusByIndex(cur >= 2 ? (cur - 2) : (cur == 0 ? 10 : 9));
+      focusByIndex(cur >= 2 ? (cur - 2) : (cur == 0 ? 11 : 10));
       return true;
     }
     if (action == core::TrackballAction::Down) {
@@ -589,52 +623,69 @@ bool QuickControlsOverlay::handleTrackball(core::TrackballAction action, uint8_t
       toggleByIndex(static_cast<size_t>(cur));
       return true;
     }
-  } else if (cur == 8) {  // Close drag handle
+  } else if (cur == 8) {  // Screen Off pill
     if (action == core::TrackballAction::Up) {
       focusByIndex(7);
+      return true;
+    }
+    if (action == core::TrackballAction::Right) {
+      focusByIndex(9);
+      return true;
+    }
+    if (action == core::TrackballAction::Click) {
+      onSleepClick(this);
+      return true;
+    }
+  } else if (cur == 9) {  // Close pill
+    if (action == core::TrackballAction::Up) {
+      focusByIndex(7);
+      return true;
+    }
+    if (action == core::TrackballAction::Left) {
+      focusByIndex(8);
       return true;
     }
     if (action == core::TrackballAction::Down || action == core::TrackballAction::Click) {
       mgr_->closeQuickControls();
       return true;
     }
-  } else if (cur == 9) {  // Settings gear
+  } else if (cur == 10) {  // Settings gear
     if (action == core::TrackballAction::Down) {
       focusByIndex(1);
       return true;
     }
     if (action == core::TrackballAction::Left) {
-      focusByIndex(11);
+      focusByIndex(12);
       return true;
     }
     if (action == core::TrackballAction::Click) {
       onSettingsClick(this);
       return true;
     }
-  } else if (cur == 10) {  // Network Switcher pill
+  } else if (cur == 11) {  // Network Switcher pill
     if (action == core::TrackballAction::Down) {
       focusByIndex(0);
       return true;
     }
     if (action == core::TrackballAction::Right) {
-      focusByIndex(11);
+      focusByIndex(12);
       return true;
     }
     if (action == core::TrackballAction::Click) {
       onNetSwitchClick(this);
       return true;
     }
-  } else if (cur == 11) {  // Agent Mode pill
+  } else if (cur == 12) {  // Agent Mode pill
     if (action == core::TrackballAction::Down) {
       focusByIndex(1);
       return true;
     }
     if (action == core::TrackballAction::Left) {
-      focusByIndex(10);
+      focusByIndex(11);
       return true;
     }
     if (action == core::TrackballAction::Right) {
-      focusByIndex(9);
+      focusByIndex(10);
       return true;
     }
     if (action == core::TrackballAction::Click) {
@@ -661,6 +712,10 @@ bool QuickControlsOverlay::handleKey(uint8_t ascii) {
   }
   if (ascii == 'a' || ascii == 'A') {
     onAgentToggleClick(this);
+    return true;
+  }
+  if (ascii == 's' || ascii == 'S') {
+    onSleepClick(this);
     return true;
   }
   return false;
@@ -701,6 +756,14 @@ void QuickControlsOverlay::onAgentToggleClick(void* ctx) {
   }
   self->syncFromState();
   self->mgr_->refreshStatusBar();
+}
+
+void QuickControlsOverlay::onSleepClick(void* ctx) {
+  auto* self = static_cast<QuickControlsOverlay*>(ctx);
+  if (self != nullptr && self->mgr_ != nullptr) {
+    self->mgr_->closeQuickControls();
+    self->mgr_->sleepDisplay();
+  }
 }
 
 void QuickControlsOverlay::onCloseClick(void* ctx) {
@@ -1115,6 +1178,7 @@ void ShortcutSheetOverlay::create(lv_obj_t* topLayer, ScreenManager& mgr) {
       {"↵", "Enter", "Open or send"},
       {nullptr, "Type on Home", "Universal search"},
       {"C", "T / P", "Compose · test TX · GPS"},
+      {"S", "Quick Ctrl", "Screen off (OS stays on)"},
       {"?", "Help", "Toggle this sheet"},
       {nullptr, "Touch", "Tap · pull status bar"},
   };

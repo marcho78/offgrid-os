@@ -142,8 +142,8 @@ BspDiagReport Bsp::init() {
   power_.enablePeripherals(true);
   power_.initBatteryAdc();
   for (int i = 0; i < 5; ++i) {
-    report.battery = power_.readBattery();
-    delay(5);
+    report.battery = power_.readBattery(/*forceSample=*/true);
+    delay(10);
   }
 
   // 2. Shared SPI & I2C buses

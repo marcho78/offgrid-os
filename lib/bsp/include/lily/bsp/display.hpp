@@ -25,6 +25,10 @@ class Display {
   void setBrightness(uint8_t pct);
   uint8_t brightness() const { return brightnessPct_; }
 
+  // Put ST7789 LCD + PWM backlight into low-power sleep while keeping OS & radios live.
+  void setSleep(bool sleeping, bool restoreBacklight = true);
+  bool isSleeping() const { return sleeping_; }
+
   void setRotation(uint8_t rot);
 
   core::Error fillScreen(uint32_t rgb888);
@@ -47,6 +51,7 @@ class Display {
   TDeckPanelDevice lcd_{};
   SpiBus* spi_ = nullptr;
   uint8_t brightnessPct_ = 70;
+  bool sleeping_ = false;
   bool initialized_ = false;
 };
 

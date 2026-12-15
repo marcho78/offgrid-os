@@ -215,8 +215,12 @@ class BacklightTimer {
     if (!hasActivity_) {
       return false;
     }
+    const int32_t elapsed = static_cast<int32_t>(nowMs - lastActivityMs_);
+    if (elapsed < 0) {
+      return true;
+    }
     const uint32_t timeoutMs = static_cast<uint32_t>(timeoutSec_) * 1000U;
-    return (nowMs - lastActivityMs_) < timeoutMs;
+    return static_cast<uint32_t>(elapsed) < timeoutMs;
   }
 
  private:

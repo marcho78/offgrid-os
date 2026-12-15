@@ -616,6 +616,9 @@ void WebConsoleServer::handleStatus() {
             static_cast<unsigned long>(lfsFreeKb),
             cachedStorage_.sdMounted ? "true" : "false",
             static_cast<unsigned long>(sdFreeMb));
+  const bool dispSleeping =
+      (hooks_.lvgl != nullptr) ? hooks_.lvgl->isDisplaySleeping() : bsp_->display().isSleeping();
+  j.appendf(",\"screenSleeping\":%s", dispSleeping ? "true" : "false");
   j.appendf(",\"battery\":{\"pct\":%u,\"volts\":%.2f,\"charging\":%s}",
             static_cast<unsigned>(bat.percent), static_cast<double>(bat.millivolts) / 1000.0,
             bat.chargingGuess ? "true" : "false");
@@ -1457,7 +1460,22 @@ void WebConsoleServer::handleSystemAction() {
     return;
   }
   if (std::strcmp(act, "replayBoot") == 0) {
+    if (hooks_.lvgl != nullptr) hooks_.lvgl->wakeDisplay();
     if (hooks_.onReplayBoot != nullptr) hooks_.onReplayBoot(hooks_.ctx);
+    sendOkJson();
+  } else if (std::strcmp(act, "sleepScreen") == 0) {
+    if (hooks_.lvgl != nullptr) {
+      hooks_.lvgl->sleepDisplay();
+    } else if (bsp_ != nullptr) {
+      bsp_->display().setSleep(true);
+    }
+    sendOkJson();
+  } else if (std::strcmp(act, "wakeScreen") == 0) {
+    if (hooks_.lvgl != nullptr) {
+      hooks_.lvgl->wakeDisplay();
+    } else if (bsp_ != nullptr) {
+      bsp_->display().setSleep(false);
+    }
     sendOkJson();
   } else if (std::strcmp(act, "reboot") == 0) {
     pendingReboot_ = true;

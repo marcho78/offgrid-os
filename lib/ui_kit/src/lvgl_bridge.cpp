@@ -52,6 +52,11 @@ core::Error LvglBridge::init(bsp::Bsp& bsp) {
   lv_indev_set_read_cb(keypadIndev_, keypadReadCb);
 
   lastTickMs_ = millis();
+  lastDisplayTimeoutSec_ = bsp_->settings().displayTimeoutSec;
+  displayTimer_.setTimeoutSec(lastDisplayTimeoutSec_);
+  displayTimer_.onActivity(lastTickMs_);
+  screenSleeping_ = false;
+  sleepChangedAtMs_ = lastTickMs_;
   initialized_ = true;
   return core::Error::Ok;
 }
@@ -149,6 +154,7 @@ bool LvglBridge::setMirrorCaptureEnabled(bool enabled) {
 
 void LvglBridge::injectRemoteTouch(int16_t x, int16_t y, bool pressed, uint32_t nowMs) {
   if (!initialized_) return;
+  displayTimer_.onActivity(nowMs);
   if (x < 0) x = 0;
   if (x >= bsp::pins::kDisplayWidth) x = bsp::pins::kDisplayWidth - 1;
   if (y < 0) y = 0;
@@ -188,18 +194,66 @@ void LvglBridge::injectRemoteTap(int16_t x, int16_t y, uint32_t nowMs) {
 
 void LvglBridge::injectRemoteKey(uint8_t ascii, uint32_t nowMs) {
   if (!initialized_ || ascii == 0) return;
+  displayTimer_.onActivity(nowMs);
   dispatchRawKey(ascii, nowMs);
 }
 
 void LvglBridge::injectRemoteTrackball(core::TrackballAction action, uint8_t steps) {
   if (!initialized_) return;
+  displayTimer_.onActivity(millis());
   dispatchTrackballAction(action, steps > 0 ? steps : 1);
 }
 
 void LvglBridge::injectStatusBarPullDown() {
+  displayTimer_.onActivity(millis());
   if (interceptor_ != nullptr) {
     interceptor_->onStatusBarPullDown();
   }
+}
+
+void LvglBridge::noteUserActivity(uint32_t nowMs) {
+  displayTimer_.onActivity(nowMs != 0 ? nowMs : millis());
+}
+
+void LvglBridge::sleepDisplay(uint32_t nowMs) {
+  if (!initialized_ || bsp_ == nullptr || screenSleeping_) {
+    return;
+  }
+  const uint32_t ts = (nowMs != 0) ? nowMs : millis();
+  screenSleeping_ = true;
+  sleepChangedAtMs_ = ts;
+  kqHead_ = 0;
+  kqTail_ = 0;
+  kqCount_ = 0;
+  sendReleaseNext_ = false;
+  touchTrackingPull_ = false;
+  pullFired_ = false;
+  bsp_->keyboard().setForceOff(true, ts);
+  bsp_->display().setSleep(true);
+  Serial.println("[DISP] Display sleep ON (OS & radios running)");
+}
+
+void LvglBridge::wakeDisplay(uint32_t nowMs) {
+  const uint32_t ts = (nowMs != 0) ? nowMs : millis();
+  displayTimer_.onActivity(ts);
+  if (!initialized_ || bsp_ == nullptr || !screenSleeping_) {
+    return;
+  }
+  screenSleeping_ = false;
+  sleepChangedAtMs_ = ts;
+  bsp_->display().setSleep(false, /*restoreBacklight=*/false);
+  if (lv_screen_active() != nullptr) {
+    lv_obj_invalidate(lv_screen_active());
+  }
+  if (lv_layer_top() != nullptr) {
+    lv_obj_invalidate(lv_layer_top());
+  }
+  if (display_ != nullptr) {
+    lv_refr_now(display_);
+  }
+  bsp_->display().setBrightness(bsp_->settings().displayBrightnessPct);
+  bsp_->keyboard().setForceOff(false, ts);
+  Serial.println("[DISP] Display awake");
 }
 
 void LvglBridge::handleTouchPullGesture(const bsp::TouchPoint& pt, bool prevPressed) {
@@ -399,20 +453,49 @@ void LvglBridge::tick(uint32_t nowMs) {
     lastTickMs_ = nowMs;
   }
 
+  // 0. Sync configured auto-sleep timeout dynamically (reset idle window on change)
+  const uint16_t cfgTimeout = bsp_->settings().displayTimeoutSec;
+  if (cfgTimeout != lastDisplayTimeoutSec_) {
+    lastDisplayTimeoutSec_ = cfgTimeout;
+    displayTimer_.setTimeoutSec(cfgTimeout);
+    displayTimer_.onActivity(nowMs);
+  }
+
+  constexpr int32_t kSleepDebounceMs = 350;
+  const auto sleepDebounceElapsed = [&]() -> bool {
+    return static_cast<int32_t>(nowMs - sleepChangedAtMs_) >= kSleepDebounceMs;
+  };
+
   // 1. Poll GT911 Touch + manage remote virtual touch timeout/release
   const auto touchRes = bsp_->touch().poll();
   if (touchRes.ok()) {
     const auto pt = touchRes.value;
+    const bool newlyPressed = pt.pressed && !lastTouch_.pressed;
     if (pt.pressed) {
       // Physical touch immediately overrides any active remote pointer
       remoteTouchActive_ = false;
       remotePendingRelease_ = false;
       remoteTapReleaseAtMs_ = 0;
     }
-    if (!remoteTouchActive_) {
-      handleTouchPullGesture(pt, lastTouch_.pressed);
+    if (screenSleeping_) {
+      if (pt.pressed) {
+        suppressTouchUntilRelease_ = true;
+        if (newlyPressed && sleepDebounceElapsed()) {
+          wakeDisplay(nowMs);
+        }
+      } else {
+        suppressTouchUntilRelease_ = false;
+      }
+      lastTouch_ = pt;
+    } else {
+      if (pt.pressed) {
+        displayTimer_.onActivity(nowMs);
+      }
+      if (!remoteTouchActive_) {
+        handleTouchPullGesture(pt, lastTouch_.pressed);
+      }
+      lastTouch_ = pt;
     }
-    lastTouch_ = pt;
   }
 
   if (remoteTouchActive_ && remoteTouch_.pressed) {
@@ -434,20 +517,39 @@ void LvglBridge::tick(uint32_t nowMs) {
     }
   }
 
-  // 2. Poll Trackball
+  // 2. Poll Trackball (wakes sleeping display and consumes the wake gesture)
   const auto tb = bsp_->trackball().poll(nowMs);
   if (tb.hasEvent) {
-    dispatchTrackballAction(tb.action, tb.steps);
+    if (screenSleeping_) {
+      if (sleepDebounceElapsed()) {
+        wakeDisplay(nowMs);
+      }
+    } else {
+      displayTimer_.onActivity(nowMs);
+      dispatchTrackballAction(tb.action, tb.steps);
+    }
   }
 
-  // 3. Poll ESP32-C3 Keyboard
+  // 3. Poll ESP32-C3 Keyboard (wakes sleeping display and consumes the wake key)
   const auto kbRes = bsp_->keyboard().pollChar(nowMs);
   if (kbRes.ok() && kbRes.value != 0) {
-    dispatchRawKey(kbRes.value, nowMs);
+    if (screenSleeping_) {
+      if (sleepDebounceElapsed()) {
+        wakeDisplay(nowMs);
+      }
+    } else {
+      displayTimer_.onActivity(nowMs);
+      dispatchRawKey(kbRes.value, nowMs);
+    }
   }
   bsp_->keyboard().updateBacklightTimer(nowMs);
 
-  // 4. Pump LVGL rendering & timers
+  // 4. Auto-sleep display after inactivity timeout (paused while Web Console Mirror streams)
+  if (!screenSleeping_ && !mirrorEnabled_ && !displayTimer_.isActive(nowMs)) {
+    sleepDisplay(nowMs);
+  }
+
+  // 5. Pump LVGL rendering & timers
   lv_timer_handler();
 }
 

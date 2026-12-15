@@ -111,6 +111,7 @@ void test_backlight_timer_respects_timeout_and_never_mode() {
   timer.setTimeoutSec(15);
   timer.onActivity(1000);
   TEST_ASSERT_TRUE(timer.isActive(1000));
+  TEST_ASSERT_TRUE(timer.isActive(985));   // Activity later in same loop tick must not underflow
   TEST_ASSERT_TRUE(timer.isActive(15999));
   TEST_ASSERT_FALSE(timer.isActive(16000));
 

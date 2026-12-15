@@ -19,25 +19,50 @@ void BoardPower::initBatteryAdc() {
   if (adcInitialized_) {
     return;
   }
+  pinMode(pins::kBatAdc, ANALOG);
   analogReadResolution(12);
   analogSetAttenuation(ADC_11db);
+  analogSetPinAttenuation(pins::kBatAdc, ADC_11db);
   adcInitialized_ = true;
 }
 
-BatteryStatus BoardPower::readBattery() {
+uint16_t BoardPower::sampleHardwareMillivolts() {
+  // T-Deck Plus uses a high-impedance 2:1 voltage divider (100k/100k) on GPIO 4.
+  // Take 1 dummy read to pre-charge the ADC S&H capacitor, then 16 spaced readings
+  // (~1 ms total) and compute a trimmed mean to reject RF/switching spikes.
+  (void)analogReadMilliVolts(pins::kBatAdc);
+  delayMicroseconds(60);
+
+  uint16_t rawSamples[16]{};
+  for (size_t i = 0; i < 16; ++i) {
+    rawSamples[i] = static_cast<uint16_t>(analogReadMilliVolts(pins::kBatAdc));
+    if (i + 1 < 16) {
+      delayMicroseconds(60);
+    }
+  }
+  const uint16_t dividerMv = core::trimmedMean16(rawSamples);
+  return static_cast<uint16_t>(dividerMv * 2U);
+}
+
+BatteryStatus BoardPower::readBattery(bool forceSample) {
   if (!adcInitialized_) {
     initBatteryAdc();
   }
-  // T-Deck Plus uses a 2:1 voltage divider (100k/100k) on GPIO 4
-  const uint32_t rawMv = analogReadMilliVolts(pins::kBatAdc);
-  const uint16_t batMv = static_cast<uint16_t>(rawMv * 2U);
-  const uint16_t filteredMv = filter_.push(batMv);
+  const uint32_t nowMs = millis();
+  constexpr uint32_t kMinSampleIntervalMs = 2000U;
+  if (!forceSample && hasSample_ && (nowMs - lastSampleMs_) < kMinSampleIntervalMs) {
+    return lastStatus_;
+  }
 
-  BatteryStatus status{};
-  status.millivolts = filteredMv;
-  status.percent = core::batteryPercentFromMillivolts(filteredMv);
-  status.chargingGuess = core::isLikelyCharging(filteredMv);
-  return status;
+  const uint16_t batMv = sampleHardwareMillivolts();
+  const auto est = estimator_.update(batMv);
+
+  lastStatus_.millivolts = est.millivolts;
+  lastStatus_.percent = est.percent;
+  lastStatus_.chargingGuess = est.charging;
+  lastSampleMs_ = nowMs;
+  hasSample_ = true;
+  return lastStatus_;
 }
 
 }  // namespace lily::bsp

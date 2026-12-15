@@ -15,13 +15,20 @@ class BoardPower {
  public:
   void enablePeripherals(bool on);
   void initBatteryAdc();
-  BatteryStatus readBattery();
+  // Returns filtered & rate-limited battery status (samples hardware at most once every 2s
+  // unless forceSample is true, preventing Wi-Fi/BLE/HTTP callers from hammering the ADC).
+  BatteryStatus readBattery(bool forceSample = false);
   bool peripheralsEnabled() const { return peripheralsOn_; }
 
  private:
+  uint16_t sampleHardwareMillivolts();
+
   bool peripheralsOn_ = false;
   bool adcInitialized_ = false;
-  core::MedianFilter<uint16_t, 5> filter_{};
+  bool hasSample_ = false;
+  uint32_t lastSampleMs_ = 0;
+  BatteryStatus lastStatus_{};
+  core::BatteryEstimator estimator_{};
 };
 
 }  // namespace lily::bsp

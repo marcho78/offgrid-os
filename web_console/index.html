@@ -555,6 +555,10 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
         <div class="sec-label">Quick Actions</div>
         <div class="group">
           <div class="row">
+            <div class="row-info"><div class="row-title">Screen Power</div><div class="row-sub" id="ovScreenSub">Awake · LCD &amp; radios running</div></div>
+            <button class="btn btn-sm" id="ovScreenBtn" onclick="toggleScreenSleep()">Screen Off</button>
+          </div>
+          <div class="row">
             <div class="row-info"><div class="row-title">Audio Test Tone</div><div class="row-sub">Verify MAX98357A speaker output</div></div>
             <button class="btn btn-sm" onclick="postAudio({testTone:true})">Play Tone</button>
           </div>
@@ -1097,6 +1101,10 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
               <option value="0">Never</option><option value="15">15 sec</option><option value="30">30 sec</option>
               <option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option><option value="600">10 min</option>
             </select>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Screen Power</div><div class="row-sub" id="setScreenSub">Turn off LCD while LoRa, Wi-Fi &amp; OS stay live</div></div>
+            <button class="btn btn-sm" id="setScreenBtn" onclick="toggleScreenSleep()">Screen Off</button>
           </div>
         </div>
 
@@ -2162,7 +2170,12 @@ function render(s){
     <div>Web Console: <strong class="mono">http://${esc(c.web.hostname)}.local/</strong></div>
     <div>MicroSD: <strong>${d.sdReady?d.sdFreeMb+' MB free':'Not mounted'}</strong> · LittleFS <strong>${d.littlefsFreeKb} KB</strong></div>
     <div>Uptime: <strong class="num">${Math.floor(d.uptimeSec/3600)}h ${Math.floor((d.uptimeSec%3600)/60)}m ${d.uptimeSec%60}s</strong></div>
-    <div>Audio: <strong>${a.silent?'Silent':a.volumePct+'%'}</strong> · Display <strong>${st.displayBrightnessPct}%</strong></div>`;
+    <div>Audio: <strong>${a.silent?'Silent':a.volumePct+'%'}</strong> · Display <strong>${d.screenSleeping?'Sleeping':st.displayBrightnessPct+'%'}</strong></div>`;
+  const slp=!!d.screenSleeping;
+  if($('ovScreenBtn'))$('ovScreenBtn').textContent=slp?'Wake Screen':'Screen Off';
+  if($('ovScreenSub'))$('ovScreenSub').textContent=slp?'Sleeping · LoRa, Wi-Fi & OS running':'Awake · LCD & radios running';
+  if($('setScreenBtn'))$('setScreenBtn').textContent=slp?'Wake Screen':'Screen Off';
+  if($('setScreenSub'))$('setScreenSub').textContent=slp?'LCD off · LoRa, Wi-Fi & OS stay live':'Turn off LCD while LoRa, Wi-Fi & OS stay live';
 
   // Radio form (only overwrite when not editing)
   if(!radioDirty)syncRadioFormFromState(r);
@@ -2798,9 +2811,15 @@ async function loadPackets(){
   }catch(_){}
 }
 async function sysAction(action){
-  try{await api('/api/v1/system/action',{action});toast(action==='reboot'?'Rebooting T-Deck...':'Action triggered','ok');}
+  try{
+    await api('/api/v1/system/action',{action});
+    const msg=action==='reboot'?'Rebooting T-Deck...':(action==='sleepScreen'?'Screen off (OS & radios running)':(action==='wakeScreen'?'Screen awake':'Action triggered'));
+    toast(msg,'ok');
+    if(action!=='reboot')pollStatus();
+  }
   catch(e){toast(e.message,'err');}
 }
+function toggleScreenSleep(){sysAction((S&&S.device&&S.device.screenSleeping)?'wakeScreen':'sleepScreen');}
 function confirmReboot(){if(confirm('Reboot Off Grid OS now?'))sysAction('reboot');}
 
 // ============================================================================

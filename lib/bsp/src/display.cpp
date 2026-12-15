@@ -99,10 +99,37 @@ core::Error Display::init(SpiBus& spiBus, uint8_t initialBrightnessPct) {
 
 void Display::setBrightness(uint8_t pct) {
   brightnessPct_ = pct > 100 ? 100 : pct;
-  if (!initialized_) {
+  if (!initialized_ || sleeping_) {
     return;
   }
   lcd_.setBrightness(perceptualPwm(brightnessPct_));
+}
+
+void Display::setSleep(bool sleeping, bool restoreBacklight) {
+  if (!initialized_ || spi_ == nullptr || sleeping == sleeping_) {
+    return;
+  }
+  if (sleeping) {
+    lcd_.setBrightness(0);
+    {
+      SpiGuard guard(*spi_, 200);
+      if (guard.acquired()) {
+        lcd_.sleep();
+      }
+    }
+    sleeping_ = true;
+  } else {
+    {
+      SpiGuard guard(*spi_, 200);
+      if (guard.acquired()) {
+        lcd_.wakeup();
+      }
+    }
+    sleeping_ = false;
+    if (restoreBacklight) {
+      lcd_.setBrightness(perceptualPwm(brightnessPct_));
+    }
+  }
 }
 
 void Display::setRotation(uint8_t rot) {
@@ -118,6 +145,9 @@ void Display::setRotation(uint8_t rot) {
 core::Error Display::fillScreen(uint32_t rgb888) {
   if (!initialized_ || spi_ == nullptr) {
     return core::Error::NotInitialized;
+  }
+  if (sleeping_) {
+    return core::Error::Ok;
   }
   SpiGuard guard(*spi_, 200);
   if (!guard.acquired()) {
@@ -137,6 +167,9 @@ core::Error Display::flushRect(int32_t x,
                                bool swapBytes) {
   if (!initialized_ || spi_ == nullptr) {
     return core::Error::NotInitialized;
+  }
+  if (sleeping_) {
+    return core::Error::Ok;
   }
   if (rgb565Pixels == nullptr || w <= 0 || h <= 0) {
     return core::Error::InvalidArg;

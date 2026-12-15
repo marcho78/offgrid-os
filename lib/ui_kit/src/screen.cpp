@@ -359,6 +359,22 @@ void ScreenManager::closeAllOverlays() {
   closeShortcuts();
 }
 
+void ScreenManager::sleepDisplay() {
+  if (bridge_ != nullptr) {
+    bridge_->sleepDisplay();
+  }
+}
+
+void ScreenManager::wakeDisplay() {
+  if (bridge_ != nullptr) {
+    bridge_->wakeDisplay();
+  }
+}
+
+bool ScreenManager::isDisplaySleeping() const {
+  return bridge_ != nullptr && bridge_->isDisplaySleeping();
+}
+
 void ScreenManager::showToast(const char* text, ToastTone tone, uint32_t durationMs) {
   toast_.show(text, tone, durationMs);
 }

@@ -62,7 +62,7 @@ core::Result<uint8_t> Keyboard::pollChar(uint32_t nowMs) {
   }
   if (ch != 0) {
     timer_.onActivity(nowMs);
-    if (!backlightOn_ && targetBrightnessPct_ > 0) {
+    if (!forceOff_ && !backlightOn_ && targetBrightnessPct_ > 0) {
       applyHardwareBacklight(targetBrightnessPct_);
       backlightOn_ = true;
     }
@@ -76,6 +76,10 @@ core::Error Keyboard::setBacklight(uint8_t pct) {
     return core::Error::NotInitialized;
   }
   timer_.onActivity(millis());
+  if (forceOff_) {
+    backlightOn_ = false;
+    return core::Error::Ok;
+  }
   const core::Error err = applyHardwareBacklight(targetBrightnessPct_);
   if (err == core::Error::Ok) {
     backlightOn_ = targetBrightnessPct_ > 0;
@@ -87,8 +91,33 @@ void Keyboard::setBacklightTimeout(uint16_t timeoutSec) {
   timer_.setTimeoutSec(timeoutSec);
 }
 
+void Keyboard::setForceOff(bool off, uint32_t nowMs) {
+  if (!initialized_) {
+    forceOff_ = off;
+    return;
+  }
+  if (off == forceOff_) {
+    return;
+  }
+  forceOff_ = off;
+  if (off) {
+    if (backlightOn_) {
+      if (applyHardwareBacklight(0) == core::Error::Ok) {
+        backlightOn_ = false;
+      }
+    }
+  } else {
+    timer_.onActivity(nowMs != 0 ? nowMs : millis());
+    if (targetBrightnessPct_ > 0 && !backlightOn_) {
+      if (applyHardwareBacklight(targetBrightnessPct_) == core::Error::Ok) {
+        backlightOn_ = true;
+      }
+    }
+  }
+}
+
 void Keyboard::updateBacklightTimer(uint32_t nowMs) {
-  if (!initialized_ || targetBrightnessPct_ == 0) {
+  if (!initialized_ || targetBrightnessPct_ == 0 || forceOff_) {
     return;
   }
   const bool shouldBeOn = timer_.isActive(nowMs);

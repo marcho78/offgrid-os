@@ -138,6 +138,10 @@ class ScreenManager : public IInputInterceptor {
   bool isShortcutsOpen() const;
   void closeAllOverlays();
 
+  void sleepDisplay();
+  void wakeDisplay();
+  bool isDisplaySleeping() const;
+
   void showToast(const char* text, ToastTone tone = ToastTone::Info, uint32_t durationMs = 2400);
   void setTransientLivePill(LivePillMode mode, const char* text, uint32_t durationMs = 3500);
   void clearTransientLivePill();

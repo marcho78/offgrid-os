@@ -40,6 +40,12 @@ class LvglBridge {
   void injectRemoteTrackball(core::TrackballAction action, uint8_t steps = 1);
   void injectStatusBarPullDown();
 
+  // Display sleep (LCD + backlight off while CPU, LoRa, Wi-Fi, BLE, MQTT & Agent keep running)
+  void sleepDisplay(uint32_t nowMs = 0);
+  void wakeDisplay(uint32_t nowMs = 0);
+  void noteUserActivity(uint32_t nowMs = 0);
+  bool isDisplaySleeping() const { return screenSleeping_; }
+
   void tick(uint32_t nowMs);
 
  private:
@@ -93,6 +99,12 @@ class LvglBridge {
   bsp::TouchPoint remoteTouch_{};
   uint32_t remoteTouchAtMs_ = 0;
   uint32_t remoteTapReleaseAtMs_ = 0;
+
+  // Display auto-sleep state
+  core::BacklightTimer displayTimer_{};
+  uint16_t lastDisplayTimeoutSec_ = 30;
+  uint32_t sleepChangedAtMs_ = 0;
+  bool screenSleeping_ = false;
 
   bool initialized_ = false;
 };
