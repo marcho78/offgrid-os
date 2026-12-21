@@ -4,7 +4,21 @@
 #include <cstddef>
 #include <cstdint>
 #include <esp_ota_ops.h>
+#if !defined(LILYOS_HEADLESS)
 #include "lily/audio/audio_service.hpp"
+#include "lily/gps/gps_service.hpp"
+#include "lily/ui/lvgl_bridge.hpp"
+#else
+namespace lily::audio {
+class AudioService;
+}
+namespace lily::gps {
+class GpsService;
+}
+namespace lily::ui {
+class LvglBridge;
+}
+#endif
 #include "lily/bsp/bsp.hpp"
 #include "lily/conn/agent_service.hpp"
 #include "lily/conn/ble_service.hpp"
@@ -14,11 +28,9 @@
 #include "lily/core/crypto_primitives.hpp"
 #include "lily/core/result.hpp"
 #include "lily/core/web_console_types.hpp"
-#include "lily/gps/gps_service.hpp"
 #include "lily/mesh/mesh_service.hpp"
 #include "lily/mesh/secure_note_service.hpp"
 #include "lily/radio/radio_service.hpp"
-#include "lily/ui/lvgl_bridge.hpp"
 
 namespace lily::conn {
 
@@ -52,12 +64,25 @@ class WebConsoleServer {
   core::Error init(bsp::Bsp& bsp,
                    radio::RadioService& radio,
                    mesh::MeshService& mesh,
+                   gps::GpsService* gps,
+                   audio::AudioService* audio,
+                   WifiService& wifi,
+                   BleService& ble,
+                   CompanionBridge& companion,
+                   const WebConsoleHooks& hooks);
+#if !defined(LILYOS_HEADLESS)
+  core::Error init(bsp::Bsp& bsp,
+                   radio::RadioService& radio,
+                   mesh::MeshService& mesh,
                    gps::GpsService& gps,
                    audio::AudioService& audio,
                    WifiService& wifi,
                    BleService& ble,
                    CompanionBridge& companion,
-                   const WebConsoleHooks& hooks);
+                   const WebConsoleHooks& hooks) {
+    return init(bsp, radio, mesh, &gps, &audio, wifi, ble, companion, hooks);
+  }
+#endif
 
   void tick(uint32_t nowMs);
 
@@ -199,7 +224,17 @@ class WebConsoleServer {
   uint32_t lastStorageStatMs_ = 0;
 
   // Cached SD map tile style discovery (rescanned lazily every 30s or on demand)
+#if defined(LILYOS_COMPACT_RAM)
+  static constexpr size_t kMaxMapStyles = 2;
+  static constexpr size_t kOtaSdBufCap = 64;
+  static constexpr size_t kSecTextBufCap = 2048;
+  static constexpr size_t kJsonBufCap = 16384;
+#else
   static constexpr size_t kMaxMapStyles = 8;
+  static constexpr size_t kOtaSdBufCap = 4096;
+  static constexpr size_t kSecTextBufCap = 3200;
+  static constexpr size_t kJsonBufCap = 49152;
+#endif
   MapStyleEntry mapStyles_[kMaxMapStyles]{};
   size_t mapStyleCount_ = 0;
   uint32_t lastMapScanMs_ = 0;
@@ -229,12 +264,11 @@ class WebConsoleServer {
   char otaShaHex_[65]{};
   char otaExpectedSha_[65]{};
   char otaErr_[96]{};
-  uint8_t otaSdBuf_[4096]{};
+  uint8_t otaSdBuf_[kOtaSdBufCap]{};
 
-  // Large JSON serialization, secure note & Agent Mode scratch buffers in PSRAM
-  // (zero loopTask stack usage)
-  char secTextBuf_[3200]{};
-  char jsonBuf_[49152]{};
+  // Large JSON serialization, secure note & Agent Mode scratch buffers
+  char secTextBuf_[kSecTextBufCap]{};
+  char jsonBuf_[kJsonBufCap]{};
   core::agent::AgentConfig agentCfgScratch_{};
   AgentRuntimeSnapshot agentSnapScratch_{};
   AgentTestStatus agentTestScratch_{};

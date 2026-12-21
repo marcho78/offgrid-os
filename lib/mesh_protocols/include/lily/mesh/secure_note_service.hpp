@@ -118,8 +118,13 @@ using SecureNoteCallback = void (*)(const SecureVaultEntry& entry, void* ctx);
 
 class SecureNoteService {
  public:
+#if defined(LILYOS_COMPACT_RAM)
+  static constexpr size_t kMaxNotes = 4;
+  static constexpr size_t kMaxReassembly = 2;
+#else
   static constexpr size_t kMaxNotes = 16;
   static constexpr size_t kMaxReassembly = 4;
+#endif
 
   core::Error init(bsp::Bsp& bsp, radio::RadioService& radio, MeshService& mesh);
   void tick(uint32_t nowMs);

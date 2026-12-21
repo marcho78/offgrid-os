@@ -517,10 +517,13 @@ uint32_t AgentService::rewriteSdLogFiltered(uint32_t minUnixSec, const char* exc
       }
     }
     if (kept != logCount_) {
-      // Compact kept entries in chronological order inside log_ via temporary PSRAM buffer
+      // Compact kept entries in chronological order via temporary heap buffer (PSRAM preferred)
+      const size_t needBytes = kept > 0 ? kept * sizeof(AgentLogEntry) : sizeof(AgentLogEntry);
       auto* tmp = static_cast<AgentLogEntry*>(
-          heap_caps_malloc(kept > 0 ? kept * sizeof(AgentLogEntry) : sizeof(AgentLogEntry),
-                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+          heap_caps_malloc(needBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+      if (tmp == nullptr) {
+        tmp = static_cast<AgentLogEntry*>(heap_caps_malloc(needBytes, MALLOC_CAP_8BIT));
+      }
       if (tmp != nullptr) {
         for (size_t i = 0; i < kept; ++i) tmp[i] = log_[keepIdx[i]];
         for (size_t i = 0; i < kept; ++i) log_[i] = tmp[i];

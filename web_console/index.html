@@ -558,11 +558,11 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <div class="row-info"><div class="row-title">Screen Power</div><div class="row-sub" id="ovScreenSub">Awake · LCD &amp; radios running</div></div>
             <button class="btn btn-sm" id="ovScreenBtn" onclick="toggleScreenSleep()">Screen Off</button>
           </div>
-          <div class="row">
+          <div class="row" id="ovRowAudio">
             <div class="row-info"><div class="row-title">Audio Test Tone</div><div class="row-sub">Verify MAX98357A speaker output</div></div>
             <button class="btn btn-sm" onclick="postAudio({testTone:true})">Play Tone</button>
           </div>
-          <div class="row">
+          <div class="row" id="ovRowGps">
             <div class="row-info"><div class="row-title">Broadcast GPS Position</div><div class="row-sub">Send current coordinates to active mesh</div></div>
             <button class="btn btn-sm" onclick="postGps({broadcastNow:true})">Send Fix</button>
           </div>
@@ -1108,8 +1108,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           </div>
         </div>
 
-        <div class="sec-label">Keyboard &amp; Trackball</div>
-        <div class="group">
+        <div class="sec-label" id="secKbLbl">Keyboard &amp; Trackball</div>
+        <div class="group" id="secKbGrp">
           <div class="row row-col">
             <div class="row-col-top">
               <div class="row-info"><div class="row-title">Keyboard Backlight</div></div>
@@ -1162,8 +1162,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           </div>
         </div>
 
-        <div class="sec-label">Audio &amp; Alerts</div>
-        <div class="group">
+        <div class="sec-label" id="secAudioLbl">Audio &amp; Alerts</div>
+        <div class="group" id="secAudioGrp">
           <div class="row row-col">
             <div class="row-col-top">
               <div class="row-info"><div class="row-title">Speaker Volume</div></div>
@@ -1205,8 +1205,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           </div>
         </div>
 
-        <div class="sec-label">GPS / GNSS &amp; Clock</div>
-        <div class="group">
+        <div class="sec-label" id="secGpsLbl">GPS / GNSS &amp; Clock</div>
+        <div class="group" id="secGpsGrp">
           <div class="row">
             <div class="row-info"><div class="row-title">GNSS Receiver</div><div class="row-sub" id="gpsChipSub">MIA-M10Q</div></div>
             <label class="switch"><input type="checkbox" id="gpsEn" onchange="postGps({enabled:this.checked})"><span class="slider"></span></label>
@@ -2118,7 +2118,22 @@ function render(s){
   $('topBatChip').textContent=d.battery.pct+'%'+(d.battery.charging?' ⚡':'');
   $('lockBtn').style.display=c.web.pinEnabled?'inline-flex':'none';
   if($('aboutOsTitle'))$('aboutOsTitle').textContent=`${d.brand||'Off Grid OS'} v${d.version||'0.8.1'}`;
+  if($('aboutOsSub'))$('aboutOsSub').textContent=`Built by ${d.author||'Devsec AI'} · ${d.boardName||'LILYGO T-Deck Plus'} (${d.boardId||'tdeck_plus'})`;
   if($('aboutSlotTag'))$('aboutSlotTag').textContent=(d.otaSlot||'app0')+(d.otaPending?' · Verify':'');
+
+  // Hide board-specific tabs/sections on headless/OLED boards (e.g. Heltec V3)
+  const cap=d.capabilities||{touchUi:true,mirror:true,audio:true,gps:true,sdCard:true,keyboard:true,lua:true};
+  document.querySelectorAll('[data-tab="mirror"]').forEach(el=>el.style.display=cap.mirror?'':'none');
+  document.querySelectorAll('[data-tab="studio"]').forEach(el=>el.style.display=cap.lua?'':'none');
+  document.querySelectorAll('[data-tab="map"]').forEach(el=>el.style.display=(cap.gps||cap.sdCard)?'':'none');
+  if($('ovRowAudio'))$('ovRowAudio').style.display=cap.audio?'':'none';
+  if($('ovRowGps'))$('ovRowGps').style.display=cap.gps?'':'none';
+  if($('secKbLbl'))$('secKbLbl').style.display=cap.keyboard?'':'none';
+  if($('secKbGrp'))$('secKbGrp').style.display=cap.keyboard?'':'none';
+  if($('secAudioLbl'))$('secAudioLbl').style.display=cap.audio?'':'none';
+  if($('secAudioGrp'))$('secAudioGrp').style.display=cap.audio?'':'none';
+  if($('secGpsLbl'))$('secGpsLbl').style.display=cap.gps?'':'none';
+  if($('secGpsGrp'))$('secGpsGrp').style.display=cap.gps?'':'none';
 
   // Topbar 1-tap switcher
   $('topMcBtn').classList.toggle('active',r.profile===1);

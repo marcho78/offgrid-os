@@ -1,3 +1,4 @@
+#if !defined(LILYOS_HEADLESS)
 #include "lily/radio/radio_screens.hpp"
 
 #include <cmath>
@@ -997,3 +998,4 @@ void registerRadioScreens(ui::ScreenManager& mgr, RadioService& radio) {
 }
 
 }  // namespace lily::radio
+#endif

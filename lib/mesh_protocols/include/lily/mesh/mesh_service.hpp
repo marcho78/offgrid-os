@@ -54,11 +54,19 @@ struct MeshtasticSlotSpec {
 
 class MeshService {
  public:
+#if defined(LILYOS_COMPACT_RAM)
+  static constexpr size_t kMaxChannels = 12;
+  static constexpr size_t kMaxPeers = 24;
+  static constexpr size_t kMaxMessages = 32;
+  static constexpr size_t kMaxHeardHints = 8;
+  static constexpr size_t kDedupCap = 64;
+#else
   static constexpr size_t kMaxChannels = 24;
   static constexpr size_t kMaxPeers = 64;
   static constexpr size_t kMaxMessages = 96;
   static constexpr size_t kMaxHeardHints = 12;
   static constexpr size_t kDedupCap = 128;
+#endif
 
   core::Error init(bsp::Bsp& bsp, radio::RadioService& radio);
   void tick(uint32_t nowMs);

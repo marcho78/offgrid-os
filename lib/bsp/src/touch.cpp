@@ -1,3 +1,4 @@
+#if !defined(LILYOS_TARGET_HELTEC_V3)
 #include "lily/bsp/touch.hpp"
 
 #include <Arduino.h>
@@ -149,3 +150,4 @@ core::Result<TouchPoint> Touch::poll() {
 }
 
 }  // namespace lily::bsp
+#endif

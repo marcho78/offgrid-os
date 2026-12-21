@@ -34,14 +34,14 @@ void bytesToHex(const uint8_t* src, size_t len, char* dst, size_t dstCap) {
 core::Error CompanionBridge::init(bsp::Bsp& bsp,
                                   radio::RadioService& radio,
                                   mesh::MeshService& mesh,
-                                  gps::GpsService& gps,
+                                  gps::GpsService* gps,
                                   WifiService& wifi,
                                   BleService& ble) {
   if (initialized_) return core::Error::Ok;
   bsp_ = &bsp;
   radio_ = &radio;
   mesh_ = &mesh;
-  gps_ = &gps;
+  gps_ = gps;
   wifi_ = &wifi;
   ble_ = &ble;
   esp_fill_random(mtSessionPasskey_, sizeof(mtSessionPasskey_));
@@ -378,10 +378,12 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
       const auto& rc = radio_->config();
       int32_t latE6 = 0;
       int32_t lonE6 = 0;
+#if !defined(LILYOS_HEADLESS)
       if (gps_ != nullptr && gps_->snapshot().hasFix) {
         latE6 = gps_->snapshot().latE7 / 10;
         lonE6 = gps_->snapshot().lonE7 / 10;
       }
+#endif
       const size_t n = mc::encodeSelfInfo(
           1, static_cast<uint8_t>(rc.txPowerDbm > 0 ? rc.txPowerDbm : 22), 22,
           mesh_->identity().ed25519Pub, latE6, lonE6, rc.freqKhz, rc.bwHz, rc.sf, rc.crDenom,
@@ -1281,18 +1283,33 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
       size_t n = mt::encodeFromRadioMyInfo(nextMtSeq(), id.meshtasticNodeId, 1, txScratch_,
                                            sizeof(txScratch_),
                                            static_cast<uint32_t>(1U + mtPeerCount), id.x25519Pub,
-                                           "t-deck");
+#if defined(LILYOS_TARGET_HELTEC_V3)
+                                           "heltec-v3"
+#else
+                                           "t-deck"
+#endif
+      );
       sendMeshtasticFromRadio(txScratch_, n, viaTcp);
 
       // 2. Own NodeInfo
       char shortName[5]{};
       mesh_->formatShortName(shortName);
-      const bool selfPos = (gps_ != nullptr && gps_->snapshot().hasFix);
+      bool selfPos = false;
+      int32_t selfLatE7 = 0;
+      int32_t selfLonE7 = 0;
+      int32_t selfAltM = 0;
+#if !defined(LILYOS_HEADLESS)
+      if (gps_ != nullptr && gps_->snapshot().hasFix) {
+        selfPos = true;
+        selfLatE7 = gps_->snapshot().latE7;
+        selfLonE7 = gps_->snapshot().lonE7;
+        selfAltM = static_cast<int32_t>(std::lround(gps_->snapshot().altitudeM));
+      }
+#endif
       n = mt::encodeFromRadioNodeInfo(
           nextMtSeq(), id.meshtasticNodeId, bsp_->settings().nodeName, shortName, id.x25519Pub,
-          selfPos, selfPos ? gps_->snapshot().latE7 : 0, selfPos ? gps_->snapshot().lonE7 : 0,
-          selfPos ? static_cast<int32_t>(std::lround(gps_->snapshot().altitudeM)) : 0, 0.0f,
-          currentEpochSec(), 0, txScratch_, sizeof(txScratch_));
+          selfPos, selfLatE7, selfLonE7, selfAltM, 0.0f, currentEpochSec(), 0, txScratch_,
+          sizeof(txScratch_));
       sendMeshtasticFromRadio(txScratch_, n, viaTcp);
 
       // 3. DeviceMetadata (T_DECK=50 on field 9, hasPKC on field 11)

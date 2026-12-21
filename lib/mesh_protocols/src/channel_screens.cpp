@@ -1,3 +1,4 @@
+#if !defined(LILYOS_HEADLESS)
 #include "lily/mesh/mesh_screens.hpp"
 
 #include <cmath>
@@ -677,3 +678,4 @@ void registerMeshScreens(ui::ScreenManager& mgr, MeshService& mesh, radio::Radio
 }
 
 }  // namespace lily::mesh
+#endif

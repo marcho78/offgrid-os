@@ -4,9 +4,74 @@
 
 namespace lily::bsp::pins {
 
+#if defined(LILYOS_TARGET_HELTEC_V3)
+
+// Heltec WiFi LoRa 32 V3 / V3.2 (ESP32-S3FN8, 8 MB Flash, 0 MB PSRAM)
+// Power & Battery
+inline constexpr int8_t kPowerOn = 36;        // Vext_Ctrl (ACTIVE LOW = ON for OLED & 3.3V ext)
+inline constexpr bool kPowerOnActiveLow = true;
+inline constexpr int8_t kBatAdc = 1;          // VBAT 390k/100k resistive divider (x4.90)
+inline constexpr int8_t kBatAdcCtrl = 37;     // MOSFET gate enabling VBAT divider (auto-detected V3.1/V3.2)
+inline constexpr int8_t kUserLed = 35;        // On-board white status LED (active HIGH)
+inline constexpr int8_t kUserBtn = 0;         // PRG / BOOT tactile button (active LOW)
+
+// Dedicated SPI Bus (Semtech SX1262 LoRa)
+inline constexpr int8_t kSpiSck = 9;
+inline constexpr int8_t kSpiMosi = 10;
+inline constexpr int8_t kSpiMiso = 11;
+
+// Display (SSD1306 128x64 I2C OLED; no SPI TFT)
+inline constexpr int8_t kTftCs = -1;
+inline constexpr int8_t kTftDc = -1;
+inline constexpr int8_t kTftBl = -1;
+inline constexpr int8_t kOledRst = 21;
+inline constexpr uint8_t kI2cAddrOled = 0x3C;
+inline constexpr uint16_t kDisplayWidth = 128;
+inline constexpr uint16_t kDisplayHeight = 64;
+
+// I2C Bus (SSD1306 OLED)
+inline constexpr int8_t kI2cSda = 17;
+inline constexpr int8_t kI2cScl = 18;
+inline constexpr uint8_t kI2cAddrKeyboard = 0x00;
+inline constexpr uint8_t kI2cAddrTouchPrimary = 0x00;
+inline constexpr uint8_t kI2cAddrTouchAlt = 0x00;
+inline constexpr uint8_t kI2cAddrEs7210 = 0x00;
+
+// Unused T-Deck peripherals
+inline constexpr int8_t kTouchInt = -1;
+inline constexpr int8_t kTrackballUp = -1;
+inline constexpr int8_t kTrackballDown = -1;
+inline constexpr int8_t kTrackballLeft = -1;
+inline constexpr int8_t kTrackballRight = -1;
+inline constexpr int8_t kTrackballClick = 0;
+
+// LoRa (Semtech SX1262)
+inline constexpr int8_t kRadioCs = 8;
+inline constexpr int8_t kRadioRst = 12;
+inline constexpr int8_t kRadioBusy = 13;
+inline constexpr int8_t kRadioDio1 = 14;
+
+// MicroSD / GPS / Audio absent on Heltec V3
+inline constexpr int8_t kSdCs = -1;
+inline constexpr int8_t kGpsTx = -1;
+inline constexpr int8_t kGpsRx = -1;
+inline constexpr int8_t kI2sWs = -1;
+inline constexpr int8_t kI2sBck = -1;
+inline constexpr int8_t kI2sDout = -1;
+inline constexpr int8_t kMicMclk = -1;
+inline constexpr int8_t kMicLrck = -1;
+inline constexpr int8_t kMicSck = -1;
+inline constexpr int8_t kMicDin = -1;
+
+#else  // LILYGO T-Deck Plus
+
 // Power & Battery
 inline constexpr int8_t kPowerOn = 10;   // Must be HIGH for peripheral rail on battery
+inline constexpr bool kPowerOnActiveLow = false;
 inline constexpr int8_t kBatAdc = 4;     // 2:1 resistive divider VBAT ADC
+inline constexpr int8_t kBatAdcCtrl = -1;
+inline constexpr int8_t kUserLed = -1;
+inline constexpr int8_t kUserBtn = 0;
 
 // Shared SPI Bus (ST7789 Display + SX1262 LoRa + MicroSD)
 inline constexpr int8_t kSpiSck = 40;
@@ -61,5 +126,7 @@ inline constexpr int8_t kMicMclk = 48;
 inline constexpr int8_t kMicLrck = 21;
 inline constexpr int8_t kMicSck = 47;
 inline constexpr int8_t kMicDin = 14;
+
+#endif
 
 }  // namespace lily::bsp::pins

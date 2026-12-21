@@ -9,7 +9,13 @@
 #include "lily/core/companion_protocol.hpp"
 #include "lily/core/mesh_types.hpp"
 #include "lily/core/result.hpp"
+#if !defined(LILYOS_HEADLESS)
 #include "lily/gps/gps_service.hpp"
+#else
+namespace lily::gps {
+class GpsService;
+}
+#endif
 #include "lily/mesh/mesh_service.hpp"
 #include "lily/radio/radio_service.hpp"
 
@@ -23,14 +29,28 @@ namespace lily::conn {
 // Designed to be allocated in PSRAM via placement new so internal DRAM cost is zero.
 class CompanionBridge {
  public:
+#if defined(LILYOS_COMPACT_RAM)
+  static constexpr size_t kMcMsgQueueCap = 8;
+#else
   static constexpr size_t kMcMsgQueueCap = 16;
+#endif
 
+  core::Error init(bsp::Bsp& bsp,
+                   radio::RadioService& radio,
+                   mesh::MeshService& mesh,
+                   gps::GpsService* gps,
+                   WifiService& wifi,
+                   BleService& ble);
+#if !defined(LILYOS_HEADLESS)
   core::Error init(bsp::Bsp& bsp,
                    radio::RadioService& radio,
                    mesh::MeshService& mesh,
                    gps::GpsService& gps,
                    WifiService& wifi,
-                   BleService& ble);
+                   BleService& ble) {
+    return init(bsp, radio, mesh, &gps, wifi, ble);
+  }
+#endif
 
   void tick(uint32_t nowMs);
 

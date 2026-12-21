@@ -1,3 +1,4 @@
+#if !defined(LILYOS_HEADLESS)
 #include "lily/conn/conn_screens.hpp"
 
 #include <Arduino.h>
@@ -1791,3 +1792,4 @@ void registerFilesAndNotesScreens(ui::ScreenManager& mgr,
 }
 
 }  // namespace lily::conn
+#endif

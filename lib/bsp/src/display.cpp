@@ -1,3 +1,4 @@
+#if !defined(LILYOS_TARGET_HELTEC_V3)
 #include "lily/bsp/display.hpp"
 
 #include <Arduino.h>
@@ -186,3 +187,4 @@ core::Error Display::flushRect(int32_t x,
 }
 
 }  // namespace lily::bsp
+#endif

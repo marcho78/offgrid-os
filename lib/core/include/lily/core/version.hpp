@@ -8,10 +8,33 @@ namespace lily::core {
 inline constexpr const char* kOsName = "Off Grid OS";
 inline constexpr const char* kOsAuthor = "Devsec AI";
 inline constexpr const char* kOsHandle = "@devsec_ai";
-inline constexpr const char* kOsVersion = "0.13.2";
-inline constexpr const char* kOsTitleVersion = "Off Grid OS 0.13.2";
+inline constexpr const char* kOsVersion = "0.14.0";
+inline constexpr const char* kOsTitleVersion = "Off Grid OS 0.14.0";
 inline constexpr const char* kOsBuildDate = __DATE__;
 inline constexpr const char* kOsBuildTime = __TIME__;
+
+// Target board identity & hardware capabilities (also used for Web Console UI & OTA guard)
+#if defined(LILYOS_TARGET_HELTEC_V3)
+inline constexpr const char* kBoardId = "heltec_v3";
+inline constexpr const char* kBoardName = "Heltec WiFi LoRa 32 V3";
+inline constexpr bool kHasTouchUi = false;
+inline constexpr bool kHasMirror = false;
+inline constexpr bool kHasAudio = false;
+inline constexpr bool kHasGps = false;
+inline constexpr bool kHasSdCard = false;
+inline constexpr bool kHasKeyboard = false;
+inline constexpr bool kHasLua = false;
+#else
+inline constexpr const char* kBoardId = "tdeck_plus";
+inline constexpr const char* kBoardName = "LILYGO T-Deck Plus";
+inline constexpr bool kHasTouchUi = true;
+inline constexpr bool kHasMirror = true;
+inline constexpr bool kHasAudio = true;
+inline constexpr bool kHasGps = true;
+inline constexpr bool kHasSdCard = true;
+inline constexpr bool kHasKeyboard = true;
+inline constexpr bool kHasLua = true;
+#endif
 
 // Companion / LoRa protocol compatibility targets advertised to mobile apps
 // Audited against: Meshtastic v2.7.26 (stable) & MeshCore v1.19.0 (companion proto v10)

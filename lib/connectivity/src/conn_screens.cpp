@@ -1,3 +1,4 @@
+#if !defined(LILYOS_HEADLESS)
 #include "lily/conn/conn_screens.hpp"
 
 #include <Arduino.h>
@@ -1415,3 +1416,4 @@ void registerConnectivityScreens(ui::ScreenManager& mgr,
 }
 
 }  // namespace lily::conn
+#endif

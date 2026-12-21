@@ -2,17 +2,42 @@
 
 #include <cstdint>
 #include "lily/bsp/bus.hpp"
-#include "lily/bsp/display.hpp"
-#include "lily/bsp/keyboard.hpp"
 #include "lily/bsp/power.hpp"
 #include "lily/bsp/settings_nvs.hpp"
 #include "lily/bsp/storage.hpp"
-#include "lily/bsp/touch.hpp"
-#include "lily/bsp/trackball.hpp"
 #include "lily/core/event_bus.hpp"
 #include "lily/core/settings_model.hpp"
+#if defined(LILYOS_TARGET_HELTEC_V3)
+#include "lily/bsp/oled_display.hpp"
+#else
+#include "lily/bsp/display.hpp"
+#include "lily/bsp/keyboard.hpp"
+#include "lily/bsp/touch.hpp"
+#include "lily/bsp/trackball.hpp"
+#endif
 
 namespace lily::bsp {
+
+#if defined(LILYOS_TARGET_HELTEC_V3)
+using Display = HeltecOled;
+
+class Keyboard {
+ public:
+  core::Error setBacklight(uint8_t) { return core::Error::Ok; }
+  void setBacklightTimeout(uint16_t) {}
+  void setForceOff(bool, uint32_t = 0) {}
+  void updateBacklightTimer(uint32_t) {}
+  uint8_t configuredBacklightPct() const { return 0; }
+  bool backlightActive() const { return false; }
+  bool isInitialized() const { return false; }
+};
+
+class Trackball {
+ public:
+  void configure(uint8_t, bool, uint16_t) {}
+  bool isInitialized() const { return false; }
+};
+#endif
 
 struct Sx1262ProbeResult {
   bool responsive = false;
@@ -49,7 +74,9 @@ class Bsp {
   SpiBus& spi() { return spi_; }
   I2cBus& i2c() { return i2c_; }
   Display& display() { return display_; }
+#if !defined(LILYOS_TARGET_HELTEC_V3)
   Touch& touch() { return touch_; }
+#endif
   Keyboard& keyboard() { return keyboard_; }
   Trackball& trackball() { return trackball_; }
   Storage& storage() { return storage_; }
@@ -65,7 +92,9 @@ class Bsp {
   SpiBus spi_{};
   I2cBus i2c_{};
   Display display_{};
+#if !defined(LILYOS_TARGET_HELTEC_V3)
   Touch touch_{};
+#endif
   Keyboard keyboard_{};
   Trackball trackball_{};
   Storage storage_{};

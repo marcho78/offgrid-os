@@ -1,3 +1,4 @@
+#if !defined(LILYOS_TARGET_HELTEC_V3)
 #include "lily/bsp/keyboard.hpp"
 
 #include <Arduino.h>
@@ -145,3 +146,4 @@ core::Error Keyboard::applyHardwareBacklight(uint8_t pct) {
 }
 
 }  // namespace lily::bsp
+#endif

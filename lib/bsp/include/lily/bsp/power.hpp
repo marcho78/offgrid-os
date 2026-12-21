@@ -25,6 +25,7 @@ class BoardPower {
 
   bool peripheralsOn_ = false;
   bool adcInitialized_ = false;
+  bool adcCtrlActiveHigh_ = true;  // Auto-detected on Heltec V3.1 (LOW) vs V3.2 (HIGH)
   bool hasSample_ = false;
   uint32_t lastSampleMs_ = 0;
   BatteryStatus lastStatus_{};

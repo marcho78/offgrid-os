@@ -111,10 +111,21 @@ using AgentTzProvider = int16_t (*)(void* ctx);
 // conversation log, Catch-Up AI summarizer, and paced Core 1 LoRa TX.
 class AgentService {
  public:
+#if defined(LILYOS_COMPACT_RAM)
+  static constexpr size_t kLogCap = 8;
+  static constexpr size_t kPeerGuardCap = 8;
+  static constexpr size_t kReqBufCap = 3072;
+  static constexpr size_t kRespBufCap = 4096;
+  static constexpr size_t kSummaryTranscriptCap = 2048;
+  static constexpr size_t kWorkerSummaryCap = 1024;
+#else
   static constexpr size_t kLogCap = 64;
   static constexpr size_t kPeerGuardCap = 16;
   static constexpr size_t kReqBufCap = 12288;
   static constexpr size_t kRespBufCap = 12288;
+  static constexpr size_t kSummaryTranscriptCap = 8192;
+  static constexpr size_t kWorkerSummaryCap = 2048;
+#endif
   static constexpr const char* kSdLogPath = "/logs/agent_history.jsonl";
   static constexpr const char* kSdArchivePath = "/logs/agent_history.prev.jsonl";
 
@@ -335,8 +346,8 @@ class AgentService {
   core::agent::ReplySplit splitScratch_{};
   char reqBuf_[kReqBufCap]{};
   char respBuf_[kRespBufCap]{};
-  char summaryTranscript_[8192]{};
-  char workerSummaryText_[2048]{};
+  char summaryTranscript_[kSummaryTranscriptCap]{};
+  char workerSummaryText_[kWorkerSummaryCap]{};
   mutable char sdLineBuf_[768]{};
   size_t respLen_ = 0;
 };

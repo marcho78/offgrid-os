@@ -1,3 +1,4 @@
+#if !defined(LILYOS_HEADLESS)
 #include "lily/conn/map_download_service.hpp"
 
 #include <Arduino.h>
@@ -725,3 +726,4 @@ void MapDownloadService::runClearStyleJob() {
 }
 
 }  // namespace lily::conn
+#endif

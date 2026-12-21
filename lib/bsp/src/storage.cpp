@@ -25,6 +25,10 @@ core::Error Storage::init(SpiBus& spiBus) {
 }
 
 core::Error Storage::mountSd(bool formatIfNoFat) {
+  if (pins::kSdCs < 0) {
+    sdMounted_ = false;
+    return core::Error::NoMedia;
+  }
   if (spi_ == nullptr || !spi_->isInitialized()) {
     return core::Error::NotInitialized;
   }

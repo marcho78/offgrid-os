@@ -1,3 +1,4 @@
+#if !defined(LILYOS_HEADLESS)
 #include "lily/mesh/mesh_screens.hpp"
 
 #include <cmath>
@@ -751,3 +752,4 @@ ui::IScreen* createMessagesScreen(MeshService& mesh, radio::RadioService& radio)
 }  // namespace detail
 
 }  // namespace lily::mesh
+#endif

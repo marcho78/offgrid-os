@@ -1,3 +1,4 @@
+#if !defined(LILYOS_TARGET_HELTEC_V3)
 #include "lily/bsp/usb_sd_transfer.hpp"
 
 #include <Arduino.h>
@@ -259,3 +260,4 @@ void UsbSdTransfer::handleCommand() {
 }
 
 }  // namespace lily::bsp
+#endif

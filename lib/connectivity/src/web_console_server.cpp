@@ -77,13 +77,26 @@ void bytesToHex(const uint8_t* src, size_t len, char* dst, size_t dstCap) {
   dst[w] = '\0';
 }
 
+void* allocWorkBuf(size_t bytes) {
+  if (bytes == 0) bytes = 1;
+  void* p = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (p == nullptr) p = heap_caps_malloc(bytes, MALLOC_CAP_8BIT);
+  return p;
+}
+
+void* callocWorkBuf(size_t count, size_t elemSize) {
+  void* p = heap_caps_calloc(count, elemSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (p == nullptr) p = heap_caps_calloc(count, elemSize, MALLOC_CAP_8BIT);
+  return p;
+}
+
 }  // namespace
 
 core::Error WebConsoleServer::init(bsp::Bsp& bsp,
                                    radio::RadioService& radio,
                                    mesh::MeshService& mesh,
-                                   gps::GpsService& gps,
-                                   audio::AudioService& audio,
+                                   gps::GpsService* gps,
+                                   audio::AudioService* audio,
                                    WifiService& wifi,
                                    BleService& ble,
                                    CompanionBridge& companion,
@@ -92,8 +105,8 @@ core::Error WebConsoleServer::init(bsp::Bsp& bsp,
   bsp_ = &bsp;
   radio_ = &radio;
   mesh_ = &mesh;
-  gps_ = &gps;
-  audio_ = &audio;
+  gps_ = gps;
+  audio_ = audio;
   wifi_ = &wifi;
   ble_ = &ble;
   companion_ = &companion;
@@ -188,9 +201,11 @@ core::Error WebConsoleServer::setMirrorEnabled(bool enabled) {
 
 void WebConsoleServer::releaseMirrorResources() {
   mirrorSessionActive_ = false;
+#if !defined(LILYOS_HEADLESS)
   if (hooks_.lvgl != nullptr) {
     hooks_.lvgl->setMirrorCaptureEnabled(false);
   }
+#endif
   if (mirrorEncBuf_ != nullptr) {
     heap_caps_free(mirrorEncBuf_);
     mirrorEncBuf_ = nullptr;
@@ -558,9 +573,6 @@ void WebConsoleServer::handleStatus() {
   const auto bat = bsp_->power().readBattery();
   const auto& rc = radio_->config();
   const auto& rm = radio_->metrics();
-  const auto& gc = gps_->config();
-  const auto& gs = gps_->snapshot();
-  const auto& ac = audio_->config();
   const auto& id = mesh_->identity();
 
   const uint32_t freeIntKb =
@@ -604,6 +616,16 @@ void WebConsoleServer::handleStatus() {
   j.appendQuoted(core::kOsName);
   j.append(",\"author\":");
   j.appendQuoted(core::kOsAuthor);
+  j.append(",\"boardId\":");
+  j.appendQuoted(core::kBoardId);
+  j.append(",\"boardName\":");
+  j.appendQuoted(core::kBoardName);
+  j.appendf(",\"capabilities\":{\"touchUi\":%s,\"mirror\":%s,\"audio\":%s,\"gps\":%s,"
+            "\"sdCard\":%s,\"keyboard\":%s,\"lua\":%s}",
+            core::kHasTouchUi ? "true" : "false", core::kHasMirror ? "true" : "false",
+            core::kHasAudio ? "true" : "false", core::kHasGps ? "true" : "false",
+            core::kHasSdCard ? "true" : "false", core::kHasKeyboard ? "true" : "false",
+            core::kHasLua ? "true" : "false");
   j.append(",\"otaSlot\":");
   j.appendQuoted(runPart ? runPart->label : "app0");
   j.appendf(",\"otaPending\":%s,\"nodeName\":",
@@ -616,8 +638,12 @@ void WebConsoleServer::handleStatus() {
             static_cast<unsigned long>(lfsFreeKb),
             cachedStorage_.sdMounted ? "true" : "false",
             static_cast<unsigned long>(sdFreeMb));
+#if !defined(LILYOS_HEADLESS)
   const bool dispSleeping =
       (hooks_.lvgl != nullptr) ? hooks_.lvgl->isDisplaySleeping() : bsp_->display().isSleeping();
+#else
+  const bool dispSleeping = bsp_->display().isSleeping();
+#endif
   j.appendf(",\"screenSleeping\":%s", dispSleeping ? "true" : "false");
   j.appendf(",\"battery\":{\"pct\":%u,\"volts\":%.2f,\"charging\":%s}",
             static_cast<unsigned>(bat.percent), static_cast<double>(bat.millivolts) / 1000.0,
@@ -682,35 +708,59 @@ void WebConsoleServer::handleStatus() {
             static_cast<unsigned>(mesh_->activeProtocol()));
 
   j.append("\"gps\":{");
-  j.appendf("\"detected\":%s,\"enabled\":%s,\"chip\":", gps_->isDetected() ? "true" : "false",
-            gc.enabled ? "true" : "false");
-  j.appendQuoted(gps_->chipName());
-  j.appendf(",\"hasFix\":%s,\"fixMode\":%u,\"lat\":%.6f,\"lon\":%.6f,\"altM\":%.1f,"
-            "\"satsUsed\":%u,\"satsInView\":%u,\"config\":{\"enabled\":%s,"
-            "\"constellationMask\":%u,\"powerMode\":%u,\"updateRateSec\":%u,"
-            "\"broadcastPosition\":%s,\"broadcastIntervalMin\":%u,\"preciseLocation\":%s,"
-            "\"coordFormat\":%u,\"imperialUnits\":%s,\"syncClockFromGps\":%s,"
-            "\"tzOffsetMinutes\":%d}},",
-            gs.hasFix ? "true" : "false", static_cast<unsigned>(gs.fixMode),
-            static_cast<double>(gs.latE7) / 1e7, static_cast<double>(gs.lonE7) / 1e7,
-            static_cast<double>(gs.altitudeM), static_cast<unsigned>(gs.satsUsed),
-            static_cast<unsigned>(gs.satCount), gc.enabled ? "true" : "false",
-            static_cast<unsigned>(gc.constellationMask), static_cast<unsigned>(gc.powerMode),
-            static_cast<unsigned>(gc.updateRateSec), gc.broadcastPosition ? "true" : "false",
-            static_cast<unsigned>(gc.broadcastIntervalMin), gc.preciseLocation ? "true" : "false",
-            static_cast<unsigned>(gc.coordFormat), gc.imperialUnits ? "true" : "false",
-            gc.syncClockFromGps ? "true" : "false", static_cast<int>(gc.tzOffsetMinutes));
+#if !defined(LILYOS_HEADLESS)
+  if (gps_ != nullptr) {
+    const auto& gc = gps_->config();
+    const auto& gs = gps_->snapshot();
+    j.appendf("\"detected\":%s,\"enabled\":%s,\"chip\":", gps_->isDetected() ? "true" : "false",
+              gc.enabled ? "true" : "false");
+    j.appendQuoted(gps_->chipName());
+    j.appendf(",\"hasFix\":%s,\"fixMode\":%u,\"lat\":%.6f,\"lon\":%.6f,\"altM\":%.1f,"
+              "\"satsUsed\":%u,\"satsInView\":%u,\"config\":{\"enabled\":%s,"
+              "\"constellationMask\":%u,\"powerMode\":%u,\"updateRateSec\":%u,"
+              "\"broadcastPosition\":%s,\"broadcastIntervalMin\":%u,\"preciseLocation\":%s,"
+              "\"coordFormat\":%u,\"imperialUnits\":%s,\"syncClockFromGps\":%s,"
+              "\"tzOffsetMinutes\":%d}},",
+              gs.hasFix ? "true" : "false", static_cast<unsigned>(gs.fixMode),
+              static_cast<double>(gs.latE7) / 1e7, static_cast<double>(gs.lonE7) / 1e7,
+              static_cast<double>(gs.altitudeM), static_cast<unsigned>(gs.satsUsed),
+              static_cast<unsigned>(gs.satCount), gc.enabled ? "true" : "false",
+              static_cast<unsigned>(gc.constellationMask), static_cast<unsigned>(gc.powerMode),
+              static_cast<unsigned>(gc.updateRateSec), gc.broadcastPosition ? "true" : "false",
+              static_cast<unsigned>(gc.broadcastIntervalMin), gc.preciseLocation ? "true" : "false",
+              static_cast<unsigned>(gc.coordFormat), gc.imperialUnits ? "true" : "false",
+              gc.syncClockFromGps ? "true" : "false", static_cast<int>(gc.tzOffsetMinutes));
+  } else
+#endif
+  {
+    j.append("\"detected\":false,\"enabled\":false,\"chip\":\"None\",\"hasFix\":false,"
+             "\"fixMode\":0,\"lat\":0,\"lon\":0,\"altM\":0,\"satsUsed\":0,\"satsInView\":0,"
+             "\"config\":{\"enabled\":false,\"constellationMask\":0,\"powerMode\":0,"
+             "\"updateRateSec\":1,\"broadcastPosition\":false,\"broadcastIntervalMin\":15,"
+             "\"preciseLocation\":false,\"coordFormat\":0,\"imperialUnits\":false,"
+             "\"syncClockFromGps\":false,\"tzOffsetMinutes\":0}},");
+  }
 
   j.append("\"audio\":{");
-  j.appendf("\"speakerReady\":%s,\"micDetected\":%s,\"volumePct\":%u,\"silent\":%s,"
-            "\"keyClicks\":%s,\"quietHours\":%s,\"config\":{\"msgTone\":%u,\"channelTone\":%u,"
-            "\"quietStartHour\":%u,\"quietEndHour\":%u,\"keyRepeat\":%u,\"symbolLock\":%s}},",
-            audio_->speakerReady() ? "true" : "false", audio_->micDetected() ? "true" : "false",
-            static_cast<unsigned>(st.volumePct), audio_->isSilent() ? "true" : "false",
-            st.keyClicks ? "true" : "false", st.quietHours ? "true" : "false",
-            static_cast<unsigned>(ac.msgTone), static_cast<unsigned>(ac.channelTone),
-            static_cast<unsigned>(ac.quietStartHour), static_cast<unsigned>(ac.quietEndHour),
-            static_cast<unsigned>(ac.keyRepeat), ac.symbolLock ? "true" : "false");
+#if !defined(LILYOS_HEADLESS)
+  if (audio_ != nullptr) {
+    const auto& ac = audio_->config();
+    j.appendf("\"speakerReady\":%s,\"micDetected\":%s,\"volumePct\":%u,\"silent\":%s,"
+              "\"keyClicks\":%s,\"quietHours\":%s,\"config\":{\"msgTone\":%u,\"channelTone\":%u,"
+              "\"quietStartHour\":%u,\"quietEndHour\":%u,\"keyRepeat\":%u,\"symbolLock\":%s}},",
+              audio_->speakerReady() ? "true" : "false", audio_->micDetected() ? "true" : "false",
+              static_cast<unsigned>(st.volumePct), audio_->isSilent() ? "true" : "false",
+              st.keyClicks ? "true" : "false", st.quietHours ? "true" : "false",
+              static_cast<unsigned>(ac.msgTone), static_cast<unsigned>(ac.channelTone),
+              static_cast<unsigned>(ac.quietStartHour), static_cast<unsigned>(ac.quietEndHour),
+              static_cast<unsigned>(ac.keyRepeat), ac.symbolLock ? "true" : "false");
+  } else
+#endif
+  {
+    j.append("\"speakerReady\":false,\"micDetected\":false,\"volumePct\":0,\"silent\":true,"
+             "\"keyClicks\":false,\"quietHours\":false,\"config\":{\"msgTone\":0,\"channelTone\":0,"
+             "\"quietStartHour\":22,\"quietEndHour\":7,\"keyRepeat\":0,\"symbolLock\":false}},");
+  }
 
   j.append("\"connectivity\":{\"wifi\":{");
   j.appendf("\"enabled\":%s,\"connected\":%s,\"ssid\":", wifi_->isEnabled() ? "true" : "false",
@@ -1094,6 +1144,14 @@ void WebConsoleServer::handleDeviceSettings() {
 void WebConsoleServer::handleAudioSettings() {
   ++reqCount_;
   if (!requireAuth()) return;
+#if defined(LILYOS_HEADLESS)
+  sendErrJson(404, "FEATURE_UNAVAILABLE", "Audio hardware not present on this board");
+  return;
+#else
+  if (audio_ == nullptr) {
+    sendErrJson(404, "FEATURE_UNAVAILABLE", "Audio hardware not present");
+    return;
+  }
   const String body = server_.arg("plain");
   const char* s = body.c_str();
   const size_t n = body.length();
@@ -1161,11 +1219,20 @@ void WebConsoleServer::handleAudioSettings() {
     hooks_.onDeviceSettingsUpdated(hooks_.ctx);
   }
   sendOkJson();
+#endif
 }
 
 void WebConsoleServer::handleGpsSettings() {
   ++reqCount_;
   if (!requireAuth()) return;
+#if defined(LILYOS_HEADLESS)
+  sendErrJson(404, "FEATURE_UNAVAILABLE", "GPS hardware not present on this board");
+  return;
+#else
+  if (gps_ == nullptr) {
+    sendErrJson(404, "FEATURE_UNAVAILABLE", "GPS hardware not present");
+    return;
+  }
   const String body = server_.arg("plain");
   const char* s = body.c_str();
   const size_t n = body.length();
@@ -1233,6 +1300,7 @@ void WebConsoleServer::handleGpsSettings() {
     hooks_.onDeviceSettingsUpdated(hooks_.ctx);
   }
   sendOkJson();
+#endif
 }
 
 // ============================================================================
@@ -1461,22 +1529,34 @@ void WebConsoleServer::handleSystemAction() {
     return;
   }
   if (std::strcmp(act, "replayBoot") == 0) {
+#if !defined(LILYOS_HEADLESS)
     if (hooks_.lvgl != nullptr) hooks_.lvgl->wakeDisplay();
+#else
+    if (bsp_ != nullptr) bsp_->display().setSleep(false);
+#endif
     if (hooks_.onReplayBoot != nullptr) hooks_.onReplayBoot(hooks_.ctx);
     sendOkJson();
   } else if (std::strcmp(act, "sleepScreen") == 0) {
+#if !defined(LILYOS_HEADLESS)
     if (hooks_.lvgl != nullptr) {
       hooks_.lvgl->sleepDisplay();
     } else if (bsp_ != nullptr) {
       bsp_->display().setSleep(true);
     }
+#else
+    if (bsp_ != nullptr) bsp_->display().setSleep(true);
+#endif
     sendOkJson();
   } else if (std::strcmp(act, "wakeScreen") == 0) {
+#if !defined(LILYOS_HEADLESS)
     if (hooks_.lvgl != nullptr) {
       hooks_.lvgl->wakeDisplay();
     } else if (bsp_ != nullptr) {
       bsp_->display().setSleep(false);
     }
+#else
+    if (bsp_ != nullptr) bsp_->display().setSleep(false);
+#endif
     sendOkJson();
   } else if (std::strcmp(act, "reboot") == 0) {
     pendingReboot_ = true;
@@ -1494,6 +1574,10 @@ void WebConsoleServer::handleSystemAction() {
 void WebConsoleServer::handleMirrorFrame() {
   ++reqCount_;
   if (!requireAuth()) return;
+#if defined(LILYOS_HEADLESS)
+  sendErrJson(404, "FEATURE_UNAVAILABLE", "Screen mirror is not available on this board");
+  return;
+#else
   if (!config_.mirrorEnabled || hooks_.lvgl == nullptr) {
     sendErrJson(403, "MIRROR_DISABLED", "Screen mirror is disabled in settings");
     return;
@@ -1544,11 +1628,16 @@ void WebConsoleServer::handleMirrorFrame() {
   server_.send_P(200, "application/octet-stream", reinterpret_cast<const char*>(mirrorEncBuf_),
                  encLen);
   lastMirrorActivityMs_ = millis();
+#endif
 }
 
 void WebConsoleServer::handleMirrorInput() {
   ++reqCount_;
   if (!requireAuth()) return;
+#if defined(LILYOS_HEADLESS)
+  sendErrJson(404, "FEATURE_UNAVAILABLE", "Screen mirror is not available on this board");
+  return;
+#else
   if (!config_.mirrorEnabled || hooks_.lvgl == nullptr) {
     sendErrJson(403, "MIRROR_DISABLED", "Screen mirror is disabled in settings");
     return;
@@ -1637,6 +1726,7 @@ void WebConsoleServer::handleMirrorInput() {
   JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
   j.appendf("{\"ok\":true,\"seq\":%lu}", static_cast<unsigned long>(hooks_.lvgl->mirrorFrameSeq()));
   sendJson(200, jsonBuf_);
+#endif
 }
 
 // ============================================================================
@@ -2151,9 +2241,6 @@ void WebConsoleServer::handleMapMeta() {
   const bool force = server_.hasArg("rescan") && server_.arg("rescan") == "1";
   scanMapStyles(force);
 
-  const auto& gc = gps_->config();
-  const auto& gs = gps_->snapshot();
-
   JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
   j.appendf("{\"sdReady\":%s,\"styles\":[",
             (bsp_ && bsp_->storage().sdMounted()) ? "true" : "false");
@@ -2168,19 +2255,28 @@ void WebConsoleServer::handleMapMeta() {
               st.hasCenter ? "true" : "false", st.centerLat, st.centerLon);
   }
 
-  j.appendf("],\"gps\":{\"enabled\":%s,\"hasFix\":%s,\"fixMode\":%u,\"lat\":%.6f,\"lon\":%.6f,"
-            "\"altM\":%.1f,\"accM\":%.1f,\"satsUsed\":%u,\"satCount\":%u},\"track\":[",
-            gc.enabled ? "true" : "false", gs.hasFix ? "true" : "false",
-            static_cast<unsigned>(gs.fixMode), static_cast<double>(gs.latE7) / 1e7,
-            static_cast<double>(gs.lonE7) / 1e7, static_cast<double>(gs.altitudeM),
-            static_cast<double>(gs.estimatedAccuracyM()), static_cast<unsigned>(gs.satsUsed),
-            static_cast<unsigned>(gs.satCount));
-
-  const size_t tCount = gps_->trackCount();
-  for (size_t i = 0; i < tCount; ++i) {
-    const auto pt = gps_->trackPointAt(i);
-    j.appendf("%s[%.6f,%.6f]", i ? "," : "", static_cast<double>(pt.latE7) / 1e7,
-              static_cast<double>(pt.lonE7) / 1e7);
+#if !defined(LILYOS_HEADLESS)
+  if (gps_ != nullptr) {
+    const auto& gc = gps_->config();
+    const auto& gs = gps_->snapshot();
+    j.appendf("],\"gps\":{\"enabled\":%s,\"hasFix\":%s,\"fixMode\":%u,\"lat\":%.6f,\"lon\":%.6f,"
+              "\"altM\":%.1f,\"accM\":%.1f,\"satsUsed\":%u,\"satCount\":%u},\"track\":[",
+              gc.enabled ? "true" : "false", gs.hasFix ? "true" : "false",
+              static_cast<unsigned>(gs.fixMode), static_cast<double>(gs.latE7) / 1e7,
+              static_cast<double>(gs.lonE7) / 1e7, static_cast<double>(gs.altitudeM),
+              static_cast<double>(gs.estimatedAccuracyM()), static_cast<unsigned>(gs.satsUsed),
+              static_cast<unsigned>(gs.satCount));
+    const size_t tCount = gps_->trackCount();
+    for (size_t i = 0; i < tCount; ++i) {
+      const auto pt = gps_->trackPointAt(i);
+      j.appendf("%s[%.6f,%.6f]", i ? "," : "", static_cast<double>(pt.latE7) / 1e7,
+                static_cast<double>(pt.lonE7) / 1e7);
+    }
+  } else
+#endif
+  {
+    j.append("],\"gps\":{\"enabled\":false,\"hasFix\":false,\"fixMode\":0,\"lat\":0,\"lon\":0,"
+             "\"altM\":0,\"accM\":0,\"satsUsed\":0,\"satCount\":0},\"track\":[");
   }
 
   j.append("],\"peers\":[");
@@ -2292,7 +2388,7 @@ void WebConsoleServer::handleMapTile() {
       f.close();
       return false;
     }
-    tileBuf = static_cast<uint8_t*>(heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    tileBuf = static_cast<uint8_t*>(allocWorkBuf(sz));
     if (tileBuf == nullptr) {
       f.close();
       return false;
@@ -2343,6 +2439,14 @@ void WebConsoleServer::handleMapTile() {
 void WebConsoleServer::handleMapBroadcast() {
   ++reqCount_;
   if (!requireAuth()) return;
+#if defined(LILYOS_HEADLESS)
+  sendErrJson(404, "FEATURE_UNAVAILABLE", "GPS hardware not present on this board");
+  return;
+#else
+  if (gps_ == nullptr) {
+    sendErrJson(404, "FEATURE_UNAVAILABLE", "GPS hardware not present");
+    return;
+  }
   const auto err = gps_->broadcastPositionNow();
   if (err == core::Error::Ok) {
     sendOkJson();
@@ -2353,6 +2457,7 @@ void WebConsoleServer::handleMapBroadcast() {
   } else {
     sendErrJson(500, "TX_FAILED", "Could not broadcast position");
   }
+#endif
 }
 
 // ============================================================================
@@ -2531,7 +2636,13 @@ void WebConsoleServer::handleLuaFile() {
   char path[96];
   snprintf(path, sizeof(path), "/apps/%.32s/%.32s", slug.c_str(), file.c_str());
 
-  char* raw = static_cast<char*>(heap_caps_malloc(49152U, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  static constexpr size_t kLuaReadCap =
+#if defined(LILYOS_COMPACT_RAM)
+      8192U;
+#else
+      49152U;
+#endif
+  char* raw = static_cast<char*>(allocWorkBuf(kLuaReadCap));
   if (raw == nullptr) {
     sendErrJson(500, "OUT_OF_MEMORY", "Could not allocate PSRAM read buffer");
     return;
@@ -2547,7 +2658,7 @@ void WebConsoleServer::handleLuaFile() {
       File f = SD.open(path, FILE_READ);
       if (f && !f.isDirectory()) {
         const size_t sz = static_cast<size_t>(f.size());
-        const size_t toRead = (sz < 49151U) ? sz : 49151U;
+        const size_t toRead = (sz < (kLuaReadCap - 1U)) ? sz : (kLuaReadCap - 1U);
         got = f.read(reinterpret_cast<uint8_t*>(raw), toRead);
         raw[got] = '\0';
         found = true;
@@ -2726,9 +2837,13 @@ void WebConsoleServer::handleFsList() {
     uint32_t size = 0;
     bool isDir = false;
   };
-  static constexpr size_t kMaxItems = 120;
-  auto* items = static_cast<DirItem*>(
-      heap_caps_calloc(kMaxItems, sizeof(DirItem), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  static constexpr size_t kMaxItems =
+#if defined(LILYOS_COMPACT_RAM)
+      48;
+#else
+      120;
+#endif
+  auto* items = static_cast<DirItem*>(callocWorkBuf(kMaxItems, sizeof(DirItem)));
   if (items == nullptr) {
     sendErrJson(500, "OUT_OF_MEMORY", "PSRAM allocation failed");
     return;
@@ -2843,10 +2958,15 @@ void WebConsoleServer::handleFsDownload() {
     server_.sendHeader("Content-Disposition", disp);
   }
 
-  // Fast single-shot PSRAM path for <= 64 KB files
-  if (fileSize <= 65536U) {
-    uint8_t* buf = static_cast<uint8_t*>(
-        heap_caps_malloc(fileSize ? fileSize : 1U, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  // Fast single-shot path for small files
+  static constexpr size_t kFastDlLimit =
+#if defined(LILYOS_COMPACT_RAM)
+      8192U;
+#else
+      65536U;
+#endif
+  if (fileSize <= kFastDlLimit) {
+    uint8_t* buf = static_cast<uint8_t*>(allocWorkBuf(fileSize ? fileSize : 1U));
     if (buf == nullptr) {
       sendErrJson(500, "OUT_OF_MEMORY", "PSRAM allocation failed");
       return;
@@ -2874,8 +2994,13 @@ void WebConsoleServer::handleFsDownload() {
   }
 
   // Chunked streaming for large files (releases SPI lock between every 8 KB chunk!)
-  static constexpr size_t kChunk = 8192U;
-  uint8_t* chunk = static_cast<uint8_t*>(heap_caps_malloc(kChunk, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  static constexpr size_t kChunk =
+#if defined(LILYOS_COMPACT_RAM)
+      2048U;
+#else
+      8192U;
+#endif
+  uint8_t* chunk = static_cast<uint8_t*>(allocWorkBuf(kChunk));
   if (chunk == nullptr) {
     sendErrJson(500, "OUT_OF_MEMORY", "PSRAM allocation failed");
     return;
@@ -3159,8 +3284,6 @@ void WebConsoleServer::handleBackupExport() {
   if (!requireAuth()) return;
 
   const auto& st = bsp_->settings();
-  const auto& gc = gps_->config();
-  const auto& ac = audio_->config();
   const auto& rcActive = radio_->config();
   const auto& rcMt = radio_->savedProfileConfig(core::RadioProfile::Meshtastic);
   const auto& rcMc = radio_->savedProfileConfig(core::RadioProfile::MeshCore);
@@ -3169,6 +3292,8 @@ void WebConsoleServer::handleBackupExport() {
   JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
   j.append("{\"format\":\"offgrid-os-backup\",\"schemaVersion\":1,\"firmware\":");
   j.appendQuoted(core::kOsVersion);
+  j.append(",\"boardId\":");
+  j.appendQuoted(core::kBoardId);
   j.append(",");
   j.append("\"secretsOmitted\":true,\"device\":{\"nodeName\":");
   j.appendQuoted(st.nodeName);
@@ -3195,23 +3320,43 @@ void WebConsoleServer::handleBackupExport() {
   j.append(",\"radioRaw\":");
   writeRadioProfileJson(j, rcRaw);
 
-  j.appendf(",\"gps\":{\"enabled\":%s,\"constellationMask\":%u,\"powerMode\":%u,"
-            "\"updateRateSec\":%u,\"broadcastPosition\":%s,\"broadcastIntervalMin\":%u,"
-            "\"preciseLocation\":%s,\"coordFormat\":%u,\"imperialUnits\":%s,"
-            "\"syncClockFromGps\":%s,\"tzOffsetMinutes\":%d},",
-            gc.enabled ? "true" : "false", static_cast<unsigned>(gc.constellationMask),
-            static_cast<unsigned>(gc.powerMode), static_cast<unsigned>(gc.updateRateSec),
-            gc.broadcastPosition ? "true" : "false",
-            static_cast<unsigned>(gc.broadcastIntervalMin), gc.preciseLocation ? "true" : "false",
-            static_cast<unsigned>(gc.coordFormat), gc.imperialUnits ? "true" : "false",
-            gc.syncClockFromGps ? "true" : "false", static_cast<int>(gc.tzOffsetMinutes));
+#if !defined(LILYOS_HEADLESS)
+  if (gps_ != nullptr) {
+    const auto& gc = gps_->config();
+    j.appendf(",\"gps\":{\"enabled\":%s,\"constellationMask\":%u,\"powerMode\":%u,"
+              "\"updateRateSec\":%u,\"broadcastPosition\":%s,\"broadcastIntervalMin\":%u,"
+              "\"preciseLocation\":%s,\"coordFormat\":%u,\"imperialUnits\":%s,"
+              "\"syncClockFromGps\":%s,\"tzOffsetMinutes\":%d},",
+              gc.enabled ? "true" : "false", static_cast<unsigned>(gc.constellationMask),
+              static_cast<unsigned>(gc.powerMode), static_cast<unsigned>(gc.updateRateSec),
+              gc.broadcastPosition ? "true" : "false",
+              static_cast<unsigned>(gc.broadcastIntervalMin), gc.preciseLocation ? "true" : "false",
+              static_cast<unsigned>(gc.coordFormat), gc.imperialUnits ? "true" : "false",
+              gc.syncClockFromGps ? "true" : "false", static_cast<int>(gc.tzOffsetMinutes));
+  } else
+#endif
+  {
+    j.append(",\"gps\":{\"enabled\":false,\"constellationMask\":0,\"powerMode\":0,"
+             "\"updateRateSec\":1,\"broadcastPosition\":false,\"broadcastIntervalMin\":15,"
+             "\"preciseLocation\":false,\"coordFormat\":0,\"imperialUnits\":false,"
+             "\"syncClockFromGps\":false,\"tzOffsetMinutes\":0},");
+  }
 
-  j.appendf("\"audio\":{\"silent\":%s,\"msgTone\":%u,\"channelTone\":%u,"
-            "\"quietStartHour\":%u,\"quietEndHour\":%u,\"keyRepeat\":%u,\"symbolLock\":%s},",
-            audio_->isSilent() ? "true" : "false", static_cast<unsigned>(ac.msgTone),
-            static_cast<unsigned>(ac.channelTone), static_cast<unsigned>(ac.quietStartHour),
-            static_cast<unsigned>(ac.quietEndHour), static_cast<unsigned>(ac.keyRepeat),
-            ac.symbolLock ? "true" : "false");
+#if !defined(LILYOS_HEADLESS)
+  if (audio_ != nullptr) {
+    const auto& ac = audio_->config();
+    j.appendf("\"audio\":{\"silent\":%s,\"msgTone\":%u,\"channelTone\":%u,"
+              "\"quietStartHour\":%u,\"quietEndHour\":%u,\"keyRepeat\":%u,\"symbolLock\":%s},",
+              audio_->isSilent() ? "true" : "false", static_cast<unsigned>(ac.msgTone),
+              static_cast<unsigned>(ac.channelTone), static_cast<unsigned>(ac.quietStartHour),
+              static_cast<unsigned>(ac.quietEndHour), static_cast<unsigned>(ac.keyRepeat),
+              ac.symbolLock ? "true" : "false");
+  } else
+#endif
+  {
+    j.append("\"audio\":{\"silent\":true,\"msgTone\":0,\"channelTone\":0,"
+             "\"quietStartHour\":22,\"quietEndHour\":7,\"keyRepeat\":0,\"symbolLock\":false},");
+  }
 
   j.appendf("\"ble\":{\"profile\":%u},\"wifi\":{\"autoConnect\":%s},\"web\":{\"hostname\":",
             static_cast<unsigned>(ble_->profile()),
@@ -3279,7 +3424,9 @@ void WebConsoleServer::handleBackupRestore() {
     bsp_->keyboard().setBacklight(st.kbBrightnessPct);
     bsp_->keyboard().setBacklightTimeout(st.kbTimeoutSec);
     bsp_->trackball().configure(st.trackballSpeed, st.trackballAccel, st.trackballHoldMs);
-    audio_->setVolumePct(st.volumePct);
+#if !defined(LILYOS_HEADLESS)
+    if (audio_ != nullptr) audio_->setVolumePct(st.volumePct);
+#endif
     if (ble_ != nullptr) ble_->refreshDeviceName();
     ++restoredSections;
   }
@@ -3305,8 +3452,9 @@ void WebConsoleServer::handleBackupRestore() {
   if (core::web::jsonGetBool(s, n, "radioEnabled", bv)) radio_->setEnabled(bv);
   mesh_->syncDefaultMeshtasticChannel();
 
+#if !defined(LILYOS_HEADLESS)
   // 3. GPS Config
-  if (core::web::jsonGetObject(s, n, "gps", sub, subLen)) {
+  if (gps_ != nullptr && core::web::jsonGetObject(s, n, "gps", sub, subLen)) {
     auto gc = gps_->config();
     if (core::web::jsonGetBool(sub, subLen, "enabled", bv)) gc.enabled = bv;
     if (core::web::jsonGetInt(sub, subLen, "constellationMask", iv))
@@ -3330,7 +3478,7 @@ void WebConsoleServer::handleBackupRestore() {
   }
 
   // 4. Audio Config
-  if (core::web::jsonGetObject(s, n, "audio", sub, subLen)) {
+  if (audio_ != nullptr && core::web::jsonGetObject(s, n, "audio", sub, subLen)) {
     auto ac = audio_->config();
     if (core::web::jsonGetBool(sub, subLen, "silent", bv)) audio_->setSilent(bv);
     if (core::web::jsonGetInt(sub, subLen, "msgTone", iv) && iv >= 0 && iv <= 4)
@@ -3347,6 +3495,7 @@ void WebConsoleServer::handleBackupRestore() {
     audio_->applyConfig(ac, true);
     ++restoredSections;
   }
+#endif
 
   // 5. BLE Profile
   if (core::web::jsonGetObject(s, n, "ble", sub, subLen)) {
@@ -3503,7 +3652,11 @@ void WebConsoleServer::handleOtaStatus() {
   }
 
   JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
-  j.append("{\"running\":{\"label\":");
+  j.append("{\"boardId\":");
+  j.appendQuoted(core::kBoardId);
+  j.append(",\"boardName\":");
+  j.appendQuoted(core::kBoardName);
+  j.append(",\"running\":{\"label\":");
   j.appendQuoted(run ? run->label : "app0");
   j.appendf(",\"offset\":%lu,\"sizeKb\":%lu,\"version\":",
             static_cast<unsigned long>(run ? run->address : 0U),
@@ -3604,6 +3757,22 @@ void WebConsoleServer::handleOtaUploadData() {
     if (!isAuthenticated()) {
       snprintf(otaErr_, sizeof(otaErr_), "PIN required");
       return;
+    }
+    // Reject obvious cross-board firmware uploads by filename before touching flash
+    {
+      String fnLow = up.filename;
+      fnLow.toLowerCase();
+#if defined(LILYOS_TARGET_HELTEC_V3)
+      if (fnLow.indexOf("tdeck") >= 0 || fnLow.indexOf("t-deck") >= 0) {
+        snprintf(otaErr_, sizeof(otaErr_), "Wrong board: T-Deck image cannot be flashed to Heltec V3");
+        return;
+      }
+#else
+      if (fnLow.indexOf("heltec") >= 0) {
+        snprintf(otaErr_, sizeof(otaErr_), "Wrong board: Heltec image cannot be flashed to T-Deck Plus");
+        return;
+      }
+#endif
     }
     if (server_.hasArg("sha256")) {
       String exp = server_.arg("sha256");

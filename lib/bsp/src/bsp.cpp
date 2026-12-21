@@ -19,6 +19,7 @@ bool waitRadioNotBusy(uint32_t timeoutMs) {
   return true;
 }
 
+#if !defined(LILYOS_TARGET_HELTEC_V3)
 GpsProbeResult tryGpsBaud(uint32_t baud, uint32_t listenMs) {
   GpsProbeResult res{};
   Serial1.end();
@@ -60,6 +61,7 @@ GpsProbeResult tryGpsBaud(uint32_t baud, uint32_t listenMs) {
   }
   return res;
 }
+#endif
 
 }  // namespace
 
@@ -119,6 +121,9 @@ Sx1262ProbeResult Bsp::probeSx1262() {
 }
 
 GpsProbeResult Bsp::probeGps() {
+#if defined(LILYOS_TARGET_HELTEC_V3)
+  return GpsProbeResult{};
+#else
   // u-blox MIA-M10Q defaults to 38400; Quectel L76K defaults to 9600
   GpsProbeResult res = tryGpsBaud(38400U, 750U);
   if (res.detected) {
@@ -130,6 +135,7 @@ GpsProbeResult Bsp::probeGps() {
   }
   // Return whichever baud saw more raw bytes for diagnostics
   return fallback.bytesSeen > res.bytesSeen ? fallback : res;
+#endif
 }
 
 BspDiagReport Bsp::init() {
@@ -138,7 +144,7 @@ BspDiagReport Bsp::init() {
   report.psramBytes = ESP.getPsramSize();
   report.flashBytes = ESP.getFlashChipSize();
 
-  // 1. Power rail MUST be enabled first on battery
+  // 1. Power rail MUST be enabled first on battery (Vext on Heltec, peripheral rail on T-Deck)
   power_.enablePeripherals(true);
   power_.initBatteryAdc();
   for (int i = 0; i < 5; ++i) {
@@ -149,24 +155,34 @@ BspDiagReport Bsp::init() {
   // 2. Shared SPI & I2C buses
   spi_.init();
   i2c_.init();
-  auto scanRes = i2c_.scan();
-  if (scanRes.ok()) {
-    report.i2c = scanRes.value;
-  }
 
   // 3. Persistent NVS settings
   settingsNvs_.init();
   auto cfgRes = settingsNvs_.load();
   settings_ = cfgRes.ok() ? cfgRes.value : core::defaultSettings();
 
-  // 4. Display, Touch, Keyboard, Trackball
+  // 4. Display & input peripherals
+#if defined(LILYOS_TARGET_HELTEC_V3)
+  report.displayOk = (display_.init(i2c_, settings_.displayBrightnessPct) == core::Error::Ok);
+  auto scanRes = i2c_.scan();
+  if (scanRes.ok()) {
+    report.i2c = scanRes.value;
+  }
+  report.touchOk = false;
+  report.keyboardOk = false;
+#else
+  auto scanRes = i2c_.scan();
+  if (scanRes.ok()) {
+    report.i2c = scanRes.value;
+  }
   report.displayOk = (display_.init(spi_, settings_.displayBrightnessPct) == core::Error::Ok);
   report.touchOk = (touch_.init(i2c_) == core::Error::Ok);
   report.keyboardOk =
       (keyboard_.init(i2c_, settings_.kbBrightnessPct, settings_.kbTimeoutSec) == core::Error::Ok);
   trackball_.init(settings_.trackballSpeed, settings_.trackballAccel, settings_.trackballHoldMs);
+#endif
 
-  // 5. Storage (LittleFS + MicroSD)
+  // 5. Storage (LittleFS + MicroSD where present)
   storage_.init(spi_);
   report.storage = storage_.stats();
 

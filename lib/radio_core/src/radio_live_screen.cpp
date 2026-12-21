@@ -1,3 +1,4 @@
+#if !defined(LILYOS_HEADLESS)
 #include "lily/radio/radio_screens.hpp"
 
 #include <cmath>
@@ -783,3 +784,4 @@ ui::IScreen* createRadioConsoleScreen(RadioService& radio) {
 }  // namespace detail
 
 }  // namespace lily::radio
+#endif

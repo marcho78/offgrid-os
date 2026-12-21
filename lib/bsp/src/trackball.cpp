@@ -1,3 +1,4 @@
+#if !defined(LILYOS_TARGET_HELTEC_V3)
 #include "lily/bsp/trackball.hpp"
 
 #include <Arduino.h>
@@ -115,3 +116,4 @@ TrackballRawCounts Trackball::rawCounts() const {
 }
 
 }  // namespace lily::bsp
+#endif

@@ -61,7 +61,11 @@ using TxCompleteCallback = void (*)(uint32_t airtimeMs, bool ok, void* ctx);
 class RadioService {
  public:
   static constexpr size_t kRssiHistoryLen = 60;
+#if defined(LILYOS_COMPACT_RAM)
+  static constexpr size_t kPacketLogCap = 8;
+#else
   static constexpr size_t kPacketLogCap = 24;
+#endif
 
   RadioService() = default;
   ~RadioService();

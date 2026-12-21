@@ -13,9 +13,9 @@ core::Error SpiBus::init() {
   }
 
   // Pull all shared SPI Chip Select pins HIGH (inactive) before bus init
-  pinMode(pins::kTftCs, OUTPUT);
-  pinMode(pins::kRadioCs, OUTPUT);
-  pinMode(pins::kSdCs, OUTPUT);
+  if (pins::kTftCs >= 0) pinMode(pins::kTftCs, OUTPUT);
+  if (pins::kRadioCs >= 0) pinMode(pins::kRadioCs, OUTPUT);
+  if (pins::kSdCs >= 0) pinMode(pins::kSdCs, OUTPUT);
   deselectAll();
 
   mutex_ = xSemaphoreCreateRecursiveMutex();
@@ -29,9 +29,9 @@ core::Error SpiBus::init() {
 }
 
 void SpiBus::deselectAll() const {
-  digitalWrite(pins::kTftCs, HIGH);
-  digitalWrite(pins::kRadioCs, HIGH);
-  digitalWrite(pins::kSdCs, HIGH);
+  if (pins::kTftCs >= 0) digitalWrite(pins::kTftCs, HIGH);
+  if (pins::kRadioCs >= 0) digitalWrite(pins::kRadioCs, HIGH);
+  if (pins::kSdCs >= 0) digitalWrite(pins::kSdCs, HIGH);
 }
 
 bool SpiBus::lock(uint32_t timeoutMs) {
