@@ -523,7 +523,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <div class="metric-val num" id="ovBat">--%</div>
             <div class="metric-sub num" id="ovBatSub">-.-- V</div>
           </div>
-          <div class="card">
+          <div class="card" id="ovGpsCard">
             <div class="metric-title">GNSS / GPS</div>
             <div class="metric-val num" id="ovGps">--</div>
             <div class="metric-sub num" id="ovGpsSub">No fix</div>
@@ -1033,7 +1033,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 
         <div class="sec-label">Web Console &amp; Access Security</div>
         <div class="group">
-          <div class="row">
+          <div class="row" id="webMirRow">
             <div class="row-info"><div class="row-title">Allow Screen Mirror &amp; Remote Control</div><div class="row-sub">Stream 320×240 T-Deck screen and accept mouse/keyboard input</div></div>
             <label class="switch"><input type="checkbox" id="webMirEn" onchange="toggleMirrorSetting(this.checked)"><span class="slider"></span></label>
           </div>
@@ -1370,7 +1370,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <div class="row-sub num" id="otaProgSub">Do not power off your T-Deck Plus during update</div>
           </div>
 
-          <div class="row">
+          <div class="row" id="otaSdRow">
             <div class="row-info">
               <div class="row-title">MicroSD Firmware Images <span class="mono" style="font-size:12px;color:var(--text-2)">/firmware/*.bin</span></div>
               <div class="row-sub" id="otaSdSub">Copy .bin builds into /firmware on MicroSD for 100% off-grid flashing</div>
@@ -2177,9 +2177,13 @@ function render(s){
 
   // Hide board-specific tabs/sections on headless/OLED boards (e.g. Heltec V3)
   const cap=d.capabilities||{touchUi:true,mirror:true,audio:true,gps:true,sdCard:true,keyboard:true,lua:true};
-  document.querySelectorAll('[data-tab="mirror"]').forEach(el=>el.style.display=cap.mirror?'':'none');
-  document.querySelectorAll('[data-tab="studio"]').forEach(el=>el.style.display=cap.lua?'':'none');
-  document.querySelectorAll('[data-tab="map"]').forEach(el=>el.style.display=(cap.gps||cap.sdCard)?'':'none');
+  document.querySelectorAll('[data-tab="mirror"],[data-devtab="mirror"]').forEach(el=>el.style.display=cap.mirror?'':'none');
+  document.querySelectorAll('[data-tab="studio"],[data-devtab="studio"]').forEach(el=>el.style.display=cap.lua?'':'none');
+  document.querySelectorAll('[data-tab="map"],[data-devtab="map"]').forEach(el=>el.style.display=(cap.gps||cap.sdCard)?'':'none');
+  if($('ovGpsCard'))$('ovGpsCard').style.display=cap.gps?'':'none';
+  if($('webMirRow'))$('webMirRow').style.display=cap.mirror?'':'none';
+  if($('otaSdRow'))$('otaSdRow').style.display=cap.sdCard?'':'none';
+  if($('otaSdList'))$('otaSdList').style.display=cap.sdCard?'':'none';
   if($('ovRowAudio'))$('ovRowAudio').style.display=cap.audio?'':'none';
   if($('ovRowGps'))$('ovRowGps').style.display=cap.gps?'':'none';
   if($('secKbLbl'))$('secKbLbl').style.display=cap.keyboard?'':'none';
