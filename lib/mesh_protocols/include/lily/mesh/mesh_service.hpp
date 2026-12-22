@@ -7,6 +7,7 @@
 #include "lily/core/meshcore_codec.hpp"
 #include "lily/core/meshtastic_codec.hpp"
 #include "lily/core/mqtt_protocol.hpp"
+#include "lily/core/repeater_engine.hpp"
 #include "lily/core/result.hpp"
 #include "lily/radio/radio_service.hpp"
 
@@ -60,12 +61,20 @@ class MeshService {
   static constexpr size_t kMaxMessages = 32;
   static constexpr size_t kMaxHeardHints = 8;
   static constexpr size_t kDedupCap = 64;
+  static constexpr size_t kRelayQueueCap = 4;
+  static constexpr size_t kRelayDedupCap = 64;
+  static constexpr size_t kMaxRepeaterClients = 6;
+  static constexpr size_t kMaxRepeaterNeighbors = 12;
 #else
   static constexpr size_t kMaxChannels = 24;
   static constexpr size_t kMaxPeers = 64;
   static constexpr size_t kMaxMessages = 96;
   static constexpr size_t kMaxHeardHints = 12;
   static constexpr size_t kDedupCap = 128;
+  static constexpr size_t kRelayQueueCap = 8;
+  static constexpr size_t kRelayDedupCap = 128;
+  static constexpr size_t kMaxRepeaterClients = 8;
+  static constexpr size_t kMaxRepeaterNeighbors = 24;
 #endif
 
   core::Error init(bsp::Bsp& bsp, radio::RadioService& radio);
@@ -99,7 +108,7 @@ class MeshService {
                                 const char* text,
                                 uint32_t externalPacketId = 0,
                                 bool wantAck = true);
-  core::Error sendAnnounce();
+  core::Error sendAnnounce(bool zeroHop = false);
   core::Error sendPosition(int32_t latE7, int32_t lonE7, int32_t altMeters, uint32_t epochSec);
 
   // Optional GPS provider (wired in Module 5 gps-service)
@@ -170,6 +179,13 @@ class MeshService {
   uint32_t revision() const { return revision_; }
   void flushPersistence();
 
+  // Repeater Mode (dual-protocol MeshCore + Meshtastic, OFF by default)
+  const core::RepeaterConfig& repeaterConfig() const { return repeaterCfg_; }
+  const core::RepeaterStats& repeaterStats() const { return repeaterStats_; }
+  size_t repeaterNeighborCount() const;
+  core::Error setRepeaterConfig(const core::RepeaterConfig& cfg, bool saveToNvs = true);
+  void resetRepeaterStats();
+
  private:
   struct DedupEntry {
     uint32_t from = 0;
@@ -210,6 +226,33 @@ class MeshService {
     uint8_t channelId = 0;
   };
 
+  struct PendingRelay {
+    bool active = false;
+    bool isDirect = false;
+    uint32_t sendAtMs = 0;
+    uint32_t estAirtimeMs = 0;
+    uint64_t dedupKey = 0;
+    uint8_t wire[255]{};
+    size_t wireLen = 0;
+  };
+
+  struct RepeaterClient {
+    bool active = false;
+    uint8_t pubKey[32]{};
+    uint8_t sharedSecret[32]{};
+    uint8_t permissions = 0;
+    uint32_t lastTimestamp = 0;
+    uint32_t lastActivitySec = 0;
+  };
+
+  struct RepeaterNeighbor {
+    bool active = false;
+    uint8_t pubKey[32]{};
+    uint32_t advertTs = 0;
+    uint32_t heardSec = 0;
+    int8_t snrQ4 = 0;
+  };
+
   static constexpr size_t kPendingMtTxCap = 4;
   void trackMeshtasticTx(uint32_t packetId,
                          uint32_t msgSeqId,
@@ -229,6 +272,13 @@ class MeshService {
 
   void handleMeshtasticRx(const radio::RadioPacket& pkt);
   void handleMeshCoreRx(const radio::RadioPacket& pkt);
+  void loadRepeaterConfigFromNvs();
+  void saveRepeaterConfigToNvs() const;
+  void considerRepeaterRelay(const radio::RadioPacket& pkt);
+  bool handleRepeaterServerRx(const radio::RadioPacket& pkt);
+  void recordRepeaterNeighbor(const uint8_t pubKey[32], uint32_t advertTs, float snrDb);
+  bool enqueueRepeaterTx(const uint8_t* wire, size_t len, bool isDirect, uint32_t delayMs);
+  void tickRepeater(uint32_t nowMs);
   void scanTextForHashtagHints(const char* text, float rssiDbm);
   bool isDuplicate(uint32_t from, uint32_t id);
   void recordHeardHash(core::MeshProtocol proto,
@@ -271,6 +321,19 @@ class MeshService {
   PendingMtTx pendingMtTx_[kPendingMtTxCap]{};
   PendingNodeInfoReply pendingNodeInfoReply_{};
   uint32_t lastAutoNodeInfoReplyMs_ = 0;
+
+  core::RepeaterConfig repeaterCfg_ = core::defaultRepeaterConfig();
+  core::RepeaterStats repeaterStats_{};
+  core::repeater::DedupCache<kRelayDedupCap> relayDedup_{};
+  core::repeater::AirtimeDutyTracker dutyTracker_{};
+  PendingRelay relayQueue_[kRelayQueueCap]{};
+  RepeaterClient repeaterClients_[kMaxRepeaterClients]{};
+  RepeaterNeighbor repeaterNeighbors_[kMaxRepeaterNeighbors]{};
+  uint32_t nextRepeaterAdvertMs_ = 0;
+  uint32_t nextLocalAdvertMs_ = 0;
+  uint32_t lastRepeaterDutySyncMs_ = 0;
+  uint32_t lastDiscoverRespMs_ = 0;
+  uint32_t pendingRepeaterRebootAtMs_ = 0;
   uint32_t pendingTxMsgSeq_ = 0;
   uint32_t packetIdCounter_ = 0;
   uint32_t revision_ = 1;

@@ -148,6 +148,7 @@ class WebConsoleServer {
   void handleMeshSend();
   void handleMeshRead();
   void handleMeshChannels();
+  void handleMeshRepeater();
   void handleMapMeta();
   void handleMapTile();
   void handleMapBroadcast();

@@ -17,6 +17,7 @@ namespace {
 
 constexpr const char* kNvsNs = "lilyos";
 constexpr const char* kNvsIdKey = "mesh_id_v1";
+constexpr const char* kNvsRepeaterKey = "rep_v1";
 constexpr const char* kMeshDir = "/mesh";
 constexpr const char* kChannelsFile = "/mesh/channels.bin";
 constexpr const char* kPeersFile = "/mesh/peers.bin";
@@ -141,6 +142,16 @@ core::Error MeshService::init(bsp::Bsp& bsp, radio::RadioService& radio) {
   radio_ = &radio;
 
   loadOrCreateIdentity();
+  loadRepeaterConfigFromNvs();
+  dutyTracker_.reset(millis());
+  if (repeaterCfg_.enabled) {
+    if (repeaterCfg_.localAdvertIntervalMin > 0U) {
+      nextLocalAdvertMs_ = millis() + 4500U;
+    }
+    if (repeaterCfg_.advertIntervalMin > 0U) {
+      nextRepeaterAdvertMs_ = millis() + 12000U;
+    }
+  }
   packetIdCounter_ = esp_random();
   if (packetIdCounter_ == 0) {
     packetIdCounter_ = 0x1001U;
@@ -787,9 +798,679 @@ void MeshService::clearHeardHints() {
   ++revision_;
 }
 
+void MeshService::loadRepeaterConfigFromNvs() {
+  Preferences prefs;
+  if (!prefs.begin(kNvsNs, true)) {
+    repeaterCfg_ = core::defaultRepeaterConfig();
+    return;
+  }
+  core::RepeaterConfig raw{};
+  if (prefs.isKey(kNvsRepeaterKey) &&
+      prefs.getBytes(kNvsRepeaterKey, &raw, sizeof(raw)) == sizeof(raw)) {
+    repeaterCfg_ = core::sanitizeRepeaterConfig(raw);
+  } else {
+    repeaterCfg_ = core::defaultRepeaterConfig();
+  }
+  prefs.end();
+}
+
+void MeshService::saveRepeaterConfigToNvs() const {
+  Preferences prefs;
+  if (!prefs.begin(kNvsNs, false)) return;
+  prefs.putBytes(kNvsRepeaterKey, &repeaterCfg_, sizeof(repeaterCfg_));
+  prefs.end();
+}
+
+size_t MeshService::repeaterNeighborCount() const {
+  size_t c = 0;
+  for (size_t i = 0; i < kMaxRepeaterNeighbors; ++i) {
+    if (repeaterNeighbors_[i].active) ++c;
+  }
+  return c;
+}
+
+void MeshService::recordRepeaterNeighbor(const uint8_t pubKey[32],
+                                         uint32_t advertTs,
+                                         float snrDb) {
+  if (pubKey == nullptr) return;
+  size_t pick = kMaxRepeaterNeighbors;
+  uint32_t oldest = 0xFFFFFFFFU;
+  for (size_t i = 0; i < kMaxRepeaterNeighbors; ++i) {
+    if (repeaterNeighbors_[i].active && std::memcmp(repeaterNeighbors_[i].pubKey, pubKey, 32) == 0) {
+      pick = i;
+      break;
+    }
+    if (!repeaterNeighbors_[i].active) {
+      pick = i;
+      oldest = 0;
+    } else if (repeaterNeighbors_[i].heardSec < oldest) {
+      oldest = repeaterNeighbors_[i].heardSec;
+      pick = i;
+    }
+  }
+  if (pick >= kMaxRepeaterNeighbors) return;
+  auto& nb = repeaterNeighbors_[pick];
+  nb.active = true;
+  std::memcpy(nb.pubKey, pubKey, 32);
+  nb.advertTs = advertTs;
+  nb.heardSec = currentEpochSec();
+  int32_t q = static_cast<int32_t>(snrDb * 4.0f);
+  if (q < -128) q = -128;
+  if (q > 127) q = 127;
+  nb.snrQ4 = static_cast<int8_t>(q);
+}
+
+bool MeshService::enqueueRepeaterTx(const uint8_t* wire, size_t len, bool isDirect, uint32_t delayMs) {
+  if (wire == nullptr || len == 0 || len > 255U || radio_ == nullptr) return false;
+  const auto& rc = radio_->config();
+  const auto budget = core::computeLinkBudget(rc.bwHz, rc.sf, rc.crDenom, rc.txPowerDbm,
+                                              rc.preambleLen, len, rc.crcEnabled);
+  const uint32_t estAirMs =
+      budget.airtimeMs > 10.0f ? static_cast<uint32_t>(budget.airtimeMs + 1.0f) : 25U;
+  const uint32_t now = millis();
+  if (!dutyTracker_.canTransmit(now, estAirMs, repeaterCfg_.maxDutyCyclePct)) {
+    ++repeaterStats_.droppedDuty;
+    return false;
+  }
+  size_t slot = kRelayQueueCap;
+  for (size_t i = 0; i < kRelayQueueCap; ++i) {
+    if (!relayQueue_[i].active) {
+      slot = i;
+      break;
+    }
+  }
+  if (slot == kRelayQueueCap && isDirect) {
+    for (size_t i = 0; i < kRelayQueueCap; ++i) {
+      if (relayQueue_[i].active && !relayQueue_[i].isDirect) {
+        slot = i;
+        break;
+      }
+    }
+  }
+  if (slot == kRelayQueueCap) {
+    ++repeaterStats_.droppedQueue;
+    return false;
+  }
+  auto& q = relayQueue_[slot];
+  q.active = true;
+  q.isDirect = isDirect;
+  q.sendAtMs = now + delayMs;
+  q.estAirtimeMs = estAirMs;
+  q.dedupKey = 0;
+  q.wireLen = len;
+  std::memcpy(q.wire, wire, len);
+  return true;
+}
+
+core::Error MeshService::setRepeaterConfig(const core::RepeaterConfig& cfg, bool saveToNvs) {
+  const bool wasEnabled = repeaterCfg_.enabled;
+  repeaterCfg_ = core::sanitizeRepeaterConfig(cfg);
+  if (saveToNvs) {
+    saveRepeaterConfigToNvs();
+  }
+  const uint32_t now = millis();
+  if (repeaterCfg_.enabled && !wasEnabled) {
+    relayDedup_.clear();
+    dutyTracker_.reset(now);
+    nextLocalAdvertMs_ = (repeaterCfg_.localAdvertIntervalMin > 0U) ? (now + 5000U) : 0U;
+    nextRepeaterAdvertMs_ = (repeaterCfg_.advertIntervalMin > 0U) ? (now + 900U) : 0U;
+    Serial.printf("[REPEATER] ON (MC=%d MT=%d maxHops=%u loop=%u duty=%u%% local=%um flood=%um)\n",
+                  repeaterCfg_.relayMeshCore ? 1 : 0, repeaterCfg_.relayMeshtastic ? 1 : 0,
+                  static_cast<unsigned>(repeaterCfg_.maxFloodHops),
+                  static_cast<unsigned>(repeaterCfg_.loopDetect),
+                  static_cast<unsigned>(repeaterCfg_.maxDutyCyclePct),
+                  static_cast<unsigned>(repeaterCfg_.localAdvertIntervalMin),
+                  static_cast<unsigned>(repeaterCfg_.advertIntervalMin));
+  } else if (!repeaterCfg_.enabled && wasEnabled) {
+    for (size_t i = 0; i < kRelayQueueCap; ++i) {
+      relayQueue_[i].active = false;
+    }
+    nextLocalAdvertMs_ = 0U;
+    nextRepeaterAdvertMs_ = 0U;
+    Serial.println("[REPEATER] OFF");
+  } else if (repeaterCfg_.enabled) {
+    nextLocalAdvertMs_ = (repeaterCfg_.localAdvertIntervalMin == 0U)
+                             ? 0U
+                             : (nextLocalAdvertMs_ == 0U
+                                    ? now + static_cast<uint32_t>(repeaterCfg_.localAdvertIntervalMin) * 60000UL
+                                    : nextLocalAdvertMs_);
+    nextRepeaterAdvertMs_ = (repeaterCfg_.advertIntervalMin == 0U)
+                                ? 0U
+                                : (nextRepeaterAdvertMs_ == 0U
+                                       ? now + static_cast<uint32_t>(repeaterCfg_.advertIntervalMin) * 60000UL
+                                       : nextRepeaterAdvertMs_);
+  }
+  ++revision_;
+  return core::Error::Ok;
+}
+
+void MeshService::resetRepeaterStats() {
+  repeaterStats_ = core::RepeaterStats{};
+  dutyTracker_.reset(millis());
+  ++revision_;
+}
+
+bool MeshService::handleRepeaterServerRx(const radio::RadioPacket& pkt) {
+  if (!repeaterCfg_.enabled || !repeaterCfg_.relayMeshCore || radio_ == nullptr ||
+      radio_->metrics().listenOnly) {
+    return false;
+  }
+  core::meshcore::FrameView fv{};
+  if (!core::meshcore::parseFrame(pkt.data, pkt.len, fv) || fv.payload == nullptr ||
+      fv.payloadLen < 2U) {
+    return false;
+  }
+  namespace rep = core::repeater;
+  const uint32_t nowSec = currentEpochSec();
+
+  // 1. PAYLOAD_TYPE_ANON_REQ (0x07): Remote Admin/Guest Login & Anon Info Requests
+  if (fv.payloadType == core::meshcore::PayloadType::AnonReq && fv.payload[0] == id_.ed25519Pub[0]) {
+    uint8_t senderPub[32]{};
+    uint8_t sharedSecret[32]{};
+    uint8_t plain[160]{};
+    const size_t ptLen = rep::decryptMeshCoreAnonReq(
+        fv.payload, fv.payloadLen, id_.ed25519Scalar, id_.ed25519Pub, senderPub, sharedSecret, plain,
+        sizeof(plain));
+    if (ptLen < 5U) return false;
+
+    const uint32_t senderTs = static_cast<uint32_t>(plain[0]) |
+                              (static_cast<uint32_t>(plain[1]) << 8) |
+                              (static_cast<uint32_t>(plain[2]) << 16) |
+                              (static_cast<uint32_t>(plain[3]) << 24);
+    plain[ptLen < sizeof(plain) ? ptLen : sizeof(plain) - 1U] = '\0';
+
+    uint8_t replyBuf[160]{};
+    size_t replyLen = 0;
+
+    if (plain[4] == 0 || plain[4] >= 0x20) {
+      // Login request: check existing ACL or admin/guest passwords
+      const char* pass = reinterpret_cast<const char*>(plain + 4);
+      RepeaterClient* cli = nullptr;
+      for (size_t i = 0; i < kMaxRepeaterClients; ++i) {
+        if (repeaterClients_[i].active &&
+            std::memcmp(repeaterClients_[i].pubKey, senderPub, 32) == 0) {
+          cli = &repeaterClients_[i];
+          break;
+        }
+      }
+      uint8_t perms = 0xFFU;
+      if (pass[0] == '\0' && cli != nullptr) {
+        perms = cli->permissions;
+      } else if (std::strcmp(pass, repeaterCfg_.adminPassword) == 0) {
+        perms = rep::kPermAclAdmin;
+      } else if (std::strcmp(pass, repeaterCfg_.guestPassword) == 0) {
+        perms = rep::kPermAclGuest;
+      }
+      if (perms == 0xFFU) {
+        Serial.println("[REPEATER] Remote login rejected (bad password)");
+        return true;  // Handled (addressed to us, don't flood)
+      }
+      if (cli == nullptr) {
+        size_t pick = 0;
+        uint32_t oldest = 0xFFFFFFFFU;
+        for (size_t i = 0; i < kMaxRepeaterClients; ++i) {
+          if (!repeaterClients_[i].active) {
+            pick = i;
+            break;
+          }
+          if (repeaterClients_[i].lastActivitySec < oldest) {
+            oldest = repeaterClients_[i].lastActivitySec;
+            pick = i;
+          }
+        }
+        cli = &repeaterClients_[pick];
+        cli->active = true;
+        std::memcpy(cli->pubKey, senderPub, 32);
+        cli->lastTimestamp = 0;
+      }
+      if (senderTs <= cli->lastTimestamp) {
+        return true;  // Replay guard
+      }
+      cli->lastTimestamp = senderTs;
+      cli->lastActivitySec = nowSec;
+      cli->permissions = perms;
+      std::memcpy(cli->sharedSecret, sharedSecret, 32);
+
+      replyLen = rep::encodeRepeaterLoginOkPayload(nowSec, perms == rep::kPermAclAdmin, perms,
+                                                   esp_random(), replyBuf, sizeof(replyBuf));
+      ++repeaterStats_.remoteLogins;
+      Serial.printf("[REPEATER] Remote login OK (role=%s)\n",
+                    perms == rep::kPermAclAdmin ? "ADMIN" : "GUEST");
+    } else if (plain[4] == rep::kAnonReqTypeOwner) {
+      rep::writeLe32(replyBuf, senderTs);
+      rep::writeLe32(replyBuf + 4, nowSec);
+      const int n = snprintf(reinterpret_cast<char*>(replyBuf + 8), sizeof(replyBuf) - 8,
+                             "%s\nOff Grid OS Repeater", bsp_->settings().nodeName);
+      replyLen = (n > 0) ? (8U + static_cast<size_t>(n)) : 8U;
+    } else if (plain[4] == rep::kAnonReqTypeBasic) {
+      rep::writeLe32(replyBuf, senderTs);
+      rep::writeLe32(replyBuf + 4, nowSec);
+      replyBuf[8] = 0x00;
+      replyLen = 9U;
+    }
+
+    if (replyLen > 0) {
+      uint8_t wire[220]{};
+      const size_t wLen = rep::encodeRepeaterDatagram(
+          core::meshcore::PayloadType::Response, senderPub[0], id_.ed25519Pub[0], sharedSecret,
+          replyBuf, replyLen, wire, sizeof(wire));
+      if (wLen > 0) {
+        enqueueRepeaterTx(wire, wLen, true, 300U);
+      }
+    }
+    ++revision_;
+    return true;
+  }
+
+  // 2. PAYLOAD_TYPE_REQ (0x00): Remote Status / Telemetry / Neighbors / Owner / ACL
+  if (fv.payloadType == core::meshcore::PayloadType::Req && fv.payload[0] == id_.ed25519Pub[0]) {
+    const uint8_t srcHash = fv.payload[1];
+    RepeaterClient* cli = nullptr;
+    uint8_t plain[160]{};
+    size_t ptLen = 0;
+    for (size_t i = 0; i < kMaxRepeaterClients; ++i) {
+      if (!repeaterClients_[i].active || repeaterClients_[i].pubKey[0] != srcHash) continue;
+      ptLen = rep::decryptMeshCorePeerPayload(fv.payload, fv.payloadLen,
+                                              repeaterClients_[i].sharedSecret, plain,
+                                              sizeof(plain));
+      if (ptLen >= 5U) {
+        cli = &repeaterClients_[i];
+        break;
+      }
+    }
+    if (cli == nullptr) return false;
+    cli->lastActivitySec = nowSec;
+
+    const uint32_t senderTs = static_cast<uint32_t>(plain[0]) |
+                              (static_cast<uint32_t>(plain[1]) << 8) |
+                              (static_cast<uint32_t>(plain[2]) << 16) |
+                              (static_cast<uint32_t>(plain[3]) << 24);
+    const uint8_t reqType = plain[4];
+    uint8_t replyBuf[160]{};
+    size_t replyLen = 0;
+
+    if (reqType == rep::kReqTypeGetStatus) {
+      const auto bat = bsp_->power().readBattery();
+      const auto& rm = radio_->metrics();
+      uint16_t qCount = 0;
+      for (size_t i = 0; i < kRelayQueueCap; ++i) {
+        if (relayQueue_[i].active) ++qCount;
+      }
+      rep::WireRepeaterStatus wst{};
+      wst.battMilliVolts = bat.millivolts > 0 ? static_cast<uint16_t>(bat.millivolts) : 3950U;
+      wst.txQueueLen = qCount;
+      wst.noiseFloorDbm =
+          static_cast<int16_t>(rm.instantRssiDbm < -10.0f ? rm.instantRssiDbm : -120.0f);
+      wst.lastRssiDbm = static_cast<int16_t>(rm.lastRssiDbm < 0.0f ? rm.lastRssiDbm : -120.0f);
+      wst.packetsRecv = rm.rxCount;
+      wst.packetsSent = rm.txCount;
+      wst.totalAirTimeSec = repeaterStats_.totalTxAirtimeMs / 1000UL;
+      wst.totalUpTimeSec = millis() / 1000UL;
+      wst.sentFlood = repeaterStats_.relayedFlood + repeaterStats_.advertsSent;
+      wst.sentDirect = repeaterStats_.relayedDirect;
+      wst.recvFlood = rm.rxCount;
+      wst.recvDirect = 0;
+      wst.errEvents = 0;
+      wst.lastSnrQ4 = static_cast<int16_t>(rm.lastSnrDb * 4.0f);
+      wst.directDups = 0;
+      wst.floodDups = static_cast<uint16_t>(
+          repeaterStats_.droppedDup > 65535UL ? 65535U : repeaterStats_.droppedDup);
+      wst.totalRxAirTimeSec = millis() / 1000UL;
+      wst.recvErrors = rm.crcErrCount;
+      replyLen = rep::encodeRepeaterStatusPayload(senderTs, wst, replyBuf, sizeof(replyBuf));
+    } else if (reqType == rep::kReqTypeGetTelemetryData) {
+      const auto bat = bsp_->power().readBattery();
+      const uint16_t mv = bat.millivolts > 0 ? static_cast<uint16_t>(bat.millivolts) : 3950U;
+      replyLen = rep::encodeRepeaterTelemetryPayload(senderTs, mv, replyBuf, sizeof(replyBuf));
+    } else if (reqType == rep::kReqTypeGetOwnerInfo) {
+      rep::writeLe32(replyBuf, senderTs);
+      const int n = snprintf(reinterpret_cast<char*>(replyBuf + 4), sizeof(replyBuf) - 4,
+                             "%s\n%s\nOff Grid OS Repeater", "v1.19.0", bsp_->settings().nodeName);
+      replyLen = (n > 0) ? (4U + static_cast<size_t>(n)) : 4U;
+    } else if (reqType == rep::kReqTypeGetAccessList && cli->permissions == rep::kPermAclAdmin) {
+      rep::writeLe32(replyBuf, senderTs);
+      size_t ofs = 4;
+      for (size_t i = 0; i < kMaxRepeaterClients && ofs + 7 <= sizeof(replyBuf) - 4; ++i) {
+        if (!repeaterClients_[i].active) continue;
+        std::memcpy(replyBuf + ofs, repeaterClients_[i].pubKey, 6);
+        ofs += 6;
+        replyBuf[ofs++] = repeaterClients_[i].permissions;
+      }
+      replyLen = ofs;
+    } else if (reqType == rep::kReqTypeGetNeighbours && ptLen >= 12U && plain[5] == 0U) {
+      const uint8_t reqCount = plain[6];
+      const uint16_t reqOffset =
+          static_cast<uint16_t>(plain[7]) | (static_cast<uint16_t>(plain[8]) << 8);
+      uint8_t prefixLen = plain[10];
+      if (prefixLen == 0U || prefixLen > 32U) prefixLen = 4U;
+
+      uint16_t totalNb = static_cast<uint16_t>(repeaterNeighborCount());
+      uint16_t sentNb = 0;
+      uint8_t listBuf[128]{};
+      size_t listOfs = 0;
+      uint16_t idxSeen = 0;
+      for (size_t i = 0; i < kMaxRepeaterNeighbors && sentNb < reqCount; ++i) {
+        if (!repeaterNeighbors_[i].active) continue;
+        if (idxSeen++ < reqOffset) continue;
+        const size_t entrySz = static_cast<size_t>(prefixLen) + 5U;
+        if (listOfs + entrySz > sizeof(listBuf)) break;
+        std::memcpy(listBuf + listOfs, repeaterNeighbors_[i].pubKey, prefixLen);
+        listOfs += prefixLen;
+        const uint32_t age =
+            (nowSec >= repeaterNeighbors_[i].heardSec) ? (nowSec - repeaterNeighbors_[i].heardSec) : 0U;
+        rep::writeLe32(listBuf + listOfs, age);
+        listOfs += 4;
+        listBuf[listOfs++] = static_cast<uint8_t>(repeaterNeighbors_[i].snrQ4);
+        ++sentNb;
+      }
+      rep::writeLe32(replyBuf, senderTs);
+      rep::writeLe16(replyBuf + 4, totalNb);
+      rep::writeLe16(replyBuf + 6, sentNb);
+      if (listOfs > 0) std::memcpy(replyBuf + 8, listBuf, listOfs);
+      replyLen = 8U + listOfs;
+    }
+
+    if (replyLen > 0) {
+      uint8_t wire[220]{};
+      const size_t wLen = rep::encodeRepeaterDatagram(
+          core::meshcore::PayloadType::Response, cli->pubKey[0], id_.ed25519Pub[0],
+          cli->sharedSecret, replyBuf, replyLen, wire, sizeof(wire));
+      if (wLen > 0) {
+        enqueueRepeaterTx(wire, wLen, true, 300U);
+      }
+      ++repeaterStats_.remoteRequests;
+      ++revision_;
+    }
+    return true;
+  }
+
+  // 3. PAYLOAD_TYPE_TXT_MSG with TXT_TYPE_CLI_DATA / TXT_TYPE_CLI_COMMAND from Admin ACL client
+  if (fv.payloadType == core::meshcore::PayloadType::TxtMsg && fv.payload[0] == id_.ed25519Pub[0]) {
+    const uint8_t srcHash = fv.payload[1];
+    RepeaterClient* cli = nullptr;
+    uint8_t plain[192]{};
+    size_t ptLen = 0;
+    for (size_t i = 0; i < kMaxRepeaterClients; ++i) {
+      if (!repeaterClients_[i].active || repeaterClients_[i].pubKey[0] != srcHash) continue;
+      ptLen = rep::decryptMeshCorePeerPayload(fv.payload, fv.payloadLen,
+                                              repeaterClients_[i].sharedSecret, plain,
+                                              sizeof(plain));
+      if (ptLen >= 6U) {
+        cli = &repeaterClients_[i];
+        break;
+      }
+    }
+    if (cli == nullptr) return false;
+    const uint8_t txtType = (plain[4] >> 2) & 0x3FU;
+    if (txtType != rep::kTxtTypeCliData && txtType != rep::kTxtTypeCliCommand) {
+      return false;  // Normal chat DM -> let standard MeshService DM handler process it
+    }
+    if (cli->permissions != rep::kPermAclAdmin) {
+      return true;  // Non-admin CLI ignored
+    }
+    cli->lastActivitySec = nowSec;
+    plain[ptLen < sizeof(plain) ? ptLen : sizeof(plain) - 1U] = '\0';
+    const char* cmd = reinterpret_cast<const char*>(plain + 5);
+    char replyText[150]{};
+    if (std::strcmp(cmd, "ver") == 0) {
+      snprintf(replyText, sizeof(replyText), "v1.19.0 (Off Grid OS Repeater)");
+    } else if (std::strcmp(cmd, "clock") == 0) {
+      snprintf(replyText, sizeof(replyText), "%lu", static_cast<unsigned long>(nowSec));
+    } else if (std::strcmp(cmd, "get name") == 0) {
+      snprintf(replyText, sizeof(replyText), "-> %s", bsp_->settings().nodeName);
+    } else if (std::strcmp(cmd, "get freq") == 0) {
+      const auto& rc = radio_->config();
+      snprintf(replyText, sizeof(replyText), "-> %lu.%03lu SF%u BW%lu CR%u",
+               static_cast<unsigned long>(rc.freqKhz / 1000U),
+               static_cast<unsigned long>(rc.freqKhz % 1000U), static_cast<unsigned>(rc.sf),
+               static_cast<unsigned long>(rc.bwHz / 1000U), static_cast<unsigned>(rc.crDenom));
+    } else if (std::strcmp(cmd, "get tx") == 0) {
+      snprintf(replyText, sizeof(replyText), "-> %d dBm", static_cast<int>(radio_->config().txPowerDbm));
+    } else if (std::strcmp(cmd, "get repeat") == 0) {
+      snprintf(replyText, sizeof(replyText), "-> %s", repeaterCfg_.enabled ? "on" : "off");
+    } else if (std::strcmp(cmd, "set repeat off") == 0) {
+      auto nc = repeaterCfg_;
+      nc.enabled = false;
+      setRepeaterConfig(nc, true);
+      snprintf(replyText, sizeof(replyText), "OK - repeat off");
+    } else if (std::strcmp(cmd, "advert") == 0) {
+      sendAnnounce(false);
+      snprintf(replyText, sizeof(replyText), "OK - Flood advert sent");
+    } else if (std::strcmp(cmd, "neighbors") == 0) {
+      snprintf(replyText, sizeof(replyText), "%u direct neighbors",
+               static_cast<unsigned>(repeaterNeighborCount()));
+    } else if (std::strcmp(cmd, "stats-core") == 0) {
+      const auto bat = bsp_->power().readBattery();
+      snprintf(replyText, sizeof(replyText), "bat=%umV up=%lus duty=%u%%",
+               static_cast<unsigned>(bat.millivolts), static_cast<unsigned long>(millis() / 1000UL),
+               static_cast<unsigned>(repeaterStats_.dutyPct));
+    } else if (std::strcmp(cmd, "stats-packets") == 0) {
+      snprintf(replyText, sizeof(replyText), "rx=%lu flood=%lu direct=%lu dup=%lu loop=%lu",
+               static_cast<unsigned long>(radio_->metrics().rxCount),
+               static_cast<unsigned long>(repeaterStats_.relayedFlood),
+               static_cast<unsigned long>(repeaterStats_.relayedDirect),
+               static_cast<unsigned long>(repeaterStats_.droppedDup),
+               static_cast<unsigned long>(repeaterStats_.droppedLoop));
+    } else if (std::strcmp(cmd, "reboot") == 0) {
+      snprintf(replyText, sizeof(replyText), "Rebooting...");
+      pendingRepeaterRebootAtMs_ = millis() + 1400U;
+    } else {
+      snprintf(replyText, sizeof(replyText), "Unknown cmd: %.40s", cmd);
+    }
+
+    uint8_t wire[220]{};
+    const size_t wLen = rep::encodeRepeaterCliReplyPacket(
+        cli->pubKey[0], id_.ed25519Pub[0], cli->sharedSecret, nowSec, replyText, wire, sizeof(wire));
+    if (wLen > 0) {
+      enqueueRepeaterTx(wire, wLen, true, 500U);
+    }
+    ++repeaterStats_.remoteRequests;
+    ++revision_;
+    return true;
+  }
+
+  return false;
+}
+
+void MeshService::considerRepeaterRelay(const radio::RadioPacket& pkt) {
+  if (!repeaterCfg_.enabled || radio_ == nullptr || radio_->metrics().listenOnly) return;
+  if (pkt.crcError || pkt.len < 3) return;
+
+  const auto proto = activeProtocol();
+  if (proto == core::MeshProtocol::MeshCore && !repeaterCfg_.relayMeshCore) return;
+  if (proto == core::MeshProtocol::Meshtastic && !repeaterCfg_.relayMeshtastic) return;
+
+  // Handle remote repeater server requests addressed to THIS node first (don't flood-relay them!)
+  if (proto == core::MeshProtocol::MeshCore && handleRepeaterServerRx(pkt)) {
+    return;
+  }
+
+  uint8_t relayWire[255]{};
+  size_t relayLen = 0;
+  uint64_t dedupKey = 0;
+  core::repeater::RelayDecision dec = core::repeater::RelayDecision::Ignore;
+  bool isDiscoverResp = false;
+
+  // MeshCore zero-hop Node Discovery (CONTROL 0x80 DISCOVER_REQ) -> rate-limited Repeater reply
+  if (proto == core::MeshProtocol::MeshCore) {
+    core::meshcore::FrameView fv{};
+    if (core::meshcore::parseFrame(pkt.data, pkt.len, fv) &&
+        fv.routeType == core::meshcore::RouteType::Direct &&
+        fv.payloadType == core::meshcore::PayloadType::Control && fv.hopCount == 0U &&
+        fv.payloadLen >= 6U && (fv.payload[0] & 0xF0U) == 0x80U) {
+      const uint32_t nowMs = millis();
+      const uint8_t typeFilter = fv.payload[1];
+      if ((lastDiscoverRespMs_ == 0U || (nowMs - lastDiscoverRespMs_) >= 15000U) &&
+          (typeFilter & (1U << static_cast<uint8_t>(core::meshcore::NodeRole::Repeater))) != 0U) {
+        const bool prefixOnly = (fv.payload[0] & 0x01U) != 0U;
+        const size_t keyBytes = prefixOnly ? 8U : 32U;
+        int32_t snrQ = static_cast<int32_t>(pkt.snrDb * 4.0f);
+        if (snrQ < -128) snrQ = -128;
+        if (snrQ > 127) snrQ = 127;
+        relayWire[0] = static_cast<uint8_t>(
+            (static_cast<uint8_t>(core::meshcore::PayloadType::Control) << 2) |
+            static_cast<uint8_t>(core::meshcore::RouteType::Direct));
+        relayWire[1] = 0x00;
+        relayWire[2] =
+            static_cast<uint8_t>(0x90U | static_cast<uint8_t>(core::meshcore::NodeRole::Repeater));
+        relayWire[3] = static_cast<uint8_t>(static_cast<int8_t>(snrQ));
+        std::memcpy(relayWire + 4, fv.payload + 2, 4);
+        std::memcpy(relayWire + 8, id_.ed25519Pub, keyBytes);
+        relayLen = 8U + keyBytes;
+        dedupKey = core::repeater::fnv1a64Update(core::repeater::fnv1a64Init(), fv.payload, 6);
+        lastDiscoverRespMs_ = (nowMs == 0U) ? 1U : nowMs;
+        isDiscoverResp = true;
+        dec = core::repeater::RelayDecision::RelayDirect;
+      }
+    }
+  }
+
+  if (dec == core::repeater::RelayDecision::Ignore) {
+    if (proto == core::MeshProtocol::MeshCore) {
+      dec = core::repeater::prepareMeshCoreRelay(pkt.data, pkt.len, id_.ed25519Pub, pkt.snrDb,
+                                                 repeaterCfg_.maxFloodHops, relayWire,
+                                                 sizeof(relayWire), relayLen, dedupKey,
+                                                 repeaterCfg_.loopDetect);
+    } else {
+      dec = core::repeater::prepareMeshtasticRelay(pkt.data, pkt.len, id_.meshtasticNodeId,
+                                                   relayWire, sizeof(relayWire), relayLen,
+                                                   dedupKey);
+    }
+  }
+
+  if (dec == core::repeater::RelayDecision::Ignore) return;
+  ++repeaterStats_.rxConsidered;
+
+  if (dec == core::repeater::RelayDecision::MaxHops) {
+    ++repeaterStats_.droppedMaxHops;
+    ++revision_;
+    return;
+  }
+  if (dec == core::repeater::RelayDecision::Looped) {
+    ++repeaterStats_.droppedLoop;
+    ++revision_;
+    return;
+  }
+
+  if (relayDedup_.checkAndInsert(dedupKey)) {
+    ++repeaterStats_.droppedDup;
+    if (dec == core::repeater::RelayDecision::RelayFlood) {
+      for (size_t i = 0; i < kRelayQueueCap; ++i) {
+        if (relayQueue_[i].active && !relayQueue_[i].isDirect &&
+            relayQueue_[i].dedupKey == dedupKey) {
+          relayQueue_[i].active = false;
+        }
+      }
+    }
+    ++revision_;
+    return;
+  }
+
+  const auto& rc = radio_->config();
+  const auto budget = core::computeLinkBudget(rc.bwHz, rc.sf, rc.crDenom, rc.txPowerDbm,
+                                              rc.preambleLen, relayLen, rc.crcEnabled);
+  const uint32_t estAirMs =
+      budget.airtimeMs > 10.0f ? static_cast<uint32_t>(budget.airtimeMs + 1.0f) : 25U;
+  const bool isDirect = (dec == core::repeater::RelayDecision::RelayDirect);
+  const uint8_t rnd = static_cast<uint8_t>(esp_random() & 0xFFU);
+  // Widened random backoff on DISCOVER_RESP (250..1200ms) so multiple nearby repeaters don't collide
+  const uint32_t backoffMs =
+      isDiscoverResp ? (250U + (static_cast<uint32_t>(rnd) * 4U))
+                     : core::repeater::computeRelayBackoffMs(pkt.snrDb, estAirMs, isDirect, rnd);
+  if (enqueueRepeaterTx(relayWire, relayLen, isDirect, backoffMs)) {
+    for (size_t i = 0; i < kRelayQueueCap; ++i) {
+      if (relayQueue_[i].active && relayQueue_[i].dedupKey == 0 &&
+          relayQueue_[i].wireLen == relayLen) {
+        relayQueue_[i].dedupKey = dedupKey;
+        break;
+      }
+    }
+  }
+}
+
+void MeshService::tickRepeater(uint32_t nowMs) {
+  if (pendingRepeaterRebootAtMs_ != 0U &&
+      static_cast<int32_t>(nowMs - pendingRepeaterRebootAtMs_) >= 0) {
+    pendingRepeaterRebootAtMs_ = 0U;
+    ESP.restart();
+  }
+  if (!repeaterCfg_.enabled || radio_ == nullptr) return;
+
+  if ((nowMs - lastRepeaterDutySyncMs_) >= 2000U) {
+    lastRepeaterDutySyncMs_ = nowMs;
+    repeaterStats_.airtimeMs60s = dutyTracker_.windowAirtimeMs(nowMs);
+    repeaterStats_.dutyPct = dutyTracker_.dutyPct(nowMs);
+  }
+
+  if (radio_->metrics().transmitting || radio_->metrics().listenOnly) return;
+
+  size_t pick = kRelayQueueCap;
+  for (size_t i = 0; i < kRelayQueueCap; ++i) {
+    const auto& q = relayQueue_[i];
+    if (!q.active) continue;
+    if (static_cast<int32_t>(nowMs - q.sendAtMs) < 0) continue;
+    if (pick == kRelayQueueCap || (q.isDirect && !relayQueue_[pick].isDirect) ||
+        (q.isDirect == relayQueue_[pick].isDirect &&
+         static_cast<int32_t>(q.sendAtMs - relayQueue_[pick].sendAtMs) < 0)) {
+      pick = i;
+    }
+  }
+
+  if (pick < kRelayQueueCap) {
+    auto& q = relayQueue_[pick];
+    q.active = false;
+    if (!dutyTracker_.canTransmit(nowMs, q.estAirtimeMs, repeaterCfg_.maxDutyCyclePct)) {
+      ++repeaterStats_.droppedDuty;
+      ++revision_;
+      return;
+    }
+    const auto err = radio_->transmit(q.wire, q.wireLen);
+    if (err == core::Error::Ok) {
+      dutyTracker_.recordTx(nowMs, q.estAirtimeMs);
+      repeaterStats_.totalTxAirtimeMs += q.estAirtimeMs;
+      repeaterStats_.airtimeMs60s = dutyTracker_.windowAirtimeMs(nowMs);
+      repeaterStats_.dutyPct = dutyTracker_.dutyPct(nowMs);
+      if (q.isDirect) {
+        ++repeaterStats_.relayedDirect;
+      } else {
+        ++repeaterStats_.relayedFlood;
+      }
+      Serial.printf("[REPEATER TX] %s len=%u air=%lums duty=%u%%\n",
+                    q.isDirect ? "DIRECT" : "FLOOD", static_cast<unsigned>(q.wireLen),
+                    static_cast<unsigned long>(q.estAirtimeMs),
+                    static_cast<unsigned>(repeaterStats_.dutyPct));
+      ++revision_;
+      return;
+    }
+  }
+
+  // Dual advert schedule: polite Zero-Hop local advert + periodic Flood advert
+  if (repeaterCfg_.localAdvertIntervalMin > 0U && nextLocalAdvertMs_ != 0U &&
+      static_cast<int32_t>(nowMs - nextLocalAdvertMs_) >= 0) {
+    nextLocalAdvertMs_ =
+        nowMs + static_cast<uint32_t>(repeaterCfg_.localAdvertIntervalMin) * 60000UL;
+    if (sendAnnounce(true) == core::Error::Ok) {
+      Serial.println("[REPEATER] Sent periodic Zero-Hop Local Advert");
+    }
+    return;
+  }
+
+  if (repeaterCfg_.advertIntervalMin > 0U && nextRepeaterAdvertMs_ != 0U &&
+      static_cast<int32_t>(nowMs - nextRepeaterAdvertMs_) >= 0) {
+    nextRepeaterAdvertMs_ =
+        nowMs + static_cast<uint32_t>(repeaterCfg_.advertIntervalMin) * 60000UL;
+    if (sendAnnounce(false) == core::Error::Ok) {
+      Serial.println("[REPEATER] Sent periodic Flood Repeater Advert");
+    }
+  }
+}
+
 void MeshService::handleRxPacket(const radio::RadioPacket& pkt) {
   if (!initialized_ || pkt.crcError || pkt.len == 0) return;
   syncDefaultMeshtasticChannel();
+  if (repeaterCfg_.enabled) {
+    considerRepeaterRelay(pkt);
+  }
   if (activeProtocol() == core::MeshProtocol::Meshtastic) {
     handleMeshtasticRx(pkt);
   } else {
@@ -911,6 +1592,9 @@ void MeshService::handleMeshCoreRx(const radio::RadioPacket& pkt) {
       snprintf(peer->lastPreview, sizeof(peer->lastPreview), "%s · %u hop%s",
                core::meshcore::nodeRoleLabel(peer->nodeRole), static_cast<unsigned>(fv.hopCount),
                fv.hopCount == 1 ? "" : "s");
+    }
+    if (fv.hopCount == 0U) {
+      recordRepeaterNeighbor(mcDecScratch_.advertPubKey, mcDecScratch_.timestampSec, pkt.snrDb);
     }
     dirtyPeers_ = true;
     ++revision_;
@@ -1601,7 +2285,7 @@ core::Error MeshService::sendDirectMessage(uint32_t peerNodeId,
   return core::Error::Ok;
 }
 
-core::Error MeshService::sendAnnounce() {
+core::Error MeshService::sendAnnounce(bool zeroHop) {
   if (!initialized_ || radio_ == nullptr) return core::Error::NotInitialized;
   syncDefaultMeshtasticChannel();
   if (activeProtocol() == core::MeshProtocol::MeshCore) {
@@ -1616,11 +2300,18 @@ core::Error MeshService::sendAnnounce() {
         lonE7 = ps.lonE7;
       }
     }
+    const auto role = repeaterCfg_.enabled ? core::meshcore::NodeRole::Repeater
+                                           : core::meshcore::NodeRole::Chat;
     const size_t wireLen = core::meshcore::encodeAdvertPacket(
-        id_.ed25519Seed, id_.ed25519Pub, currentEpochSec(), core::meshcore::NodeRole::Chat,
-        bsp_->settings().nodeName, hasPos, latE7, lonE7, txWire_, sizeof(txWire_));
+        id_.ed25519Seed, id_.ed25519Pub, currentEpochSec(), role, bsp_->settings().nodeName, hasPos,
+        latE7, lonE7, txWire_, sizeof(txWire_), zeroHop);
     if (wireLen == 0) return core::Error::InvalidArg;
-    return radio_->transmit(txWire_, wireLen);
+    const auto err = radio_->transmit(txWire_, wireLen);
+    if (err == core::Error::Ok && repeaterCfg_.enabled) {
+      ++repeaterStats_.advertsSent;
+      ++revision_;
+    }
+    return err;
   }
   const core::MeshChannel* defCh = findChannelById(0);
   if (defCh == nullptr) return core::Error::NotFound;
@@ -1791,6 +2482,9 @@ void MeshService::tick(uint32_t nowMs) {
       }
     }
   }
+
+  // Repeater relay queue & periodic Repeater Advert beacon
+  tickRepeater(nowMs);
 
   // Debounce message & peer persistence to LittleFS (at most once every 5 s)
   if ((dirtyMessages_ || dirtyPeers_) && (nowMs - lastMsgSaveMs_) >= 5000U) {

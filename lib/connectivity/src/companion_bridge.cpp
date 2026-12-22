@@ -447,8 +447,11 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
         lonE6 = gps_->snapshot().lonE7 / 10;
       }
 #endif
+      const uint8_t advRole = mesh_->repeaterConfig().enabled
+                                  ? static_cast<uint8_t>(core::meshcore::NodeRole::Repeater)
+                                  : static_cast<uint8_t>(core::meshcore::NodeRole::Chat);
       const size_t n = mc::encodeSelfInfo(
-          1, static_cast<uint8_t>(rc.txPowerDbm > 0 ? rc.txPowerDbm : 22), 22,
+          advRole, static_cast<uint8_t>(rc.txPowerDbm > 0 ? rc.txPowerDbm : 22), 22,
           mesh_->identity().ed25519Pub, latE6, lonE6, rc.freqKhz, rc.bwHz, rc.sf, rc.crDenom,
           bsp_->settings().nodeName, txScratch_, sizeof(txScratch_), mcMultiAcks_, mcAdvLocPolicy_,
           mcTelemetryModes_, mcManualAddContacts_);
@@ -965,11 +968,13 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
           lonE7 = gps_->snapshot().lonE7;
         }
 #endif
+        const auto role = mesh_->repeaterConfig().enabled ? core::meshcore::NodeRole::Repeater
+                                                          : core::meshcore::NodeRole::Chat;
         txScratch_[0] = mc::kRespExportContact;
         const size_t pktLen = core::meshcore::encodeAdvertPacket(
-            mesh_->identity().ed25519Seed, mesh_->identity().ed25519Pub, currentEpochSec(),
-            core::meshcore::NodeRole::Chat, bsp_->settings().nodeName, hasPos, latE7, lonE7,
-            txScratch_ + 1, sizeof(txScratch_) - 1);
+            mesh_->identity().ed25519Seed, mesh_->identity().ed25519Pub, currentEpochSec(), role,
+            bsp_->settings().nodeName, hasPos, latE7, lonE7, txScratch_ + 1,
+            sizeof(txScratch_) - 1);
         if (pktLen > 0) {
           sendMeshCoreResp(txScratch_, 1U + pktLen, viaTcp);
         } else {

@@ -918,6 +918,60 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           </div>
         </div>
 
+        <div class="sec-label">Repeater Mode (MeshCore &amp; Meshtastic)</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info"><div class="row-title">Enable LoRa Repeater</div><div class="row-sub" id="repStatsSub">Off · Companion chat node only</div></div>
+            <label class="switch"><input type="checkbox" id="repEn" onchange="saveRepeaterQuick({enabled:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Relay MeshCore Traffic</div><div class="row-sub">Flood path append, Direct routing, Trace SNR &amp; Repeater Advert</div></div>
+            <label class="switch"><input type="checkbox" id="repMc" onchange="saveRepeaterQuick({relayMeshCore:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Relay Meshtastic Traffic</div><div class="row-sub">Decrement hop_limit &amp; rebroadcast with SNR-weighted backoff</div></div>
+            <label class="switch"><input type="checkbox" id="repMt" onchange="saveRepeaterQuick({relayMeshtastic:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Max Flood Hops</div><div class="row-sub">MeshCore hop limit (1–63, default 16)</div></div>
+            <input class="input input-sm num" id="repHops" type="number" min="1" max="63" value="16">
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Max TX Duty Cycle (%)</div><div class="row-sub">Rolling 60s airtime cap (1–50%, prevents channel storms)</div></div>
+            <input class="input input-sm num" id="repDuty" type="number" min="1" max="50" value="10">
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Loop Detection</div><div class="row-sub">Official MeshCore full-path loop guard</div></div>
+            <select class="input input-sm" id="repLoop" onchange="saveRepeaterQuick({loopDetect:+this.value})">
+              <option value="0">Off</option>
+              <option value="1">Minimal</option>
+              <option value="2">Moderate (Default)</option>
+              <option value="3">Strict</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Local 0-Hop Advert (min)</div><div class="row-sub">Polite direct-neighbor beacon (0 = off, default 60m)</div></div>
+            <input class="input input-sm num" id="repLocAdvMin" type="number" min="0" max="720" value="60">
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Flood Advert Interval (min)</div><div class="row-sub">Regional mesh beacon (0 = manual only, default 180m)</div></div>
+            <input class="input input-sm num" id="repAdvMin" type="number" min="0" max="720" value="180">
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Remote Admin Password</div><div class="row-sub">For MeshCore app Remote Login, Status &amp; CLI (default: password)</div></div>
+            <input class="input input-sm" id="repAdminPw" type="password" maxlength="15" placeholder="Unchanged">
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Repeater Controls</div><div class="row-sub" id="repDropSub">Dupes: 0 · Loops: 0 · Neighbors: 0 · Logins: 0</div></div>
+            <div class="row-ctrl">
+              <button class="btn btn-sm btn-primary" onclick="saveRepeaterParams()">Save</button>
+              <button class="btn btn-sm" onclick="saveRepeaterQuick({sendLocalAdvert:true},'0-hop Local Advert sent')">Local Adv</button>
+              <button class="btn btn-sm" onclick="saveRepeaterQuick({sendAdvert:true},'Flood Repeater Advert sent')">Flood Adv</button>
+              <button class="btn btn-sm" onclick="saveRepeaterQuick({resetStats:true},'Repeater stats reset')">Reset</button>
+            </div>
+          </div>
+        </div>
+
         <div class="sec-label" style="display:flex;align-items:center;justify-content:space-between;margin-right:4px">
           <span>Live RF Packet Log</span>
           <button class="btn btn-sm" onclick="loadPackets()">Refresh</button>
@@ -2180,6 +2234,7 @@ function render(s){
     <div>Meshtastic TCP (:4403): <strong>${c.companion.mtTcpConn?'Connected':'Listening'}</strong></div>
     <div>MQTT Bridge: <strong>${c.mqtt&&c.mqtt.connected?'Connected ('+c.mqtt.rxDecoded+' rx)':'Off'+(c.mqtt&&c.mqtt.connecting?' · Connecting':'')}</strong></div>
     <div>Bluetooth: <strong>${c.ble.enabled?'On · '+esc(c.ble.profileName):'Off · '+esc(c.ble.profileName)}</strong></div>
+    <div>Repeater: <strong>${s.repeater&&s.repeater.enabled?'ON ('+((s.repeater.stats.relayedFlood||0)+(s.repeater.stats.relayedDirect||0))+' relayed · '+(s.repeater.stats.dutyPct||0)+'% air)':'Off'}</strong></div>
     <div>Mesh: <strong class="num">${s.mesh.channelCount} ch · ${s.mesh.peerCount} peers · ${s.mesh.msgCount} msgs</strong></div>`;
   $('ovHealthList').innerHTML=`
     <div>Web Console: <strong class="mono">http://${esc(c.web.hostname)}.local/</strong></div>
@@ -2194,6 +2249,7 @@ function render(s){
 
   // Radio form (only overwrite when not editing)
   if(!radioDirty)syncRadioFormFromState(r);
+  if(s.repeater)syncRepeaterUi(s.repeater);
 
   // Connectivity Tab
   $('wifiStatusTitle').textContent=c.wifi.connected?`Connected · ${c.wifi.ssid}`:'Wi-Fi Station';
@@ -2355,6 +2411,41 @@ async function triggerAgcReset(){
     toast('SX1262 AGC recalibrated','ok');
     await pollStatus();
   }catch(e){toast(e.message,'err');}
+}
+function syncRepeaterUi(rp){
+  if(!$('repEn'))return;
+  $('repEn').checked=!!rp.enabled;
+  $('repMc').checked=rp.relayMeshCore!==false;
+  $('repMt').checked=rp.relayMeshtastic!==false;
+  if(document.activeElement!==$('repLoop'))$('repLoop').value=String(rp.loopDetect!=null?rp.loopDetect:2);
+  if(document.activeElement!==$('repHops'))$('repHops').value=rp.maxFloodHops||16;
+  if(document.activeElement!==$('repDuty'))$('repDuty').value=rp.maxDutyCyclePct||10;
+  if(document.activeElement!==$('repLocAdvMin'))$('repLocAdvMin').value=rp.localAdvertIntervalMin!=null?rp.localAdvertIntervalMin:60;
+  if(document.activeElement!==$('repAdvMin'))$('repAdvMin').value=rp.advertIntervalMin!=null?rp.advertIntervalMin:180;
+  const st=rp.stats||{};
+  $('repStatsSub').textContent=rp.enabled
+    ?`ON · Relayed ${st.relayedFlood||0} flood, ${st.relayedDirect||0} direct · Duty ${st.dutyPct||0}%`
+    :'Off · Companion chat node only';
+  $('repDropSub').textContent=`Dupes: ${st.droppedDup||0} · Loops: ${st.droppedLoop||0} · MaxHops: ${st.droppedMaxHops||0} · Neighbors: ${rp.neighbors||0} · Logins: ${st.remoteLogins||0} · Adv: ${st.advertsSent||0}`;
+}
+async function saveRepeaterQuick(payload,msg){
+  try{
+    await api('/api/v1/mesh/repeater',payload);
+    toast(msg||(payload.enabled===true?'Repeater Mode ON':(payload.enabled===false?'Repeater Mode OFF':'Repeater updated')),'ok');
+    await pollStatus();
+  }catch(e){toast(e.message,'err');}
+}
+async function saveRepeaterParams(){
+  const p={
+    maxFloodHops:+$('repHops').value||16,
+    maxDutyCyclePct:+$('repDuty').value||10,
+    loopDetect:+$('repLoop').value,
+    localAdvertIntervalMin:+$('repLocAdvMin').value||0,
+    advertIntervalMin:+$('repAdvMin').value||0
+  };
+  const pw=($('repAdminPw').value||'').trim();
+  if(pw){p.adminPassword=pw;$('repAdminPw').value='';}
+  await saveRepeaterQuick(p,'Repeater settings saved');
 }
 function markRadioDirty(){radioDirty=true;$('radioDock').classList.add('show');}
 function revertRadioForm(){radioDirty=false;if(S)syncRadioFormFromState(S.radio);toast('Reverted');}

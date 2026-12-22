@@ -232,10 +232,13 @@ void drawOledPage() {
   char hdrLeft[16];
   char hdrRight[12];
   if (gOledPage == 0) {
+    const bool repOn = (gMesh != nullptr && gMesh->repeaterConfig().enabled);
     snprintf(hdrLeft, sizeof(hdrLeft), "%.11s", st.nodeName[0] ? st.nodeName : "OffGrid");
     snprintf(hdrRight, sizeof(hdrRight), "%s %u%%",
-             rc.profile == lily::core::RadioProfile::MeshCore ? "MC"
-             : (rc.profile == lily::core::RadioProfile::Meshtastic ? "MT" : "RL"),
+             repOn ? "RPT"
+                   : (rc.profile == lily::core::RadioProfile::MeshCore
+                          ? "MC"
+                          : (rc.profile == lily::core::RadioProfile::Meshtastic ? "MT" : "RL")),
              static_cast<unsigned>(bat.percent));
   } else if (gOledPage == 1) {
     snprintf(hdrLeft, sizeof(hdrLeft), "LAST MSG");
@@ -278,12 +281,20 @@ void drawOledPage() {
     }
     d.drawText(2, 39, line, true, 1);
 
-    const bool aiOn = (gAgent != nullptr && gAgent->config().enabled);
-    snprintf(line, sizeof(line), "P:%u M:%u U:%u%s",
-             static_cast<unsigned>(gMesh ? gMesh->peerCount() : 0),
-             static_cast<unsigned>(gMesh ? gMesh->messageCount() : 0),
-             static_cast<unsigned>(gMesh ? gMesh->totalUnreadCount() : 0),
-             aiOn ? " AI" : "");
+    const bool repOn = (gMesh != nullptr && gMesh->repeaterConfig().enabled);
+    if (repOn) {
+      const auto& rs = gMesh->repeaterStats();
+      snprintf(line, sizeof(line), "RPT:%lu D:%lu %u%%",
+               static_cast<unsigned long>(rs.relayedFlood + rs.relayedDirect),
+               static_cast<unsigned long>(rs.droppedDup), static_cast<unsigned>(rs.dutyPct));
+    } else {
+      const bool aiOn = (gAgent != nullptr && gAgent->config().enabled);
+      snprintf(line, sizeof(line), "P:%u M:%u U:%u%s",
+               static_cast<unsigned>(gMesh ? gMesh->peerCount() : 0),
+               static_cast<unsigned>(gMesh ? gMesh->messageCount() : 0),
+               static_cast<unsigned>(gMesh ? gMesh->totalUnreadCount() : 0),
+               aiOn ? " AI" : "");
+    }
     d.drawText(2, 52, line, true, 1);
   } else if (gOledPage == 1) {
     // Page 1: Last received message
@@ -427,6 +438,14 @@ void printDiagReport() {
                   static_cast<unsigned>(gMesh->peerCount()),
                   static_cast<unsigned>(gMesh->messageCount()),
                   static_cast<unsigned>(gMesh->totalUnreadCount()));
+    const auto& rcRep = gMesh->repeaterConfig();
+    const auto& rsRep = gMesh->repeaterStats();
+    Serial.printf("Repeater: %s (flood=%lu direct=%lu dup=%lu duty=%u%% adv=%lu)\n",
+                  rcRep.enabled ? "ON" : "OFF", static_cast<unsigned long>(rsRep.relayedFlood),
+                  static_cast<unsigned long>(rsRep.relayedDirect),
+                  static_cast<unsigned long>(rsRep.droppedDup),
+                  static_cast<unsigned>(rsRep.dutyPct),
+                  static_cast<unsigned long>(rsRep.advertsSent));
   }
   if (gWifi != nullptr) {
     Serial.printf("Wi-Fi:    %s (%s) IP=%s AP=%s(%s) saved=%u ac=%u PS=%d\n",
@@ -440,7 +459,7 @@ void printDiagReport() {
     Serial.printf("BLE:      %s name=%s mac=%s (%s)\n", gBle->isEnabled() ? "ON" : "OFF",
                   gBle->advertisedName(), gBle->localAddress(), gBle->statusText());
   }
-  Serial.println("Serial cmds: d=diag, b=ble, wf=wifi, w <ssid> <pass>, ap=hotspot, p=ping, r=reboot");
+  Serial.println("Serial cmds: d=diag, b=ble, wf=wifi, rep=repeater, w <ssid> <pass>, ap=hotspot, p=ping, r=reboot");
   Serial.println("========================================");
 }
 
@@ -537,6 +556,12 @@ void handleSerialLine(const char* line) {
     switchToBleMode(true);
   } else if (std::strcmp(line, "wf") == 0) {
     switchToWifiMode(true);
+  } else if (std::strcmp(line, "rep") == 0 && gMesh != nullptr) {
+    auto cfg = gMesh->repeaterConfig();
+    cfg.enabled = !cfg.enabled;
+    gMesh->setRepeaterConfig(cfg, true);
+    Serial.printf("[REPEATER] Toggled -> %s\n", cfg.enabled ? "ON" : "OFF");
+    gOledDirty = true;
   } else if (std::strcmp(line, "ap") == 0 && gWifi != nullptr) {
     if (gBle != nullptr && gBle->isEnabled()) gBle->setEnabled(false);
     saveBlePref(false);

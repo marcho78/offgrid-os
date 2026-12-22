@@ -269,6 +269,7 @@ void WebConsoleServer::registerRoutes() {
   server_.on("/api/v1/mesh/send", HTTP_POST, [this]() { handleMeshSend(); });
   server_.on("/api/v1/mesh/read", HTTP_POST, [this]() { handleMeshRead(); });
   server_.on("/api/v1/mesh/channels", HTTP_POST, [this]() { handleMeshChannels(); });
+  server_.on("/api/v1/mesh/repeater", HTTP_POST, [this]() { handleMeshRepeater(); });
 
   server_.on("/api/v1/map/meta", HTTP_GET, [this]() { handleMapMeta(); });
   server_.on("/api/v1/map/tile", HTTP_GET, [this]() { handleMapTile(); });
@@ -881,7 +882,36 @@ void WebConsoleServer::handleStatus() {
     j.append("\"enabled\":false,\"busy\":false,\"txActive\":false,\"hasApiKey\":false,"
              "\"revision\":0,\"replies\":0,\"hourlyUsed\":0,\"hourlyLimit\":20,\"status\":\"Off\"");
   }
-  j.append("}}");
+  const auto& repCfg = mesh_->repeaterConfig();
+  const auto& repSt = mesh_->repeaterStats();
+  j.appendf("},\"repeater\":{\"enabled\":%s,\"relayMeshCore\":%s,\"relayMeshtastic\":%s,"
+            "\"maxFloodHops\":%u,\"maxDutyCyclePct\":%u,\"loopDetect\":%u,"
+            "\"localAdvertIntervalMin\":%u,\"advertIntervalMin\":%u,"
+            "\"adminPassSet\":%s,\"guestPassSet\":%s,\"neighbors\":%u,"
+            "\"stats\":{\"rxConsidered\":%lu,\"relayedFlood\":%lu,\"relayedDirect\":%lu,"
+            "\"droppedDup\":%lu,\"droppedLoop\":%lu,\"droppedMaxHops\":%lu,\"droppedDuty\":%lu,"
+            "\"droppedQueue\":%lu,\"advertsSent\":%lu,\"remoteLogins\":%lu,\"remoteRequests\":%lu,"
+            "\"dutyPct\":%u}}}",
+            repCfg.enabled ? "true" : "false", repCfg.relayMeshCore ? "true" : "false",
+            repCfg.relayMeshtastic ? "true" : "false", static_cast<unsigned>(repCfg.maxFloodHops),
+            static_cast<unsigned>(repCfg.maxDutyCyclePct),
+            static_cast<unsigned>(repCfg.loopDetect),
+            static_cast<unsigned>(repCfg.localAdvertIntervalMin),
+            static_cast<unsigned>(repCfg.advertIntervalMin),
+            repCfg.adminPassword[0] != '\0' ? "true" : "false",
+            repCfg.guestPassword[0] != '\0' ? "true" : "false",
+            static_cast<unsigned>(mesh_->repeaterNeighborCount()),
+            static_cast<unsigned long>(repSt.rxConsidered),
+            static_cast<unsigned long>(repSt.relayedFlood),
+            static_cast<unsigned long>(repSt.relayedDirect),
+            static_cast<unsigned long>(repSt.droppedDup),
+            static_cast<unsigned long>(repSt.droppedLoop),
+            static_cast<unsigned long>(repSt.droppedMaxHops),
+            static_cast<unsigned long>(repSt.droppedDuty),
+            static_cast<unsigned long>(repSt.droppedQueue),
+            static_cast<unsigned long>(repSt.advertsSent),
+            static_cast<unsigned long>(repSt.remoteLogins),
+            static_cast<unsigned long>(repSt.remoteRequests), static_cast<unsigned>(repSt.dutyPct));
 
   sendJson(200, jsonBuf_);
 }
@@ -1080,6 +1110,87 @@ void WebConsoleServer::handleRadioPing() {
   if (err != core::Error::Ok) {
     sendErrJson(500, "TX_FAILED", core::errorToString(err));
     return;
+  }
+  sendOkJson();
+}
+
+void WebConsoleServer::handleMeshRepeater() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const String body = server_.arg("plain");
+  const char* s = body.c_str();
+  const size_t n = body.length();
+
+  auto cfg = mesh_->repeaterConfig();
+  bool changed = false;
+  bool bv = false;
+  int64_t iv = 0;
+
+  if (core::web::jsonGetBool(s, n, "enabled", bv)) {
+    cfg.enabled = bv;
+    changed = true;
+  }
+  if (core::web::jsonGetBool(s, n, "relayMeshCore", bv)) {
+    cfg.relayMeshCore = bv;
+    changed = true;
+  }
+  if (core::web::jsonGetBool(s, n, "relayMeshtastic", bv)) {
+    cfg.relayMeshtastic = bv;
+    changed = true;
+  }
+  if (core::web::jsonGetInt(s, n, "maxFloodHops", iv)) {
+    if (iv < 1) iv = 1;
+    if (iv > 63) iv = 63;
+    cfg.maxFloodHops = static_cast<uint8_t>(iv);
+    changed = true;
+  }
+  if (core::web::jsonGetInt(s, n, "maxDutyCyclePct", iv)) {
+    if (iv < 1) iv = 1;
+    if (iv > 50) iv = 50;
+    cfg.maxDutyCyclePct = static_cast<uint8_t>(iv);
+    changed = true;
+  }
+  if (core::web::jsonGetInt(s, n, "loopDetect", iv)) {
+    if (iv < 0) iv = 0;
+    if (iv > 3) iv = 3;
+    cfg.loopDetect = static_cast<uint8_t>(iv);
+    changed = true;
+  }
+  if (core::web::jsonGetInt(s, n, "localAdvertIntervalMin", iv)) {
+    if (iv < 0) iv = 0;
+    if (iv > 720) iv = 720;
+    cfg.localAdvertIntervalMin = static_cast<uint16_t>(iv);
+    changed = true;
+  }
+  if (core::web::jsonGetInt(s, n, "advertIntervalMin", iv)) {
+    if (iv < 0) iv = 0;
+    if (iv > 720) iv = 720;
+    cfg.advertIntervalMin = static_cast<uint16_t>(iv);
+    changed = true;
+  }
+  char passBuf[16]{};
+  if (core::web::jsonGetString(s, n, "adminPassword", passBuf, sizeof(passBuf)) &&
+      passBuf[0] != '\0') {
+    snprintf(cfg.adminPassword, sizeof(cfg.adminPassword), "%s", passBuf);
+    changed = true;
+  }
+  if (core::web::jsonGetString(s, n, "guestPassword", passBuf, sizeof(passBuf))) {
+    snprintf(cfg.guestPassword, sizeof(cfg.guestPassword), "%s", passBuf);
+    changed = true;
+  }
+  if (changed) {
+    mesh_->setRepeaterConfig(cfg, true);
+  }
+  if (core::web::jsonGetBool(s, n, "resetStats", bv) && bv) {
+    mesh_->resetRepeaterStats();
+  }
+  if (core::web::jsonGetBool(s, n, "sendLocalAdvert", bv) && bv) {
+    mesh_->sendAnnounce(true);
+  } else if (core::web::jsonGetBool(s, n, "sendAdvert", bv) && bv) {
+    mesh_->sendAnnounce(false);
+  }
+  if (hooks_.onDeviceSettingsUpdated != nullptr) {
+    hooks_.onDeviceSettingsUpdated(hooks_.ctx);
   }
   sendOkJson();
 }

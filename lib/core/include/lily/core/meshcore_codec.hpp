@@ -417,7 +417,8 @@ inline size_t encodeAdvertPacket(const uint8_t edSeed32[32],
                                  int32_t latE7,
                                  int32_t lonE7,
                                  uint8_t* outBuf,
-                                 size_t outCap) {
+                                 size_t outCap,
+                                 bool zeroHop = false) {
   if (edSeed32 == nullptr || edPub32 == nullptr || outBuf == nullptr) return 0;
 
   uint8_t appData[48]{};
@@ -456,8 +457,9 @@ inline size_t encodeAdvertPacket(const uint8_t edSeed32[32],
   const size_t totalLen = 2 + 32 + 4 + 64 + appLen;
   if (totalLen > outCap) return 0;
 
+  const RouteType rt = zeroHop ? RouteType::Direct : RouteType::Flood;
   outBuf[0] = static_cast<uint8_t>((static_cast<uint8_t>(PayloadType::Advert) << 2) |
-                                   static_cast<uint8_t>(RouteType::Flood));
+                                   static_cast<uint8_t>(rt));
   outBuf[1] = 0x00;  // path_len = 0
   std::memcpy(outBuf + 2, edPub32, 32);
   detail::writeLe32(outBuf + 34, timestampSec);
