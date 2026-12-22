@@ -58,11 +58,11 @@ lily::core::BacklightTimer gDisplayTimer{};
 uint16_t gLastDisplayTimeoutSec = 30;
 uint32_t gSleepChangedAtMs = 0;
 
-// PRG button (GPIO 0, active LOW) debounce, short/double/long press
+// PRG button (GPIO 0, active LOW) debounce, short/double/triple/long press
 bool gBtnPrev = false;
 uint32_t gBtnDownMs = 0;
 bool gBtnLongFired = false;
-bool gBtnSinglePending = false;
+uint8_t gBtnClickCount = 0;
 uint32_t gBtnLastReleaseMs = 0;
 bool gPreferBleMode = false;
 
@@ -159,6 +159,48 @@ void switchToWifiMode(bool persist) {
     }
   }
   gOledDirty = true;
+}
+
+void switchRadioProfile(lily::core::RadioProfile target) {
+  const auto prev = gRadio.config().profile;
+  if (prev == target) {
+    drawBootSplash(target == lily::core::RadioProfile::MeshCore ? "Already MeshCore"
+                                                               : "Already Meshtastic");
+    delay(450);
+    gOledPage = 0;
+    gOledDirty = true;
+    return;
+  }
+  const char* label =
+      (target == lily::core::RadioProfile::MeshCore) ? "Radio -> MeshCore" : "Radio -> Meshtastic";
+  drawBootSplash(label);
+  gRadio.switchProfile(target);
+  if (gMesh != nullptr) {
+    gMesh->syncDefaultMeshtasticChannel();
+  }
+  syncBleProfileToRadio();
+  Serial.printf("[RADIO] Switched profile -> %s (%lu.%03lu MHz SF%u)\n",
+                lily::core::profileName(gRadio.config().profile),
+                static_cast<unsigned long>(gRadio.config().freqKhz / 1000U),
+                static_cast<unsigned long>(gRadio.config().freqKhz % 1000U),
+                static_cast<unsigned>(gRadio.config().sf));
+  if (gBle != nullptr && gBle->isEnabled()) {
+    // Clean reboot refreshes BLE GATT UUID & advertised name cleanly for iOS/Android
+    Serial.println("[BLE] Rebooting to advertise updated radio BLE profile...");
+    Serial.flush();
+    delay(250);
+    ESP.restart();
+  }
+  delay(600);
+  gOledPage = 0;
+  gOledDirty = true;
+}
+
+void toggleRadioProfile() {
+  const auto next = (gRadio.config().profile == lily::core::RadioProfile::MeshCore)
+                        ? lily::core::RadioProfile::Meshtastic
+                        : lily::core::RadioProfile::MeshCore;
+  switchRadioProfile(next);
 }
 
 // Subtle RX/TX LED blink on GPIO 35
@@ -329,7 +371,9 @@ void drawOledPage() {
       d.drawText(2, 27, line, true, 1);
       snprintf(line, sizeof(line), "MAC:%.17s", gBle->localAddress());
       d.drawText(2, 39, line, true, 1);
-      d.drawText(2, 52, "2xPRG -> Wi-Fi mode", true, 1);
+      snprintf(line, sizeof(line), "2x:WiFi 3x:%s",
+               rc.profile == lily::core::RadioProfile::MeshCore ? "Meshtastic" : "MeshCore");
+      d.drawText(2, 52, line, true, 1);
     } else if (gWifi != nullptr && gWifi->isConnected()) {
       snprintf(line, sizeof(line), "STA: %.16s", gWifi->connectedSsid());
       d.drawText(2, 15, line, true, 1);
@@ -348,7 +392,9 @@ void drawOledPage() {
       d.drawText(2, 27, line, true, 1);
       snprintf(line, sizeof(line), "Clients: %u", static_cast<unsigned>(gWifi->softApClients()));
       d.drawText(2, 39, line, true, 1);
-      d.drawText(2, 52, "2xPRG -> BLE mode", true, 1);
+      snprintf(line, sizeof(line), "2x:BLE  3x:%s",
+               rc.profile == lily::core::RadioProfile::MeshCore ? "Meshtastic" : "MeshCore");
+      d.drawText(2, 52, line, true, 1);
     } else if (gWifi != nullptr && gWifi->isEnabled()) {
       snprintf(line, sizeof(line), "Wi-Fi: %.14s", gWifi->statusText());
       d.drawText(2, 15, line, true, 1);
@@ -356,7 +402,9 @@ void drawOledPage() {
         snprintf(line, sizeof(line), "SSID: %.15s", gWifi->config().saved[0].ssid);
         d.drawText(2, 29, line, true, 1);
       }
-      d.drawText(2, 52, "2xPRG -> BLE mode", true, 1);
+      snprintf(line, sizeof(line), "2x:BLE  3x:%s",
+               rc.profile == lily::core::RadioProfile::MeshCore ? "Meshtastic" : "MeshCore");
+      d.drawText(2, 52, line, true, 1);
     } else {
       d.drawText(2, 18, "Wi-Fi & BLE Off", true, 1);
       d.drawText(2, 34, "2xPRG -> Toggle BLE", true, 1);
@@ -378,9 +426,9 @@ void drawOledPage() {
              rp ? rp->label : "app0");
     d.drawText(2, 38, line, true, 1);
 
-    const uint32_t upMin = millis() / 60000UL;
-    snprintf(line, sizeof(line), "8B5:%s Up:%lum", rm.rxPatchApplied ? "OK" : "NO",
-             static_cast<unsigned long>(upMin));
+    snprintf(line, sizeof(line), "2x:%s 3x:%s",
+             (gBle != nullptr && gBle->isEnabled()) ? "WiFi" : "BLE ",
+             rc.profile == lily::core::RadioProfile::MeshCore ? "MT" : "MC");
     d.drawText(2, 52, line, true, 1);
   }
 
@@ -459,7 +507,7 @@ void printDiagReport() {
     Serial.printf("BLE:      %s name=%s mac=%s (%s)\n", gBle->isEnabled() ? "ON" : "OFF",
                   gBle->advertisedName(), gBle->localAddress(), gBle->statusText());
   }
-  Serial.println("Serial cmds: d=diag, b=ble, wf=wifi, rep=repeater, w <ssid> <pass>, ap=hotspot, p=ping, r=reboot");
+  Serial.println("Serial cmds: d=diag, b=ble, wf=wifi, mc=meshcore, mt=meshtastic, rep=repeater, w <ssid> <pass>, ap=hotspot, p=ping, r=reboot");
   Serial.println("========================================");
 }
 
@@ -556,6 +604,10 @@ void handleSerialLine(const char* line) {
     switchToBleMode(true);
   } else if (std::strcmp(line, "wf") == 0) {
     switchToWifiMode(true);
+  } else if (std::strcmp(line, "mc") == 0) {
+    switchRadioProfile(lily::core::RadioProfile::MeshCore);
+  } else if (std::strcmp(line, "mt") == 0) {
+    switchRadioProfile(lily::core::RadioProfile::Meshtastic);
   } else if (std::strcmp(line, "rep") == 0 && gMesh != nullptr) {
     auto cfg = gMesh->repeaterConfig();
     cfg.enabled = !cfg.enabled;
@@ -614,7 +666,7 @@ void pollSerialCommands() {
 void pollUserButton(uint32_t nowMs) {
   const bool down = (digitalRead(lily::bsp::pins::kUserBtn) == LOW);
   constexpr int32_t kSleepDebounceMs = 350;
-  constexpr uint32_t kDoubleClickWindowMs = 380U;
+  constexpr uint32_t kMultiClickWindowMs = 420U;
   const bool debounceOk =
       static_cast<int32_t>(nowMs - gSleepChangedAtMs) >= kSleepDebounceMs;
 
@@ -624,7 +676,7 @@ void pollUserButton(uint32_t nowMs) {
   } else if (down && gBtnPrev && !gBtnLongFired) {
     if ((nowMs - gBtnDownMs) >= 800U && debounceOk) {
       gBtnLongFired = true;
-      gBtnSinglePending = false;
+      gBtnClickCount = 0;
       if (gBsp.display().isSleeping()) {
         wakeOled(nowMs);
       } else {
@@ -634,33 +686,40 @@ void pollUserButton(uint32_t nowMs) {
   } else if (!down && gBtnPrev) {
     if (!gBtnLongFired && (nowMs - gBtnDownMs) >= 30U && debounceOk) {
       if (gBsp.display().isSleeping()) {
-        gBtnSinglePending = false;
+        gBtnClickCount = 0;
         wakeOled(nowMs);
-      } else if (gBtnSinglePending && (nowMs - gBtnLastReleaseMs) <= kDoubleClickWindowMs) {
-        // Double press PRG: toggle Bluetooth <-> Wi-Fi mode right on the Heltec
-        gBtnSinglePending = false;
-        gDisplayTimer.onActivity(nowMs);
-        if (gBle != nullptr && gBle->isEnabled()) {
-          drawBootSplash("Switching to Wi-Fi");
-          switchToWifiMode(true);
-        } else {
-          drawBootSplash("Switching to BLE..");
-          switchToBleMode(true);
-        }
-        gOledPage = 2;
-        gOledDirty = true;
       } else {
-        gBtnSinglePending = true;
+        ++gBtnClickCount;
         gBtnLastReleaseMs = nowMs;
+        if (gBtnClickCount >= 3U) {
+          // Triple press PRG: toggle MeshCore <-> Meshtastic radio (and BLE profile)
+          gBtnClickCount = 0;
+          gDisplayTimer.onActivity(nowMs);
+          toggleRadioProfile();
+        }
       }
     }
   }
 
-  if (gBtnSinglePending && !down && (nowMs - gBtnLastReleaseMs) > kDoubleClickWindowMs) {
-    gBtnSinglePending = false;
+  if (gBtnClickCount > 0U && !down && (nowMs - gBtnLastReleaseMs) > kMultiClickWindowMs) {
+    const uint8_t clicks = gBtnClickCount;
+    gBtnClickCount = 0;
     gDisplayTimer.onActivity(nowMs);
-    gOledPage = static_cast<uint8_t>((gOledPage + 1U) % kOledPageCount);
-    gOledDirty = true;
+    if (clicks == 1U) {
+      gOledPage = static_cast<uint8_t>((gOledPage + 1U) % kOledPageCount);
+      gOledDirty = true;
+    } else if (clicks == 2U) {
+      // Double press PRG: toggle Bluetooth <-> Wi-Fi mode right on the Heltec
+      if (gBle != nullptr && gBle->isEnabled()) {
+        drawBootSplash("Switching to Wi-Fi");
+        switchToWifiMode(true);
+      } else {
+        drawBootSplash("Switching to BLE..");
+        switchToBleMode(true);
+      }
+      gOledPage = 2;
+      gOledDirty = true;
+    }
   }
   gBtnPrev = down;
 }

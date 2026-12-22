@@ -1084,6 +1084,23 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
       } else if (std::strcmp(cmdStr, "advert") == 0) {
         mesh_->sendAnnounce();
         snprintf(reply, sizeof(reply), "OK - Advert sent");
+      } else if (std::strcmp(cmdStr, "radio mt") == 0 ||
+                 std::strcmp(cmdStr, "radio meshtastic") == 0) {
+        radio_->switchProfile(core::RadioProfile::Meshtastic);
+        mesh_->syncDefaultMeshtasticChannel();
+        if (ble_ != nullptr && ble_->isEnabled()) {
+          const size_t n =
+              mc::encodeCliReply("OK - Switching to Meshtastic BLE...", txScratch_, sizeof(txScratch_));
+          sendMeshCoreResp(txScratch_, n, viaTcp);
+          delay(180);
+          ESP.restart();
+        }
+        snprintf(reply, sizeof(reply), "OK - Radio switched to Meshtastic");
+      } else if (std::strcmp(cmdStr, "radio mc") == 0 ||
+                 std::strcmp(cmdStr, "radio meshcore") == 0) {
+        radio_->switchProfile(core::RadioProfile::MeshCore);
+        mesh_->syncDefaultMeshtasticChannel();
+        snprintf(reply, sizeof(reply), "OK - Radio switched to MeshCore");
       } else if (std::strcmp(cmdStr, "reboot") == 0) {
         const size_t n = mc::encodeCliReply("Rebooting...", txScratch_, sizeof(txScratch_));
         sendMeshCoreResp(txScratch_, n, viaTcp);
