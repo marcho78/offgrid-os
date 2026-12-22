@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <Preferences.h>
 #include <cstdio>
 #include <cstring>
 #include <esp_heap_caps.h>
@@ -57,10 +58,85 @@ lily::core::BacklightTimer gDisplayTimer{};
 uint16_t gLastDisplayTimeoutSec = 30;
 uint32_t gSleepChangedAtMs = 0;
 
-// PRG button (GPIO 0, active LOW) debounce & short/long press
+// PRG button (GPIO 0, active LOW) debounce, short/double/long press
 bool gBtnPrev = false;
 uint32_t gBtnDownMs = 0;
 bool gBtnLongFired = false;
+bool gBtnSinglePending = false;
+uint32_t gBtnLastReleaseMs = 0;
+bool gPreferBleMode = false;
+
+void saveBlePref(bool preferBle) {
+  gPreferBleMode = preferBle;
+  Preferences prefs;
+  if (prefs.begin("lilyos", false)) {
+    prefs.putBool("heltec_ble", preferBle);
+    prefs.end();
+  }
+}
+
+bool loadBlePref() {
+  Preferences prefs;
+  bool val = false;
+  if (prefs.begin("lilyos", true)) {
+    val = prefs.getBool("heltec_ble", false);
+    prefs.end();
+  }
+  return val;
+}
+
+void syncBleProfileToRadio() {
+  if (gBle == nullptr) return;
+  const auto want = (gRadio.config().profile == lily::core::RadioProfile::MeshCore)
+                        ? lily::conn::BleProfile::MeshCore
+                        : lily::conn::BleProfile::Meshtastic;
+  if (gBle->profile() != want) {
+    gBle->setProfile(want);
+  }
+}
+
+void shutdownWifiForBle() {
+  if (gWebConsole != nullptr) {
+    // Tick once after turning Wi-Fi off so WebServer/mDNS close sockets cleanly
+  }
+  if (gWifi != nullptr) {
+    if (gWifi->isSoftApActive()) gWifi->setSoftApEnabled(false);
+    if (gWifi->isEnabled()) gWifi->setEnabled(false);
+  }
+  if (gWebConsole != nullptr) gWebConsole->tick(millis());
+  if (gCompanion != nullptr) gCompanion->tick(millis());
+  delay(60);
+}
+
+void switchToBleMode(bool persist) {
+  if (gBle == nullptr) return;
+  if (persist) saveBlePref(true);
+  shutdownWifiForBle();
+  syncBleProfileToRadio();
+  const auto err = gBle->setEnabled(true);
+  Serial.printf("[BLE] Mode ON -> %s (%s, name=%s, freeDRAM=%lu KB)\n",
+                lily::core::errorToString(err), gBle->statusText(), gBle->advertisedName(),
+                static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024UL));
+  gOledDirty = true;
+}
+
+void switchToWifiMode(bool persist) {
+  if (persist) saveBlePref(false);
+  if (gBle != nullptr && gBle->isEnabled()) {
+    gBle->setEnabled(false);
+    delay(60);
+  }
+  if (gWifi != nullptr) {
+    if (gWifi->config().savedCount > 0) {
+      gWifi->setEnabled(true, true);
+    } else {
+      gWifi->setSoftApEnabled(true, "OffGrid-Heltec");
+    }
+  }
+  Serial.printf("[WIFI] Mode ON (freeDRAM=%lu KB)\n",
+                static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024UL));
+  gOledDirty = true;
+}
 
 // Subtle RX/TX LED blink on GPIO 35
 uint32_t gLedOffAtMs = 0;
@@ -167,7 +243,10 @@ void drawOledPage() {
              static_cast<double>(rm.rxCount > 0 ? rm.lastRssiDbm : rm.instantRssiDbm));
     d.drawText(2, 27, line, true, 1);
 
-    if (gWifi != nullptr && gWifi->isConnected()) {
+    if (gBle != nullptr && gBle->isEnabled()) {
+      snprintf(line, sizeof(line), "BLE:%.17s",
+               gBle->isClientConnected() ? "Connected" : gBle->advertisedName());
+    } else if (gWifi != nullptr && gWifi->isConnected()) {
       snprintf(line, sizeof(line), "IP:%s", gWifi->ipAddress());
     } else if (gWifi != nullptr && gWifi->isSoftApActive()) {
       snprintf(line, sizeof(line), "AP:%s", gWifi->softApIp());
@@ -208,8 +287,16 @@ void drawOledPage() {
       d.drawText(2, 56, line, true, 1);
     }
   } else if (gOledPage == 2) {
-    // Page 2: Web Console & Network info
-    if (gWifi != nullptr && gWifi->isConnected()) {
+    // Page 2: Web Console / Bluetooth Network info
+    if (gBle != nullptr && gBle->isEnabled()) {
+      snprintf(line, sizeof(line), "BLE: %.16s", gBle->advertisedName());
+      d.drawText(2, 15, line, true, 1);
+      snprintf(line, sizeof(line), "State: %.14s", gBle->statusText());
+      d.drawText(2, 27, line, true, 1);
+      snprintf(line, sizeof(line), "MAC:%.17s", gBle->localAddress());
+      d.drawText(2, 39, line, true, 1);
+      d.drawText(2, 52, "2xPRG -> Wi-Fi mode", true, 1);
+    } else if (gWifi != nullptr && gWifi->isConnected()) {
       snprintf(line, sizeof(line), "STA: %.16s", gWifi->connectedSsid());
       d.drawText(2, 15, line, true, 1);
       snprintf(line, sizeof(line), "http://%s", gWifi->ipAddress());
@@ -217,6 +304,9 @@ void drawOledPage() {
       snprintf(line, sizeof(line), "RSSI:%ddBm PS:%s", static_cast<int>(gWifi->rssiDbm()),
                gWifi->isPowerSaveActive() ? "ON" : "NO");
       d.drawText(2, 39, line, true, 1);
+      const bool mqConn = (gMqtt != nullptr && gMqtt->metrics().connected);
+      snprintf(line, sizeof(line), "TCP:5000/4403 MQ:%s", mqConn ? "ON" : "OFF");
+      d.drawText(2, 52, line, true, 1);
     } else if (gWifi != nullptr && gWifi->isSoftApActive()) {
       snprintf(line, sizeof(line), "AP: %.17s", gWifi->softApSsid());
       d.drawText(2, 15, line, true, 1);
@@ -224,13 +314,11 @@ void drawOledPage() {
       d.drawText(2, 27, line, true, 1);
       snprintf(line, sizeof(line), "Clients: %u", static_cast<unsigned>(gWifi->softApClients()));
       d.drawText(2, 39, line, true, 1);
+      d.drawText(2, 52, "2xPRG -> BLE mode", true, 1);
     } else {
-      d.drawText(2, 18, "Wi-Fi Offline", true, 1);
-      d.drawText(2, 32, "Hold PRG or use USB", true, 1);
+      d.drawText(2, 18, "Wi-Fi & BLE Off", true, 1);
+      d.drawText(2, 34, "2xPRG -> Toggle BLE", true, 1);
     }
-    const bool mqConn = (gMqtt != nullptr && gMqtt->metrics().connected);
-    snprintf(line, sizeof(line), "TCP:5000/4403 MQ:%s", mqConn ? "ON" : "OFF");
-    d.drawText(2, 52, line, true, 1);
   } else {
     // Page 3: System & Diagnostics
     snprintf(line, sizeof(line), "Off Grid OS v%s", lily::core::kOsVersion);
@@ -315,7 +403,11 @@ void printDiagReport() {
                   gWifi->ipAddress(), gWifi->isSoftApActive() ? "ON" : "OFF", gWifi->softApIp(),
                   gWifi->isPowerSaveActive() ? 1 : 0);
   }
-  Serial.println("Serial cmds: d=diag, w <ssid> <pass>=wifi, ap=hotspot, p=ping, r=reboot");
+  if (gBle != nullptr) {
+    Serial.printf("BLE:      %s name=%s mac=%s (%s)\n", gBle->isEnabled() ? "ON" : "OFF",
+                  gBle->advertisedName(), gBle->localAddress(), gBle->statusText());
+  }
+  Serial.println("Serial cmds: d=diag, b=ble, wf=wifi, w <ssid> <pass>, ap=hotspot, p=ping, r=reboot");
   Serial.println("========================================");
 }
 
@@ -405,7 +497,13 @@ void handleSerialLine(const char* line) {
   } else if (std::strcmp(line, "p") == 0) {
     const auto err = gRadio.sendTestPing(gBsp.settings().nodeName);
     Serial.printf("[RADIO] Ping -> %s\n", lily::core::errorToString(err));
+  } else if (std::strcmp(line, "b") == 0) {
+    switchToBleMode(true);
+  } else if (std::strcmp(line, "wf") == 0) {
+    switchToWifiMode(true);
   } else if (std::strcmp(line, "ap") == 0 && gWifi != nullptr) {
+    if (gBle != nullptr && gBle->isEnabled()) gBle->setEnabled(false);
+    saveBlePref(false);
     const bool next = !gWifi->isSoftApActive();
     gWifi->setSoftApEnabled(next);
     gOledDirty = true;
@@ -414,6 +512,7 @@ void handleSerialLine(const char* line) {
     delay(100);
     ESP.restart();
   } else if (std::strncmp(line, "w ", 2) == 0 && gWifi != nullptr) {
+    saveBlePref(false);
     const char* args = line + 2;
     const char* sp = std::strchr(args, ' ');
     char ssid[33]{};
@@ -454,6 +553,7 @@ void pollSerialCommands() {
 void pollUserButton(uint32_t nowMs) {
   const bool down = (digitalRead(lily::bsp::pins::kUserBtn) == LOW);
   constexpr int32_t kSleepDebounceMs = 350;
+  constexpr uint32_t kDoubleClickWindowMs = 380U;
   const bool debounceOk =
       static_cast<int32_t>(nowMs - gSleepChangedAtMs) >= kSleepDebounceMs;
 
@@ -463,6 +563,7 @@ void pollUserButton(uint32_t nowMs) {
   } else if (down && gBtnPrev && !gBtnLongFired) {
     if ((nowMs - gBtnDownMs) >= 800U && debounceOk) {
       gBtnLongFired = true;
+      gBtnSinglePending = false;
       if (gBsp.display().isSleeping()) {
         wakeOled(nowMs);
       } else {
@@ -472,13 +573,33 @@ void pollUserButton(uint32_t nowMs) {
   } else if (!down && gBtnPrev) {
     if (!gBtnLongFired && (nowMs - gBtnDownMs) >= 30U && debounceOk) {
       if (gBsp.display().isSleeping()) {
+        gBtnSinglePending = false;
         wakeOled(nowMs);
-      } else {
+      } else if (gBtnSinglePending && (nowMs - gBtnLastReleaseMs) <= kDoubleClickWindowMs) {
+        // Double press PRG: toggle Bluetooth <-> Wi-Fi mode right on the Heltec
+        gBtnSinglePending = false;
         gDisplayTimer.onActivity(nowMs);
-        gOledPage = static_cast<uint8_t>((gOledPage + 1U) % kOledPageCount);
+        if (gBle != nullptr && gBle->isEnabled()) {
+          drawBootSplash("Switching to Wi-Fi");
+          switchToWifiMode(true);
+        } else {
+          drawBootSplash("Switching to BLE..");
+          switchToBleMode(true);
+        }
+        gOledPage = 2;
         gOledDirty = true;
+      } else {
+        gBtnSinglePending = true;
+        gBtnLastReleaseMs = nowMs;
       }
     }
+  }
+
+  if (gBtnSinglePending && !down && (nowMs - gBtnLastReleaseMs) > kDoubleClickWindowMs) {
+    gBtnSinglePending = false;
+    gDisplayTimer.onActivity(nowMs);
+    gOledPage = static_cast<uint8_t>((gOledPage + 1U) % kOledPageCount);
+    gOledDirty = true;
   }
   gBtnPrev = down;
 }
@@ -567,6 +688,7 @@ void setup() {
       const auto p = static_cast<lily::core::RadioProfile>(idx <= 2 ? idx : 0);
       gRadio.switchProfile(p);
       if (gMesh != nullptr) gMesh->syncDefaultMeshtasticChannel();
+      syncBleProfileToRadio();
       gOledDirty = true;
     };
     wh.onRadioConfigUpdated = [](void*) {
@@ -580,10 +702,13 @@ void setup() {
       gOledDirty = true;
     };
     wh.onWifiBeforeEnable = [](void*) {
+      saveBlePref(false);
       if (gBle != nullptr && gBle->isEnabled()) gBle->setEnabled(false);
     };
     wh.onBleBeforeEnable = [](void*) {
-      if (gWifi != nullptr && gWifi->isEnabled()) gWifi->setEnabled(false);
+      saveBlePref(true);
+      shutdownWifiForBle();
+      syncBleProfileToRadio();
     };
     gWebConsole->init(gBsp, gRadio, *gMesh, nullptr, nullptr, *gWifi, *gBle, *gCompanion, wh);
     // Avoid mDNS collision with T-Deck's default "offgrid.local" on first boot
@@ -594,15 +719,15 @@ void setup() {
     }
   }
 
-  // Auto-connect saved Wi-Fi if configured; otherwise launch SoftAP hotspot so user can
-  // immediately open http://192.168.4.1/ from phone/desktop to configure Wi-Fi & chat.
-  if (gWifi != nullptr) {
+  // Restore user's preferred wireless mode (BLE vs Wi-Fi STA vs SoftAP setup hotspot)
+  gPreferBleMode = loadBlePref();
+  if (gPreferBleMode && gBle != nullptr) {
+    switchToBleMode(false);
+  } else if (gWifi != nullptr) {
     if (gWifi->config().autoConnect && gWifi->config().savedCount > 0) {
       gWifi->setEnabled(true, true);
     } else {
-      char apSsid[32];
-      snprintf(apSsid, sizeof(apSsid), "OffGrid-Heltec");
-      gWifi->setSoftApEnabled(true, apSsid);
+      gWifi->setSoftApEnabled(true, "OffGrid-Heltec");
     }
   }
 
@@ -654,6 +779,13 @@ void loop() {
   }
   if (!gBsp.display().isSleeping() && !gDisplayTimer.isActive(now)) {
     sleepOled(now);
+  }
+
+  // Once STA connects to home Wi-Fi, automatically retire the setup SoftAP to free ~30 KB DRAM
+  if (gWifi != nullptr && gWifi->isConnected() && gWifi->isSoftApActive() &&
+      gWifi->softApClients() == 0) {
+    gWifi->setSoftApEnabled(false);
+    gOledDirty = true;
   }
 
   // Engage Wi-Fi modem sleep while OLED is asleep (boosted automatically for OTA / Agent HTTPS)

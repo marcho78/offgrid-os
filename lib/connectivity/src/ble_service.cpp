@@ -245,7 +245,18 @@ core::Error BleService::setEnabled(bool enabled) {
 
   const size_t freeInt = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
   const size_t maxBlk = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
-  if (freeInt < 96000U || maxBlk < 32768U) {
+#if defined(LILYOS_COMPACT_RAM)
+  constexpr size_t kMinBleFreeBytes = 72000U;
+  constexpr size_t kMinBleMaxBlkBytes = 28672U;
+#else
+  constexpr size_t kMinBleFreeBytes = 96000U;
+  constexpr size_t kMinBleMaxBlkBytes = 32768U;
+#endif
+  if (freeInt < kMinBleFreeBytes || maxBlk < kMinBleMaxBlkBytes) {
+    Serial.printf("[BLE] Refused: freeInt=%lu maxBlk=%lu (need %lu/%lu)\n",
+                  static_cast<unsigned long>(freeInt), static_cast<unsigned long>(maxBlk),
+                  static_cast<unsigned long>(kMinBleFreeBytes),
+                  static_cast<unsigned long>(kMinBleMaxBlkBytes));
     setStatus("Low RAM · turn off Wi-Fi first");
     ++revision_;
     return core::Error::OutOfMemory;
@@ -255,6 +266,8 @@ core::Error BleService::setEnabled(bool enabled) {
   clearCompanionQueues();
   buildDeviceName();
 
+  Serial.printf("[BLE] Starting '%s' (freeInt=%lu maxBlk=%lu)...\n", devName_,
+                static_cast<unsigned long>(freeInt), static_cast<unsigned long>(maxBlk));
   const BTStatus st = BLE.begin(devName_);
   if (!st) {
     char msg[48];

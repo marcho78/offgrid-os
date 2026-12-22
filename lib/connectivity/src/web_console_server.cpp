@@ -1398,7 +1398,17 @@ void WebConsoleServer::handleBleAction() {
     ble_->clearBonds();
   }
   if (core::web::jsonGetBool(s, n, "enabled", bv)) {
-    if (bv && hooks_.onBleBeforeEnable != nullptr) hooks_.onBleBeforeEnable(hooks_.ctx);
+    if (bv && hooks_.onBleBeforeEnable != nullptr) {
+      // Reply cleanly before Wi-Fi/SoftAP shut down to make room for BLE
+      sendOkJson();
+      delay(80);
+      hooks_.onBleBeforeEnable(hooks_.ctx);
+      ble_->setEnabled(true);
+      if (hooks_.onDeviceSettingsUpdated != nullptr) {
+        hooks_.onDeviceSettingsUpdated(hooks_.ctx);
+      }
+      return;
+    }
     ble_->setEnabled(bv);
   }
   if (hooks_.onDeviceSettingsUpdated != nullptr) {
