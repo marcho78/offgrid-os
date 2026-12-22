@@ -10,7 +10,9 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <esp_app_format.h>
+#include <sys/time.h>
 #include <esp_heap_caps.h>
 #include <esp_image_format.h>
 #include <esp_netif.h>
@@ -1678,6 +1680,18 @@ void WebConsoleServer::handleSystemAction() {
 #else
     if (bsp_ != nullptr) bsp_->display().setSleep(false);
 #endif
+    sendOkJson();
+  } else if (std::strcmp(act, "setTime") == 0) {
+    int64_t epochSec = 0;
+    if (!core::web::jsonGetInt(body.c_str(), body.length(), "epochSec", epochSec) ||
+        epochSec < 1700000000LL || epochSec > 4102444800LL) {
+      sendErrJson(422, "VALIDATION_ERROR", "Valid epochSec (>= 1700000000) required");
+      return;
+    }
+    struct timeval tv{};
+    tv.tv_sec = static_cast<time_t>(epochSec);
+    tv.tv_usec = 0;
+    settimeofday(&tv, nullptr);
     sendOkJson();
   } else if (std::strcmp(act, "reboot") == 0) {
     pendingReboot_ = true;

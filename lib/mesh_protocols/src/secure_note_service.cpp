@@ -4,6 +4,7 @@
 #include <LittleFS.h>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <esp_system.h>
 #include "lily/core/meshcore_codec.hpp"
 #include "lily/core/meshtastic_codec.hpp"
@@ -92,6 +93,10 @@ SecureTransport SecureNoteService::activeTransport() const {
 }
 
 uint32_t SecureNoteService::currentEpochSec() const {
+  const time_t nowT = std::time(nullptr);
+  if (nowT >= 1700000000L) {
+    return static_cast<uint32_t>(nowT);
+  }
   return millis() / 1000U;
 }
 

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <esp_heap_caps.h>
 #include "lily/core/radio_regions.hpp"
 
@@ -815,10 +816,13 @@ int l_mesh_nodes(lua_State* L) {
   if (rt->services().mesh == nullptr) return 1;
   const auto* m = rt->services().mesh;
   const size_t n = m->peerCount() < 16 ? m->peerCount() : 16;
-  const uint32_t nowSec = millis() / 1000U;
+  const time_t nowT = std::time(nullptr);
+  const uint32_t wallNow = (nowT >= 1700000000L) ? static_cast<uint32_t>(nowT) : 0U;
+  const uint32_t upNow = millis() / 1000U;
   for (size_t i = 0; i < n; ++i) {
     const auto* p = m->peerAt(i);
     if (p == nullptr) continue;
+    const uint32_t refNow = (p->lastHeardSec >= 1700000000U && wallNow > 0U) ? wallNow : upNow;
     lua_newtable(L);
     char idHex[12];
     snprintf(idHex, sizeof(idHex), "!%08lx", static_cast<unsigned long>(p->nodeId));
@@ -832,7 +836,7 @@ int l_mesh_nodes(lua_State* L) {
     lua_setfield(L, -2, "rssi");
     lua_pushnumber(L, p->lastSnrDb);
     lua_setfield(L, -2, "snr");
-    lua_pushinteger(L, static_cast<lua_Integer>(nowSec >= p->lastHeardSec ? (nowSec - p->lastHeardSec) : 0));
+    lua_pushinteger(L, static_cast<lua_Integer>(refNow >= p->lastHeardSec ? (refNow - p->lastHeardSec) : 0));
     lua_setfield(L, -2, "age_s");
     lua_pushboolean(L, p->hasPosition ? 1 : 0);
     lua_setfield(L, -2, "has_pos");

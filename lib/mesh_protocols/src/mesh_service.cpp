@@ -5,7 +5,9 @@
 #include <Preferences.h>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <esp_random.h>
+#include <sys/time.h>
 #include "lily/core/crypto_primitives.hpp"
 #include "lily/core/curve25519.hpp"
 #include "lily/core/link_budget.hpp"
@@ -326,6 +328,10 @@ uint32_t MeshService::nextPacketId() {
 }
 
 uint32_t MeshService::currentEpochSec() const {
+  const time_t nowT = std::time(nullptr);
+  if (nowT >= 1700000000L) {
+    return static_cast<uint32_t>(nowT);
+  }
   if (posProvider_ != nullptr) {
     core::PositionSample ps{};
     if (posProvider_(ps, posCtx_) && ps.epochSec > 1700000000U) {
@@ -1216,6 +1222,17 @@ bool MeshService::handleRepeaterServerRx(const radio::RadioPacket& pkt) {
       snprintf(replyText, sizeof(replyText), "v1.19.0 (Off Grid OS Repeater)");
     } else if (std::strcmp(cmd, "clock") == 0) {
       snprintf(replyText, sizeof(replyText), "%lu", static_cast<unsigned long>(nowSec));
+    } else if (std::strncmp(cmd, "time ", 5) == 0) {
+      const unsigned long reqEpoch = std::strtoul(cmd + 5, nullptr, 10);
+      if (reqEpoch >= 1700000000UL) {
+        struct timeval tv{};
+        tv.tv_sec = static_cast<time_t>(reqEpoch);
+        tv.tv_usec = 0;
+        settimeofday(&tv, nullptr);
+        snprintf(replyText, sizeof(replyText), "OK - time %lu", reqEpoch);
+      } else {
+        snprintf(replyText, sizeof(replyText), "ERR - invalid epoch");
+      }
     } else if (std::strcmp(cmd, "get name") == 0) {
       snprintf(replyText, sizeof(replyText), "-> %s", bsp_->settings().nodeName);
     } else if (std::strcmp(cmd, "get freq") == 0) {
@@ -1577,7 +1594,12 @@ void MeshService::handleMeshCoreRx(const radio::RadioPacket& pkt) {
     peer->lastRssiDbm = pkt.rssiDbm;
     peer->lastSnrDb = pkt.snrDb;
     peer->lastHops = fv.hopCount;
-    peer->lastHeardSec = currentEpochSec();
+    const uint32_t nowSec = currentEpochSec();
+    peer->lastHeardSec = (nowSec >= 1700000000U)
+                             ? nowSec
+                             : (mcDecScratch_.timestampSec >= 1700000000U
+                                    ? mcDecScratch_.timestampSec
+                                    : nowSec);
 
     if (mcDecScratch_.advertName[0] != '\0') {
       copyStr(peer->longName, mcDecScratch_.advertName);
@@ -1619,7 +1641,12 @@ void MeshService::handleMeshCoreRx(const radio::RadioPacket& pkt) {
     msg.isChannel = true;
     msg.channelId = mcDecScratch_.matchedChannelId;
     msg.packetId = mcDecScratch_.timestampSec;
-    msg.timestampSec = currentEpochSec();
+    const uint32_t nowSec = currentEpochSec();
+    msg.timestampSec = (nowSec >= 1700000000U)
+                           ? nowSec
+                           : (mcDecScratch_.timestampSec >= 1700000000U
+                                  ? mcDecScratch_.timestampSec
+                                  : nowSec);
     msg.rssiDbm = pkt.rssiDbm;
     msg.snrDb = pkt.snrDb;
     msg.hops = fv.hopCount;
@@ -1655,7 +1682,13 @@ void MeshService::handleMeshCoreRx(const radio::RadioPacket& pkt) {
     peer->lastRssiDbm = pkt.rssiDbm;
     peer->lastSnrDb = pkt.snrDb;
     peer->lastHops = fv.hopCount;
-    peer->lastHeardSec = currentEpochSec();
+    const uint32_t nowSec = currentEpochSec();
+    const uint32_t rxTs = (nowSec >= 1700000000U)
+                              ? nowSec
+                              : (mcDecScratch_.timestampSec >= 1700000000U
+                                     ? mcDecScratch_.timestampSec
+                                     : nowSec);
+    peer->lastHeardSec = rxTs;
     ++peer->unread;
     copyStr(peer->lastPreview, mcDecScratch_.text);
     dirtyPeers_ = true;
@@ -1665,7 +1698,7 @@ void MeshService::handleMeshCoreRx(const radio::RadioPacket& pkt) {
     msg.isChannel = false;
     msg.peerNodeId = mcDecScratch_.senderNodeId;
     msg.packetId = mcDecScratch_.expectedAckHash;
-    msg.timestampSec = currentEpochSec();
+    msg.timestampSec = rxTs;
     msg.rssiDbm = pkt.rssiDbm;
     msg.snrDb = pkt.snrDb;
     msg.hops = fv.hopCount;

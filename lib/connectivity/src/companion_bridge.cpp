@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <sys/time.h>
 #include "lily/core/meshcore_codec.hpp"
 #include "lily/core/version.hpp"
 
@@ -21,6 +22,12 @@ constexpr uint8_t kMcErrNotFound = mc::kErrNotFound;
 constexpr uint8_t kMcErrTableFull = mc::kErrTableFull;
 constexpr uint8_t kMcErrBadState = mc::kErrBadState;
 constexpr uint8_t kMcErrIllegalArg = mc::kErrIllegalArg;
+
+constexpr uint32_t kMinValidEpochSec = 1700000000U;
+
+uint32_t validEpochOr(uint32_t ts, uint32_t fallback) {
+  return (ts >= kMinValidEpochSec) ? ts : fallback;
+}
 
 void bytesToHex(const uint8_t* src, size_t len, char* dst, size_t dstCap) {
   static const char kHex[] = "0123456789abcdef";
@@ -64,10 +71,15 @@ bool CompanionBridge::bleCompanionConnected() const {
 
 uint32_t CompanionBridge::currentEpochSec() const {
   const time_t nowT = time(nullptr);
-  if (nowT >= 1700000000L) {
+  if (nowT >= static_cast<time_t>(kMinValidEpochSec)) {
     return static_cast<uint32_t>(nowT);
   }
-  if (syncedEpochBase_ > 0) {
+#if !defined(LILYOS_HEADLESS)
+  if (gps_ != nullptr && gps_->snapshot().epochSec >= kMinValidEpochSec) {
+    return gps_->snapshot().epochSec;
+  }
+#endif
+  if (syncedEpochBase_ >= kMinValidEpochSec) {
     return syncedEpochBase_ + ((millis() - syncedEpochAtMs_) / 1000U);
   }
   return 1740000000U + (millis() / 1000U);
@@ -235,7 +247,7 @@ void CompanionBridge::onIncomingMeshMessage(const core::MeshMessage& msg) {
     q.chSlot = msg.isChannel ? findMeshCoreSlotByChannelId(msg.channelId) : 0;
     q.pathLen = msg.hops;
     q.snrDb = msg.snrDb;
-    q.timestampSec = msg.timestampSec > 0 ? msg.timestampSec : currentEpochSec();
+    q.timestampSec = validEpochOr(msg.timestampSec, currentEpochSec());
 
     if (msg.isChannel) {
       if (msg.senderName[0] != '\0') {
@@ -266,7 +278,7 @@ void CompanionBridge::onIncomingMeshMessage(const core::MeshMessage& msg) {
     const uint8_t chSlot = msg.isChannel ? findMeshtasticSlotByChannelId(msg.channelId) : 0;
     const size_t n = mt::encodeFromRadioTextPacket(
         nextMtSeq(), msg.peerNodeId, toNode, chSlot, msg.packetId,
-        msg.timestampSec > 0 ? msg.timestampSec : currentEpochSec(), msg.snrDb,
+        validEpochOr(msg.timestampSec, currentEpochSec()), msg.snrDb,
         static_cast<int32_t>(std::lround(msg.rssiDbm)), msg.text, txScratch_, sizeof(txScratch_));
     if (n > 0) {
       sendMeshtasticBroadcast(txScratch_, n);
@@ -295,7 +307,7 @@ void CompanionBridge::onMeshtasticPeerUpdated(const core::MeshPeer& peer) {
       cdetail::writeLe32(pub, peer.nodeId);
     }
     if ((mcManualAddContacts_ & 0x01U) != 0U) {
-      const uint32_t mod = peer.lastHeardSec > 0 ? peer.lastHeardSec : currentEpochSec();
+      const uint32_t mod = validEpochOr(peer.lastHeardSec, currentEpochSec());
       const char* name = peer.longName[0] != '\0' ? peer.longName : peer.shortName;
       const int32_t latE6 = peer.hasPosition ? (peer.latE7 / 10) : 0;
       const int32_t lonE6 = peer.hasPosition ? (peer.lonE7 / 10) : 0;
@@ -318,7 +330,7 @@ void CompanionBridge::onMeshtasticPeerUpdated(const core::MeshPeer& peer) {
       nextMtSeq(), peer.nodeId, peer.longName, peer.shortName,
       peer.hasPubKey ? peer.pubKey : nullptr, peer.hasPosition, peer.latE7, peer.lonE7,
       peer.altMeters, peer.lastSnrDb,
-      peer.lastHeardSec > 0 ? peer.lastHeardSec : currentEpochSec(), peer.lastHops, txScratch_,
+      validEpochOr(peer.lastHeardSec, currentEpochSec()), peer.lastHops, txScratch_,
       sizeof(txScratch_));
   sendMeshtasticBroadcast(txScratch_, n);
 }
@@ -474,7 +486,7 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
       for (size_t i = 0; i < total; ++i) {
         const auto* p = mesh_->peerAt(i);
         if (p == nullptr || p->protocol != core::MeshProtocol::MeshCore) continue;
-        const uint32_t mod = p->lastHeardSec > 0 ? p->lastHeardSec : currentEpochSec();
+        const uint32_t mod = validEpochOr(p->lastHeardSec, currentEpochSec());
         if (since == 0 || mod > since) {
           ++matching;
           if (mod > newestMod) newestMod = mod;
@@ -486,7 +498,7 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
       for (size_t i = 0; i < total; ++i) {
         const auto* p = mesh_->peerAt(i);
         if (p == nullptr || p->protocol != core::MeshProtocol::MeshCore) continue;
-        const uint32_t mod = p->lastHeardSec > 0 ? p->lastHeardSec : currentEpochSec();
+        const uint32_t mod = validEpochOr(p->lastHeardSec, currentEpochSec());
         if (since > 0 && mod <= since) continue;
 
         uint8_t pub[32]{};
@@ -503,7 +515,7 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
         sendMeshCoreResp(txScratch_, n, viaTcp);
       }
 
-      n = mc::encodeEndOfContacts(newestMod > 0 ? newestMod : currentEpochSec(), txScratch_,
+      n = mc::encodeEndOfContacts(validEpochOr(newestMod, currentEpochSec()), txScratch_,
                                   sizeof(txScratch_));
       sendMeshCoreResp(txScratch_, n, viaTcp);
       break;
@@ -569,8 +581,15 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
 
     case mc::kCmdSetDeviceTime: {
       if (len >= 5) {
-        syncedEpochBase_ = cdetail::readLe32(data + 1);
-        syncedEpochAtMs_ = millis();
+        const uint32_t epoch = cdetail::readLe32(data + 1);
+        if (epoch >= kMinValidEpochSec) {
+          syncedEpochBase_ = epoch;
+          syncedEpochAtMs_ = millis();
+          struct timeval tv{};
+          tv.tv_sec = static_cast<time_t>(epoch);
+          tv.tv_usec = 0;
+          settimeofday(&tv, nullptr);
+        }
       }
       const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
       sendMeshCoreResp(txScratch_, n, viaTcp);
@@ -941,7 +960,7 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
         }
       }
       if (match != nullptr) {
-        const uint32_t mod = match->lastHeardSec > 0 ? match->lastHeardSec : currentEpochSec();
+        const uint32_t mod = validEpochOr(match->lastHeardSec, currentEpochSec());
         const char* name = match->longName[0] != '\0' ? match->longName : match->shortName;
         const int32_t latE6 = match->hasPosition ? (match->latE7 / 10) : 0;
         const int32_t lonE6 = match->hasPosition ? (match->lonE7 / 10) : 0;
@@ -1732,7 +1751,7 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
         const size_t n = mt::encodeFromRadioNodeInfo(
             nextMtSeq(), p->nodeId, p->longName, p->shortName, p->hasPubKey ? p->pubKey : nullptr,
             p->hasPosition, p->latE7, p->lonE7, p->altMeters, p->lastSnrDb,
-            p->lastHeardSec > 0 ? p->lastHeardSec : currentEpochSec(), p->lastHops, txScratch_,
+            validEpochOr(p->lastHeardSec, currentEpochSec()), p->lastHops, txScratch_,
             sizeof(txScratch_));
         sendMeshtasticFromRadio(txScratch_, n, viaTcp);
         ++sentPeers;

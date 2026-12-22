@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <cmath>
+#include <ctime>
+#include <sys/time.h>
 #include "lily/bsp/pins.hpp"
 #include "lily/core/map_math.hpp"
 
@@ -204,6 +206,14 @@ void GpsService::tick(uint32_t nowMs) {
   }
 
   if (parsedAny) {
+    const auto& snap = parser_.snapshot();
+    if (config_.syncClockFromGps && snap.hasTime && snap.epochSec >= 1700000000U &&
+        std::time(nullptr) < 1700000000L) {
+      struct timeval tv{};
+      tv.tv_sec = static_cast<time_t>(snap.epochSec);
+      tv.tv_usec = 0;
+      settimeofday(&tv, nullptr);
+    }
     maybeRecordTrackPoint();
     ++revision_;
   }
