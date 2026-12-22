@@ -106,6 +106,27 @@ void test_meshcore_companion_frames_and_tcp_framer() {
   TEST_ASSERT_EQUAL_UINT8(mc::kRespCliReply, buf[0]);
   TEST_ASSERT_EQUAL_INT(0, std::memcmp(buf + 1, "v1.19.0", 7));
 
+  const size_t nAdv = mc::encodePushAdvert(pubKey, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_UINT32(33, nAdv);
+  TEST_ASSERT_EQUAL_UINT8(mc::kPushAdvert, buf[0]);
+  TEST_ASSERT_EQUAL_UINT8(0xA0, buf[1]);
+
+  const uint8_t rawRx[4] = {0x2E, 0x00, 0x90, 0x01};
+  const size_t nLog = mc::encodePushLogRxData(-8.5f, -124.0f, rawRx, sizeof(rawRx), buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_UINT32(7, nLog);
+  TEST_ASSERT_EQUAL_UINT8(mc::kPushLogRxData, buf[0]);
+  TEST_ASSERT_EQUAL_INT8(-34, static_cast<int8_t>(buf[1]));
+  TEST_ASSERT_EQUAL_INT8(-124, static_cast<int8_t>(buf[2]));
+
+  const uint8_t ctrlPl[2] = {0x90, 0x01};
+  const size_t nCtrl =
+      mc::encodePushControlData(2.5f, -95.0f, 0x00, ctrlPl, sizeof(ctrlPl), buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_UINT32(6, nCtrl);
+  TEST_ASSERT_EQUAL_UINT8(mc::kPushControlData, buf[0]);
+  TEST_ASSERT_EQUAL_INT8(10, static_cast<int8_t>(buf[1]));
+  TEST_ASSERT_EQUAL_INT8(-95, static_cast<int8_t>(buf[2]));
+  TEST_ASSERT_EQUAL_UINT8(0x90, buf[4]);
+
   const size_t nContact = mc::encodeContact(pubKey, 1, -1, "Alice", 1700000100U, 34000000,
                                             -118000000, 1700000100U, buf, sizeof(buf));
   TEST_ASSERT_EQUAL_UINT32(148, nContact);

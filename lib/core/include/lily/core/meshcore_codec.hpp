@@ -44,6 +44,7 @@ enum class PayloadType : uint8_t {
   AnonReq = 0x07,
   Path = 0x08,
   Trace = 0x09,
+  Control = 0x0B,
   RawCustom = 0x0F,
 };
 

@@ -191,7 +191,10 @@ inline constexpr uint8_t kRespCliReply = 0x1D;
 // Asynchronous Push Notifications (Radio -> App)
 inline constexpr uint8_t kPushAdvert = 0x80;
 inline constexpr uint8_t kPushMsgWaiting = 0x83;
+inline constexpr uint8_t kPushLogRxData = 0x88;
+inline constexpr uint8_t kPushNewAdvert = 0x8A;
 inline constexpr uint8_t kPushTelemetryResponse = 0x8B;
+inline constexpr uint8_t kPushControlData = 0x8E;
 
 inline size_t encodeDisabled(uint8_t* out, size_t cap) {
   if (out == nullptr || cap < 1) return 0;
@@ -442,6 +445,55 @@ inline size_t encodeCliReply(const char* text, uint8_t* out, size_t cap) {
   const size_t copy = (tlen < cap - 1U) ? tlen : (cap - 1U);
   std::memcpy(out + 1, text, copy);
   return 1U + copy;
+}
+
+inline size_t encodePushAdvert(const uint8_t pubKey32[32], uint8_t* out, size_t cap) {
+  if (out == nullptr || pubKey32 == nullptr || cap < 33U) return 0;
+  out[0] = kPushAdvert;
+  std::memcpy(out + 1, pubKey32, 32);
+  return 33U;
+}
+
+inline size_t encodePushLogRxData(float snrDb,
+                                  float rssiDbm,
+                                  const uint8_t* raw,
+                                  size_t rawLen,
+                                  uint8_t* out,
+                                  size_t cap) {
+  if (out == nullptr || raw == nullptr || rawLen == 0 || cap < 3U + rawLen) return 0;
+  int32_t snrQ = static_cast<int32_t>(snrDb * 4.0f);
+  if (snrQ < -128) snrQ = -128;
+  if (snrQ > 127) snrQ = 127;
+  int32_t rssiI = static_cast<int32_t>(rssiDbm);
+  if (rssiI < -128) rssiI = -128;
+  if (rssiI > 127) rssiI = 127;
+  out[0] = kPushLogRxData;
+  out[1] = static_cast<uint8_t>(static_cast<int8_t>(snrQ));
+  out[2] = static_cast<uint8_t>(static_cast<int8_t>(rssiI));
+  std::memcpy(out + 3, raw, rawLen);
+  return 3U + rawLen;
+}
+
+inline size_t encodePushControlData(float snrDb,
+                                    float rssiDbm,
+                                    uint8_t pathLenByte,
+                                    const uint8_t* payload,
+                                    size_t payloadLen,
+                                    uint8_t* out,
+                                    size_t cap) {
+  if (out == nullptr || payload == nullptr || payloadLen == 0 || cap < 4U + payloadLen) return 0;
+  int32_t snrQ = static_cast<int32_t>(snrDb * 4.0f);
+  if (snrQ < -128) snrQ = -128;
+  if (snrQ > 127) snrQ = 127;
+  int32_t rssiI = static_cast<int32_t>(rssiDbm);
+  if (rssiI < -128) rssiI = -128;
+  if (rssiI > 127) rssiI = 127;
+  out[0] = kPushControlData;
+  out[1] = static_cast<uint8_t>(static_cast<int8_t>(snrQ));
+  out[2] = static_cast<uint8_t>(static_cast<int8_t>(rssiI));
+  out[3] = pathLenByte;
+  std::memcpy(out + 4, payload, payloadLen);
+  return 4U + payloadLen;
 }
 
 inline size_t encodeContactsStart(uint32_t count, uint8_t* out, size_t cap) {

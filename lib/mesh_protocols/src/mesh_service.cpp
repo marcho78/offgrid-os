@@ -918,6 +918,9 @@ void MeshService::handleMeshCoreRx(const radio::RadioPacket& pkt) {
                   core::meshcore::nodeRoleLabel(peer->nodeRole),
                   static_cast<unsigned long>(peer->nodeId), static_cast<unsigned>(fv.hopCount),
                   static_cast<double>(pkt.rssiDbm));
+    if (peerUpdatedCb_ != nullptr) {
+      peerUpdatedCb_(*peer, peerUpdatedCtx_);
+    }
     return;
   }
 

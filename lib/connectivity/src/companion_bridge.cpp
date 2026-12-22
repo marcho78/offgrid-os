@@ -286,7 +286,34 @@ void CompanionBridge::onMeshtasticRoutingAck(uint32_t requestId,
 }
 
 void CompanionBridge::onMeshtasticPeerUpdated(const core::MeshPeer& peer) {
-  if (!initialized_ || peer.protocol != core::MeshProtocol::Meshtastic) return;
+  if (!initialized_) return;
+  if (peer.protocol == core::MeshProtocol::MeshCore) {
+    uint8_t pub[32]{};
+    if (peer.hasPubKey) {
+      std::memcpy(pub, peer.pubKey, 32);
+    } else {
+      cdetail::writeLe32(pub, peer.nodeId);
+    }
+    if ((mcManualAddContacts_ & 0x01U) != 0U) {
+      const uint32_t mod = peer.lastHeardSec > 0 ? peer.lastHeardSec : currentEpochSec();
+      const char* name = peer.longName[0] != '\0' ? peer.longName : peer.shortName;
+      const int32_t latE6 = peer.hasPosition ? (peer.latE7 / 10) : 0;
+      const int32_t lonE6 = peer.hasPosition ? (peer.lonE7 / 10) : 0;
+      const size_t n = mc::encodeContact(pub, peer.nodeRole, -1, name, mod, latE6, lonE6, mod,
+                                         txScratch_, sizeof(txScratch_));
+      if (n > 0) {
+        txScratch_[0] = mc::kPushNewAdvert;
+        sendMeshCorePush(txScratch_, n);
+      }
+    } else {
+      const size_t n = mc::encodePushAdvert(pub, txScratch_, sizeof(txScratch_));
+      if (n > 0) {
+        sendMeshCorePush(txScratch_, n);
+      }
+    }
+    return;
+  }
+  if (peer.protocol != core::MeshProtocol::Meshtastic) return;
   const size_t n = mt::encodeFromRadioNodeInfo(
       nextMtSeq(), peer.nodeId, peer.longName, peer.shortName,
       peer.hasPubKey ? peer.pubKey : nullptr, peer.hasPosition, peer.latE7, peer.lonE7,
@@ -294,6 +321,39 @@ void CompanionBridge::onMeshtasticPeerUpdated(const core::MeshPeer& peer) {
       peer.lastHeardSec > 0 ? peer.lastHeardSec : currentEpochSec(), peer.lastHops, txScratch_,
       sizeof(txScratch_));
   sendMeshtasticBroadcast(txScratch_, n);
+}
+
+void CompanionBridge::onRawRadioPacket(const radio::RadioPacket& pkt) {
+  if (!initialized_ || radio_ == nullptr || pkt.crcError || pkt.len < 2) return;
+  if (radio_->config().profile != core::RadioProfile::MeshCore) return;
+  const bool hasMcClient =
+      (mcTcpConn_ && mcTcpClient_ && mcTcpClient_.connected()) ||
+      (ble_ != nullptr && ble_->isClientConnected() && ble_->profile() == BleProfile::MeshCore);
+  if (!hasMcClient) return;
+
+  // 1. Live RF packet log push (PUSH_CODE_LOG_RX_DATA = 0x88)
+  if (pkt.len <= 240U) {
+    const size_t n =
+        mc::encodePushLogRxData(pkt.snrDb, pkt.rssiDbm, pkt.data, pkt.len, txScratch_,
+                                sizeof(txScratch_));
+    if (n > 0) {
+      sendMeshCorePush(txScratch_, n);
+    }
+  }
+
+  // 2. MeshCore Control Data replies (e.g. Discover Nodes responses -> PUSH_CODE_CONTROL_DATA = 0x8E)
+  core::meshcore::FrameView fv{};
+  if (core::meshcore::parseFrame(pkt.data, pkt.len, fv) &&
+      fv.payloadType == core::meshcore::PayloadType::Control && fv.payload != nullptr &&
+      fv.payloadLen > 0 && fv.payloadLen <= 236U) {
+    const size_t pathPos = fv.hasTransportCodes ? 5U : 1U;
+    const uint8_t rawPathLenByte = (pathPos < pkt.len) ? pkt.data[pathPos] : 0U;
+    const size_t n = mc::encodePushControlData(pkt.snrDb, pkt.rssiDbm, rawPathLenByte, fv.payload,
+                                               fv.payloadLen, txScratch_, sizeof(txScratch_));
+    if (n > 0) {
+      sendMeshCorePush(txScratch_, n);
+    }
+  }
 }
 
 // ============================================================================

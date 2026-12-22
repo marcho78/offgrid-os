@@ -199,6 +199,9 @@ void onRadioRx(const lily::radio::RadioPacket& pkt, void*) {
   Serial.printf("[RADIO RX] len=%u rssi=%.1f dBm snr=%.1f dB crcErr=%d\n", pkt.len,
                 static_cast<double>(pkt.rssiDbm), static_cast<double>(pkt.snrDb),
                 pkt.crcError ? 1 : 0);
+  if (gCompanion != nullptr) {
+    gCompanion->onRawRadioPacket(pkt);
+  }
   if (gSecNotes != nullptr && !pkt.crcError &&
       lily::core::secnote::isSecureNoteWireFrame(pkt.data, pkt.len)) {
     gSecNotes->handleWireFrame(lily::mesh::SecureTransport::RawLoRa, 0U, pkt.data, pkt.len,

@@ -54,10 +54,11 @@ class CompanionBridge {
 
   void tick(uint32_t nowMs);
 
-  // Called from main.cpp whenever RF messages, ACKs, or Meshtastic peers arrive
+  // Called from main.cpp whenever RF messages, ACKs, peers, or raw LoRa frames arrive
   void onIncomingMeshMessage(const core::MeshMessage& msg);
   void onMeshtasticRoutingAck(uint32_t requestId, uint32_t errorReason, uint32_t fromNode);
   void onMeshtasticPeerUpdated(const core::MeshPeer& peer);
+  void onRawRadioPacket(const radio::RadioPacket& pkt);
 
   bool tcpServerActive() const { return tcpActive_; }
   bool mcTcpConnected() const { return mcTcpConn_; }

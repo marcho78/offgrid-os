@@ -446,6 +446,9 @@ void printDiagReport() {
 
 void onRadioRx(const lily::radio::RadioPacket& pkt, void*) {
   pulseLed(35);
+  if (gCompanion != nullptr) {
+    gCompanion->onRawRadioPacket(pkt);
+  }
   if (gMesh != nullptr) {
     gMesh->handleRxPacket(pkt);
   }
