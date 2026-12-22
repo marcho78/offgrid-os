@@ -29,7 +29,7 @@ class WifiService {
  public:
   static constexpr size_t kMaxScanAps = 16;
 
-  core::Error init(bsp::Bsp& bsp);
+  core::Error init(bsp::Bsp& bsp, bool autoStart = true);
   void tick(uint32_t nowMs);
 
   core::Error setEnabled(bool enabled, bool startInitialScan = true);

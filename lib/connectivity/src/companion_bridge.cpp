@@ -364,7 +364,7 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
   switch (cmd) {
     case mc::kCmdDeviceQuery: {
       const size_t n = mc::encodeDeviceInfo(core::kMeshCoreCompanionProtoVer, 64, 8, 0,
-                                            core::kMeshCoreCompanionBuildTag, "LILYGO T-Deck Plus",
+                                            core::kMeshCoreCompanionBuildTag, core::kBoardName,
                                             core::kMeshCoreCompanionFwVer, txScratch_,
                                             sizeof(txScratch_), 0U, mcPathHashMode_);
       sendMeshCoreResp(txScratch_, n, viaTcp);

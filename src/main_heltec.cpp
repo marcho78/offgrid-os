@@ -108,9 +108,18 @@ void shutdownWifiForBle() {
   delay(60);
 }
 
+void drawBootSplash(const char* stageText);
+
 void switchToBleMode(bool persist) {
   if (gBle == nullptr) return;
-  if (persist) saveBlePref(true);
+  if (persist) {
+    saveBlePref(true);
+    drawBootSplash("Switching to BLE..");
+    Serial.println("[BLE] Saved BLE mode -> clean reboot for full DRAM & radio");
+    Serial.flush();
+    delay(120);
+    ESP.restart();
+  }
   shutdownWifiForBle();
   syncBleProfileToRadio();
   const auto err = gBle->setEnabled(true);
@@ -121,20 +130,34 @@ void switchToBleMode(bool persist) {
 }
 
 void switchToWifiMode(bool persist) {
-  if (persist) saveBlePref(false);
+  if (persist) {
+    saveBlePref(false);
+    drawBootSplash("Switching to Wi-Fi");
+    Serial.println("[WIFI] Saved Wi-Fi mode -> clean reboot for full DRAM & radio");
+    Serial.flush();
+    delay(120);
+    ESP.restart();
+  }
   if (gBle != nullptr && gBle->isEnabled()) {
     gBle->setEnabled(false);
     delay(60);
   }
   if (gWifi != nullptr) {
-    if (gWifi->config().savedCount > 0) {
-      gWifi->setEnabled(true, true);
+    if (gWifi->config().savedCount > 0 && gWifi->config().saved[0].ssid[0] != '\0') {
+      if (!gWifi->config().autoConnect) {
+        gWifi->setAutoConnect(true);
+      }
+      gWifi->setEnabled(true, false);
+      gWifi->connect(gWifi->config().saved[0].ssid, gWifi->config().saved[0].password);
+      Serial.printf("[WIFI] Mode ON -> connecting to saved '%s' (freeDRAM=%lu KB)\n",
+                    gWifi->config().saved[0].ssid,
+                    static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024UL));
     } else {
       gWifi->setSoftApEnabled(true, "OffGrid-Heltec");
+      Serial.printf("[WIFI] Mode ON -> SoftAP fallback (no saved Wi-Fi, freeDRAM=%lu KB)\n",
+                    static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024UL));
     }
   }
-  Serial.printf("[WIFI] Mode ON (freeDRAM=%lu KB)\n",
-                static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024UL));
   gOledDirty = true;
 }
 
@@ -315,6 +338,14 @@ void drawOledPage() {
       snprintf(line, sizeof(line), "Clients: %u", static_cast<unsigned>(gWifi->softApClients()));
       d.drawText(2, 39, line, true, 1);
       d.drawText(2, 52, "2xPRG -> BLE mode", true, 1);
+    } else if (gWifi != nullptr && gWifi->isEnabled()) {
+      snprintf(line, sizeof(line), "Wi-Fi: %.14s", gWifi->statusText());
+      d.drawText(2, 15, line, true, 1);
+      if (gWifi->config().savedCount > 0) {
+        snprintf(line, sizeof(line), "SSID: %.15s", gWifi->config().saved[0].ssid);
+        d.drawText(2, 29, line, true, 1);
+      }
+      d.drawText(2, 52, "2xPRG -> BLE mode", true, 1);
     } else {
       d.drawText(2, 18, "Wi-Fi & BLE Off", true, 1);
       d.drawText(2, 34, "2xPRG -> Toggle BLE", true, 1);
@@ -398,9 +429,11 @@ void printDiagReport() {
                   static_cast<unsigned>(gMesh->totalUnreadCount()));
   }
   if (gWifi != nullptr) {
-    Serial.printf("Wi-Fi:    %s (%s) IP=%s AP=%s(%s) PS=%d\n",
+    Serial.printf("Wi-Fi:    %s (%s) IP=%s AP=%s(%s) saved=%u ac=%u PS=%d\n",
                   gWifi->isConnected() ? "CONN" : gWifi->statusText(), gWifi->connectedSsid(),
                   gWifi->ipAddress(), gWifi->isSoftApActive() ? "ON" : "OFF", gWifi->softApIp(),
+                  static_cast<unsigned>(gWifi->config().savedCount),
+                  gWifi->config().autoConnect ? 1U : 0U,
                   gWifi->isPowerSaveActive() ? 1 : 0);
   }
   if (gBle != nullptr) {
@@ -663,8 +696,10 @@ void setup() {
   gAgent = allocService<lily::conn::AgentService>();
   gWebConsole = allocService<lily::conn::WebConsoleServer>();
 
+  gPreferBleMode = loadBlePref();
   if (gWifi != nullptr) {
-    gWifi->init(gBsp);
+    // Defer auto-start until setup finishes so BLE-boot mode never leaks Wi-Fi driver DRAM
+    gWifi->init(gBsp, false);
   }
   if (gBle != nullptr) {
     gBle->init(gBsp, gMesh != nullptr ? gMesh->identity().meshtasticNodeId : 0U);
@@ -706,9 +741,7 @@ void setup() {
       if (gBle != nullptr && gBle->isEnabled()) gBle->setEnabled(false);
     };
     wh.onBleBeforeEnable = [](void*) {
-      saveBlePref(true);
-      shutdownWifiForBle();
-      syncBleProfileToRadio();
+      switchToBleMode(true);
     };
     gWebConsole->init(gBsp, gRadio, *gMesh, nullptr, nullptr, *gWifi, *gBle, *gCompanion, wh);
     // Avoid mDNS collision with T-Deck's default "offgrid.local" on first boot
@@ -719,16 +752,11 @@ void setup() {
     }
   }
 
-  // Restore user's preferred wireless mode (BLE vs Wi-Fi STA vs SoftAP setup hotspot)
-  gPreferBleMode = loadBlePref();
+  // Restore user's preferred wireless mode (BLE vs saved Wi-Fi STA vs SoftAP setup hotspot)
   if (gPreferBleMode && gBle != nullptr) {
     switchToBleMode(false);
   } else if (gWifi != nullptr) {
-    if (gWifi->config().autoConnect && gWifi->config().savedCount > 0) {
-      gWifi->setEnabled(true, true);
-    } else {
-      gWifi->setSoftApEnabled(true, "OffGrid-Heltec");
-    }
+    switchToWifiMode(false);
   }
 
   gBootMs = millis();
@@ -781,11 +809,16 @@ void loop() {
     sleepOled(now);
   }
 
-  // Once STA connects to home Wi-Fi, automatically retire the setup SoftAP to free ~30 KB DRAM
-  if (gWifi != nullptr && gWifi->isConnected() && gWifi->isSoftApActive() &&
-      gWifi->softApClients() == 0) {
-    gWifi->setSoftApEnabled(false);
-    gOledDirty = true;
+  // Once STA connects to home Wi-Fi, automatically retire the setup SoftAP to free ~30 KB DRAM.
+  // If STA fails (e.g. away from home Wi-Fi), bring up OffGrid-Heltec setup AP as a fallback.
+  if (gWifi != nullptr && !(gBle != nullptr && gBle->isEnabled())) {
+    if (gWifi->isConnected() && gWifi->isSoftApActive() && gWifi->softApClients() == 0) {
+      gWifi->setSoftApEnabled(false);
+      gOledDirty = true;
+    } else if (gWifi->state() == lily::conn::WifiState::Failed && !gWifi->isSoftApActive()) {
+      gWifi->setSoftApEnabled(true, "OffGrid-Heltec");
+      gOledDirty = true;
+    }
   }
 
   // Engage Wi-Fi modem sleep while OLED is asleep (boosted automatically for OTA / Agent HTTPS)

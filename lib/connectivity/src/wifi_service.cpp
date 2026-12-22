@@ -20,7 +20,7 @@ constexpr time_t kValidEpochFloor = 1700000000;  // Nov 2023+
 
 }  // namespace
 
-core::Error WifiService::init(bsp::Bsp& bsp) {
+core::Error WifiService::init(bsp::Bsp& bsp, bool autoStart) {
   if (initialized_) return core::Error::Ok;
   bsp_ = &bsp;
   loadConfigFromNvs();
@@ -47,7 +47,7 @@ core::Error WifiService::init(bsp::Bsp& bsp) {
   setStatus("Off · saves battery");
 
   initialized_ = true;
-  if (config_.autoConnect && config_.savedCount > 0) {
+  if (autoStart && config_.autoConnect && config_.savedCount > 0) {
     setEnabled(true, false);
     connect(config_.saved[0].ssid, config_.saved[0].password);
   }
@@ -427,6 +427,7 @@ void WifiService::tick(uint32_t nowMs) {
 
       if (pendingSsid_[0] != '\0' && std::strcmp(connectedSsid_, pendingSsid_) == 0) {
         core::conn::upsertSavedNetwork(config_, pendingSsid_, pendingPass_);
+        config_.autoConnect = true;
         saveConfigToNvs();
         refreshSavedFlags();
       }

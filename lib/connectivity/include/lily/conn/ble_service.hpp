@@ -45,8 +45,13 @@ struct BlePacketSlot {
 class BleService {
  public:
   static constexpr size_t kMaxDevices = 16;
+#if defined(LILYOS_COMPACT_RAM)
+  static constexpr size_t kRxQueueCap = 8;
+  static constexpr size_t kTxQueueCap = 24;
+#else
   static constexpr size_t kRxQueueCap = 16;
   static constexpr size_t kTxQueueCap = 64;
+#endif
 
   core::Error init(bsp::Bsp& bsp, uint32_t meshtasticNodeId);
   void tick(uint32_t nowMs);
