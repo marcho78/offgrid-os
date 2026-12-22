@@ -8,8 +8,8 @@ namespace lily::core {
 inline constexpr const char* kOsName = "Off Grid OS";
 inline constexpr const char* kOsAuthor = "Devsec AI";
 inline constexpr const char* kOsHandle = "@devsec_ai";
-inline constexpr const char* kOsVersion = "0.14.2";
-inline constexpr const char* kOsTitleVersion = "Off Grid OS 0.14.2";
+inline constexpr const char* kOsVersion = "0.14.3";
+inline constexpr const char* kOsTitleVersion = "Off Grid OS 0.14.3";
 inline constexpr const char* kOsBuildDate = __DATE__;
 inline constexpr const char* kOsBuildTime = __TIME__;
 
@@ -37,11 +37,11 @@ inline constexpr bool kHasLua = true;
 #endif
 
 // Companion / LoRa protocol compatibility targets advertised to mobile apps
-// Audited against: Meshtastic v2.7.26 (stable) & MeshCore v1.19.0 (companion proto v10)
+// Audited against: Meshtastic v2.7.26 (stable) & MeshCore v1.19.0 (companion proto v14)
 inline constexpr const char* kMeshtasticCompatVersion = "2.7.26.offgrid";
-inline constexpr uint8_t kMeshCoreCompanionProtoVer = 10U;
-inline constexpr const char* kMeshCoreCompanionBuildTag = "OffGrid 0.9";
-inline constexpr const char* kMeshCoreCompanionFwVer = "1.19.0";
+inline constexpr uint8_t kMeshCoreCompanionProtoVer = 14U;
+inline constexpr const char* kMeshCoreCompanionBuildTag = "22 Dec 2026";
+inline constexpr const char* kMeshCoreCompanionFwVer = "v1.19.0";
 
 // Persistent metadata stored per OTA slot (app0 / app1) in NVS namespace "offgrid_ota"
 inline constexpr const char* kOtaNvsNamespace = "offgrid_ota";

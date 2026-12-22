@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include "lily/core/meshcore_codec.hpp"
 #include "lily/core/version.hpp"
 
 namespace lily::conn {
@@ -15,9 +16,11 @@ namespace mc = core::companion::meshcore;
 namespace mt = core::companion::meshtastic;
 namespace cdetail = core::companion::detail;
 
-constexpr uint8_t kMcErrUnsupported = 0x01;
-constexpr uint8_t kMcErrNotFound = 0x02;
-constexpr uint8_t kMcErrBadState = 0x06;
+constexpr uint8_t kMcErrUnsupported = mc::kErrUnsupportedCmd;
+constexpr uint8_t kMcErrNotFound = mc::kErrNotFound;
+constexpr uint8_t kMcErrTableFull = mc::kErrTableFull;
+constexpr uint8_t kMcErrBadState = mc::kErrBadState;
+constexpr uint8_t kMcErrIllegalArg = mc::kErrIllegalArg;
 
 void bytesToHex(const uint8_t* src, size_t len, char* dst, size_t dstCap) {
   static const char kHex[] = "0123456789abcdef";
@@ -363,10 +366,10 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
 
   switch (cmd) {
     case mc::kCmdDeviceQuery: {
-      const size_t n = mc::encodeDeviceInfo(core::kMeshCoreCompanionProtoVer, 64, 8, 0,
+      const size_t n = mc::encodeDeviceInfo(core::kMeshCoreCompanionProtoVer, 64, 8, mcBlePin_,
                                             core::kMeshCoreCompanionBuildTag, core::kBoardName,
                                             core::kMeshCoreCompanionFwVer, txScratch_,
-                                            sizeof(txScratch_), 0U, mcPathHashMode_);
+                                            sizeof(txScratch_), mcClientRepeat_, mcPathHashMode_);
       sendMeshCoreResp(txScratch_, n, viaTcp);
       break;
     }
@@ -376,8 +379,8 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
         mcAppVer_ = data[1];
       }
       const auto& rc = radio_->config();
-      int32_t latE6 = 0;
-      int32_t lonE6 = 0;
+      int32_t latE6 = mcHasManualPos_ ? mcManualLatE6_ : 0;
+      int32_t lonE6 = mcHasManualPos_ ? mcManualLonE6_ : 0;
 #if !defined(LILYOS_HEADLESS)
       if (gps_ != nullptr && gps_->snapshot().hasFix) {
         latE6 = gps_->snapshot().latE7 / 10;
@@ -387,7 +390,8 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
       const size_t n = mc::encodeSelfInfo(
           1, static_cast<uint8_t>(rc.txPowerDbm > 0 ? rc.txPowerDbm : 22), 22,
           mesh_->identity().ed25519Pub, latE6, lonE6, rc.freqKhz, rc.bwHz, rc.sf, rc.crDenom,
-          bsp_->settings().nodeName, txScratch_, sizeof(txScratch_));
+          bsp_->settings().nodeName, txScratch_, sizeof(txScratch_), mcMultiAcks_, mcAdvLocPolicy_,
+          mcTelemetryModes_, mcManualAddContacts_);
       sendMeshCoreResp(txScratch_, n, viaTcp);
       Serial.printf("[COMPANION MC] APP_START v%u (%s) -> SelfInfo %lu.%03lu MHz\n",
                     static_cast<unsigned>(mcAppVer_), viaTcp ? "TCP" : "BLE",
@@ -558,6 +562,9 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
         if (bw >= 7800UL && bw <= 500000UL) cfg.bwHz = bw;
         if (sf >= 5 && sf <= 12) cfg.sf = sf;
         if (cr >= 5 && cr <= 8) cfg.crDenom = cr;
+        if (len >= 12) {
+          mcClientRepeat_ = data[11] != 0 ? 1U : 0U;
+        }
         radio_->applyConfig(cfg, true);
       }
       const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
@@ -700,9 +707,9 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
       } else if (subType == mc::kStatsTypePackets) {
         const auto& rm = radio_->metrics();
         n = mc::encodeStatsPackets(rm.rxCount, rm.txCount, rm.txCount, 0U, rm.rxCount, 0U,
-                                   txScratch_, sizeof(txScratch_));
+                                   txScratch_, sizeof(txScratch_), rm.crcErrCount);
       } else {
-        n = mc::encodeErr(kMcErrUnsupported, txScratch_, sizeof(txScratch_));
+        n = mc::encodeErr(kMcErrIllegalArg, txScratch_, sizeof(txScratch_));
       }
       sendMeshCoreResp(txScratch_, n, viaTcp);
       break;
@@ -714,25 +721,340 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
         const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
         sendMeshCoreResp(txScratch_, n, viaTcp);
       } else {
-        const size_t n = mc::encodeErr(kMcErrBadState, txScratch_, sizeof(txScratch_));
+        const size_t n = mc::encodeErr(kMcErrIllegalArg, txScratch_, sizeof(txScratch_));
         sendMeshCoreResp(txScratch_, n, viaTcp);
       }
       break;
     }
 
-    case mc::kCmdSetAdvertLatLon:
-    case 0x09:  // CMD_ADD_UPDATE_CONTACT
-    case 0x0D:  // CMD_RESET_PATH
-    case 0x0F:  // CMD_REMOVE_CONTACT
-    case 0x26:  // CMD_SET_OTHER_PARAMS
-    case 0x36:  // CMD_SET_FLOOD_SCOPE
-    {
+    case mc::kCmdSetAdvertLatLon: {
+      if (len >= 9) {
+        const int32_t lat = static_cast<int32_t>(cdetail::readLe32(data + 1));
+        const int32_t lon = static_cast<int32_t>(cdetail::readLe32(data + 5));
+        if (lat >= -90000000 && lat <= 90000000 && lon >= -180000000 && lon <= 180000000) {
+          mcManualLatE6_ = lat;
+          mcManualLonE6_ = lon;
+          mcHasManualPos_ = (lat != 0 || lon != 0);
+          const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
+          sendMeshCoreResp(txScratch_, n, viaTcp);
+        } else {
+          const size_t n = mc::encodeErr(kMcErrIllegalArg, txScratch_, sizeof(txScratch_));
+          sendMeshCoreResp(txScratch_, n, viaTcp);
+        }
+      } else {
+        const size_t n = mc::encodeErr(kMcErrIllegalArg, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      }
+      break;
+    }
+
+    case mc::kCmdGetTuningParams: {
+      const size_t n =
+          mc::encodeTuningParams(mcRxDelayMs_, mcAirtimeFactorMs_, txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdSetTuningParams: {
+      if (len >= 9) {
+        mcRxDelayMs_ = cdetail::readLe32(data + 1);
+        mcAirtimeFactorMs_ = cdetail::readLe32(data + 5);
+        const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      } else {
+        const size_t n = mc::encodeErr(kMcErrIllegalArg, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      }
+      break;
+    }
+
+    case mc::kCmdSetOtherParams: {
+      if (len >= 2) {
+        mcManualAddContacts_ = data[1];
+        if (len >= 3) mcTelemetryModes_ = data[2];
+        if (len >= 4) mcAdvLocPolicy_ = data[3];
+        if (len >= 5) mcMultiAcks_ = data[4];
+      }
+      const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdGetAutoaddConfig: {
+      const size_t n = mc::encodeAutoaddConfig(mcAutoaddConfig_, mcAutoaddMaxHops_, txScratch_,
+                                               sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdSetAutoaddConfig: {
+      if (len >= 2) {
+        mcAutoaddConfig_ = data[1];
+        if (len >= 3) {
+          mcAutoaddMaxHops_ = data[2] <= 64U ? data[2] : 64U;
+        }
+      }
+      const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdGetAllowedRepeatFreq: {
+      const size_t n = mc::encodeAllowedRepeatFreq(txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdGetDefaultFloodScope: {
+      const size_t n = mc::encodeDefaultFloodScope(mcDefaultScopeName_, mcDefaultScopeKey_,
+                                                   txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdSetDefaultFloodScope: {
+      if (len >= 48) {
+        char nameBuf[32]{};
+        std::memcpy(nameBuf, data + 1, 31);
+        nameBuf[31] = '\0';
+        if (nameBuf[0] != '\0') {
+          snprintf(mcDefaultScopeName_, sizeof(mcDefaultScopeName_), "%s", nameBuf);
+          std::memcpy(mcDefaultScopeKey_, data + 32, 16);
+          const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
+          sendMeshCoreResp(txScratch_, n, viaTcp);
+        } else {
+          const size_t n = mc::encodeErr(kMcErrIllegalArg, txScratch_, sizeof(txScratch_));
+          sendMeshCoreResp(txScratch_, n, viaTcp);
+        }
+      } else {
+        std::memset(mcDefaultScopeName_, 0, sizeof(mcDefaultScopeName_));
+        std::memset(mcDefaultScopeKey_, 0, sizeof(mcDefaultScopeKey_));
+        const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      }
+      break;
+    }
+
+    case mc::kCmdSetDevicePin: {
+      if (len >= 5) {
+        const uint32_t pin = cdetail::readLe32(data + 1);
+        if (pin == 0U || (pin >= 100000U && pin <= 999999U)) {
+          mcBlePin_ = pin;
+          const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
+          sendMeshCoreResp(txScratch_, n, viaTcp);
+          break;
+        }
+      }
+      const size_t n = mc::encodeErr(kMcErrIllegalArg, txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdSetCustomVar: {
+      bool valid = false;
+      for (size_t i = 1; i < len; ++i) {
+        if (data[i] == ':') {
+          valid = (i > 1);
+          break;
+        }
+      }
+      const size_t n = valid ? mc::encodeOk(txScratch_, sizeof(txScratch_))
+                             : mc::encodeErr(kMcErrIllegalArg, txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdGetContactByKey: {
+      const core::MeshPeer* match = nullptr;
+      if (len >= 33) {
+        const size_t pCount = mesh_->peerCount();
+        for (size_t i = 0; i < pCount; ++i) {
+          const auto* p = mesh_->peerAt(i);
+          if (p != nullptr && p->protocol == core::MeshProtocol::MeshCore && p->hasPubKey &&
+              std::memcmp(p->pubKey, data + 1, 32) == 0) {
+            match = p;
+            break;
+          }
+        }
+      }
+      if (match != nullptr) {
+        const uint32_t mod = match->lastHeardSec > 0 ? match->lastHeardSec : currentEpochSec();
+        const char* name = match->longName[0] != '\0' ? match->longName : match->shortName;
+        const int32_t latE6 = match->hasPosition ? (match->latE7 / 10) : 0;
+        const int32_t lonE6 = match->hasPosition ? (match->lonE7 / 10) : 0;
+        const size_t n = mc::encodeContact(match->pubKey, match->nodeRole, -1, name, mod, latE6,
+                                           lonE6, mod, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      } else {
+        const size_t n = mc::encodeErr(kMcErrNotFound, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      }
+      break;
+    }
+
+    case mc::kCmdExportContact: {
+      if (len < 33) {
+        // Export SELF contact advert packet (used by MeshCore app Share / QR Code)
+        bool hasPos = mcHasManualPos_;
+        int32_t latE7 = mcManualLatE6_ * 10;
+        int32_t lonE7 = mcManualLonE6_ * 10;
+#if !defined(LILYOS_HEADLESS)
+        if (gps_ != nullptr && gps_->snapshot().hasFix) {
+          hasPos = true;
+          latE7 = gps_->snapshot().latE7;
+          lonE7 = gps_->snapshot().lonE7;
+        }
+#endif
+        txScratch_[0] = mc::kRespExportContact;
+        const size_t pktLen = core::meshcore::encodeAdvertPacket(
+            mesh_->identity().ed25519Seed, mesh_->identity().ed25519Pub, currentEpochSec(),
+            core::meshcore::NodeRole::Chat, bsp_->settings().nodeName, hasPos, latE7, lonE7,
+            txScratch_ + 1, sizeof(txScratch_) - 1);
+        if (pktLen > 0) {
+          sendMeshCoreResp(txScratch_, 1U + pktLen, viaTcp);
+        } else {
+          const size_t n = mc::encodeErr(kMcErrTableFull, txScratch_, sizeof(txScratch_));
+          sendMeshCoreResp(txScratch_, n, viaTcp);
+        }
+      } else {
+        const size_t n = mc::encodeErr(kMcErrNotFound, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      }
+      break;
+    }
+
+    case mc::kCmdExportPrivateKey:
+    case mc::kCmdImportPrivateKey: {
+      const size_t n = mc::encodeDisabled(txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdSendTelemetryReq: {
+      if (len == 4) {
+        // Self telemetry request -> live CayenneLPP battery voltage push
+        const auto bat = bsp_->power().readBattery();
+        const uint16_t mv = bat.millivolts > 0 ? static_cast<uint16_t>(bat.millivolts) : 3950U;
+        const size_t n = mc::encodeSelfTelemetryPush(mesh_->identity().ed25519Pub, mv, txScratch_,
+                                                     sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      } else {
+        const size_t n = mc::encodeErr(kMcErrNotFound, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      }
+      break;
+    }
+
+    case mc::kCmdSendControlData: {
+      if (len >= 2 && (data[1] & 0x80U) != 0U) {
+        // Transmit MeshCore zero-hop control frame (e.g. Node Discovery) over LoRa
+        uint8_t wire[200]{};
+        const size_t plen = (len - 1) <= 196 ? (len - 1) : 196;
+        wire[0] = static_cast<uint8_t>((0x0BU << 2) | 0x02U);  // PAYLOAD_TYPE_CONTROL | ROUTE_DIRECT
+        wire[1] = 0x00;  // zero-hop path
+        std::memcpy(wire + 2, data + 1, plen);
+        radio_->transmit(wire, 2U + plen);
+        const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      } else {
+        const size_t n = mc::encodeErr(kMcErrIllegalArg, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      }
+      break;
+    }
+
+    case mc::kCmdReboot: {
+      if (len >= 7 && std::memcmp(data + 1, "reboot", 6) == 0) {
+        const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+        delay(120);
+        ESP.restart();
+      } else {
+        const size_t n = mc::encodeErr(kMcErrIllegalArg, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      }
+      break;
+    }
+
+    case mc::kCmdRunCliCommand: {
+      char cmdStr[96]{};
+      const size_t clen = (len > 1) ? ((len - 1) < sizeof(cmdStr) - 1 ? (len - 1) : sizeof(cmdStr) - 1) : 0;
+      if (clen > 0) std::memcpy(cmdStr, data + 1, clen);
+      cmdStr[clen] = '\0';
+      char reply[160]{};
+      if (std::strcmp(cmdStr, "ver") == 0) {
+        snprintf(reply, sizeof(reply), "%s (%s, %s)", core::kMeshCoreCompanionFwVer,
+                 core::kOsTitleVersion, core::kBoardName);
+      } else if (std::strcmp(cmdStr, "clock") == 0) {
+        snprintf(reply, sizeof(reply), "%lu", static_cast<unsigned long>(currentEpochSec()));
+      } else if (std::strcmp(cmdStr, "get name") == 0) {
+        snprintf(reply, sizeof(reply), "-> %s", bsp_->settings().nodeName);
+      } else if (std::strcmp(cmdStr, "get freq") == 0) {
+        const auto& rc = radio_->config();
+        snprintf(reply, sizeof(reply), "-> %lu.%03lu MHz SF%u BW%lu CR4/%u",
+                 static_cast<unsigned long>(rc.freqKhz / 1000U),
+                 static_cast<unsigned long>(rc.freqKhz % 1000U), static_cast<unsigned>(rc.sf),
+                 static_cast<unsigned long>(rc.bwHz / 1000U), static_cast<unsigned>(rc.crDenom));
+      } else if (std::strcmp(cmdStr, "get tx") == 0) {
+        snprintf(reply, sizeof(reply), "-> %d dBm", static_cast<int>(radio_->config().txPowerDbm));
+      } else if (std::strcmp(cmdStr, "advert") == 0) {
+        mesh_->sendAnnounce();
+        snprintf(reply, sizeof(reply), "OK - Advert sent");
+      } else if (std::strcmp(cmdStr, "reboot") == 0) {
+        const size_t n = mc::encodeCliReply("Rebooting...", txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+        delay(120);
+        ESP.restart();
+      } else {
+        snprintf(reply, sizeof(reply), "Unknown command: %s", cmdStr);
+      }
+      const size_t n = mc::encodeCliReply(reply, txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdSendTracePath: {
+      if (len > 10) {
+        const uint32_t tag = cdetail::readLe32(data + 1);
+        const size_t n = mc::encodeSent(false, tag, 3500U, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      } else {
+        const size_t n = mc::encodeErr(kMcErrIllegalArg, txScratch_, sizeof(txScratch_));
+        sendMeshCoreResp(txScratch_, n, viaTcp);
+      }
+      break;
+    }
+
+    case mc::kCmdGetAdvertPath:
+    case mc::kCmdHasConnection:
+    case mc::kCmdSendLogin:
+    case mc::kCmdSendAnonReq:
+    case mc::kCmdSendStatusReq:
+    case mc::kCmdSendPathDiscoveryReq:
+    case mc::kCmdSendBinaryReq: {
+      const size_t n = mc::encodeErr(kMcErrNotFound, txScratch_, sizeof(txScratch_));
+      sendMeshCoreResp(txScratch_, n, viaTcp);
+      break;
+    }
+
+    case mc::kCmdAddUpdateContact:
+    case mc::kCmdResetPath:
+    case mc::kCmdRemoveContact:
+    case mc::kCmdShareContact:
+    case mc::kCmdImportContact:
+    case mc::kCmdLogout:
+    case mc::kCmdSetFloodScopeKey:
+    case mc::kCmdSendRawData:
+    case mc::kCmdSendChannelData:
+    case mc::kCmdSendRawPacket: {
       const size_t n = mc::encodeOk(txScratch_, sizeof(txScratch_));
       sendMeshCoreResp(txScratch_, n, viaTcp);
       break;
     }
 
     default: {
+      Serial.printf("[COMPANION MC] UNSUPPORTED cmd=0x%02X len=%u\n",
+                    static_cast<unsigned>(cmd), static_cast<unsigned>(len));
       const size_t n = mc::encodeErr(kMcErrUnsupported, txScratch_, sizeof(txScratch_));
       sendMeshCoreResp(txScratch_, n, viaTcp);
       break;

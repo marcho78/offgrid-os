@@ -82,7 +82,7 @@ inline constexpr uint16_t kTcpPort = 5000;
 inline constexpr uint8_t kTcpFrameIn = 0x3C;   // '<' App -> Radio
 inline constexpr uint8_t kTcpFrameOut = 0x3E;  // '>' Radio -> App
 
-// Commands (App -> Radio)
+// Commands (App -> Radio) — MeshCore Companion Protocol v14 (v1.19.0)
 inline constexpr uint8_t kCmdAppStart = 0x01;
 inline constexpr uint8_t kCmdSendTxtMsg = 0x02;
 inline constexpr uint8_t kCmdSendChannelTxtMsg = 0x03;
@@ -91,22 +91,70 @@ inline constexpr uint8_t kCmdGetDeviceTime = 0x05;
 inline constexpr uint8_t kCmdSetDeviceTime = 0x06;
 inline constexpr uint8_t kCmdSendSelfAdvert = 0x07;
 inline constexpr uint8_t kCmdSetAdvertName = 0x08;
+inline constexpr uint8_t kCmdAddUpdateContact = 0x09;
 inline constexpr uint8_t kCmdSyncNextMessage = 0x0A;
 inline constexpr uint8_t kCmdSetRadioParams = 0x0B;
 inline constexpr uint8_t kCmdSetRadioTxPower = 0x0C;
+inline constexpr uint8_t kCmdResetPath = 0x0D;
 inline constexpr uint8_t kCmdSetAdvertLatLon = 0x0E;
+inline constexpr uint8_t kCmdRemoveContact = 0x0F;
+inline constexpr uint8_t kCmdShareContact = 0x10;
+inline constexpr uint8_t kCmdExportContact = 0x11;
+inline constexpr uint8_t kCmdImportContact = 0x12;
+inline constexpr uint8_t kCmdReboot = 0x13;
 inline constexpr uint8_t kCmdGetBattAndStorage = 0x14;
+inline constexpr uint8_t kCmdSetTuningParams = 0x15;
 inline constexpr uint8_t kCmdDeviceQuery = 0x16;
+inline constexpr uint8_t kCmdExportPrivateKey = 0x17;
+inline constexpr uint8_t kCmdImportPrivateKey = 0x18;
+inline constexpr uint8_t kCmdSendRawData = 0x19;
+inline constexpr uint8_t kCmdSendLogin = 0x1A;
+inline constexpr uint8_t kCmdSendStatusReq = 0x1B;
+inline constexpr uint8_t kCmdHasConnection = 0x1C;
+inline constexpr uint8_t kCmdLogout = 0x1D;
+inline constexpr uint8_t kCmdGetContactByKey = 0x1E;
 inline constexpr uint8_t kCmdGetChannel = 0x1F;
 inline constexpr uint8_t kCmdSetChannel = 0x20;
+inline constexpr uint8_t kCmdSignStart = 0x21;
+inline constexpr uint8_t kCmdSignData = 0x22;
+inline constexpr uint8_t kCmdSignFinish = 0x23;
+inline constexpr uint8_t kCmdSendTracePath = 0x24;
+inline constexpr uint8_t kCmdSetDevicePin = 0x25;
+inline constexpr uint8_t kCmdSetOtherParams = 0x26;
+inline constexpr uint8_t kCmdSendTelemetryReq = 0x27;
 inline constexpr uint8_t kCmdGetCustomVars = 0x28;
+inline constexpr uint8_t kCmdSetCustomVar = 0x29;
+inline constexpr uint8_t kCmdGetAdvertPath = 0x2A;
+inline constexpr uint8_t kCmdGetTuningParams = 0x2B;
+inline constexpr uint8_t kCmdSendBinaryReq = 0x32;
+inline constexpr uint8_t kCmdFactoryReset = 0x33;
+inline constexpr uint8_t kCmdSendPathDiscoveryReq = 0x34;
+inline constexpr uint8_t kCmdSetFloodScopeKey = 0x36;
+inline constexpr uint8_t kCmdSendControlData = 0x37;
 inline constexpr uint8_t kCmdGetStats = 0x38;
+inline constexpr uint8_t kCmdSendAnonReq = 0x39;
+inline constexpr uint8_t kCmdSetAutoaddConfig = 0x3A;
+inline constexpr uint8_t kCmdGetAutoaddConfig = 0x3B;
+inline constexpr uint8_t kCmdGetAllowedRepeatFreq = 0x3C;
 inline constexpr uint8_t kCmdSetPathHashMode = 0x3D;
+inline constexpr uint8_t kCmdSendChannelData = 0x3E;
+inline constexpr uint8_t kCmdSetDefaultFloodScope = 0x3F;
+inline constexpr uint8_t kCmdGetDefaultFloodScope = 0x40;
+inline constexpr uint8_t kCmdSendRawPacket = 0x41;
+inline constexpr uint8_t kCmdRunCliCommand = 0x42;
 
 // Stats sub-types for CMD_GET_STATS (0x38) / RESP_STATS (0x18)
 inline constexpr uint8_t kStatsTypeCore = 0x00;
 inline constexpr uint8_t kStatsTypeRadio = 0x01;
 inline constexpr uint8_t kStatsTypePackets = 0x02;
+
+// Error codes (RESP_CODE_ERR payload byte 1)
+inline constexpr uint8_t kErrUnsupportedCmd = 0x01;
+inline constexpr uint8_t kErrNotFound = 0x02;
+inline constexpr uint8_t kErrTableFull = 0x03;
+inline constexpr uint8_t kErrBadState = 0x04;
+inline constexpr uint8_t kErrFileIoError = 0x05;
+inline constexpr uint8_t kErrIllegalArg = 0x06;
 
 // Responses (Radio -> App)
 inline constexpr uint8_t kRespOk = 0x00;
@@ -120,17 +168,36 @@ inline constexpr uint8_t kRespContactMsgRecv = 0x07;
 inline constexpr uint8_t kRespChannelMsgRecv = 0x08;
 inline constexpr uint8_t kRespCurrTime = 0x09;
 inline constexpr uint8_t kRespNoMoreMessages = 0x0A;
+inline constexpr uint8_t kRespExportContact = 0x0B;
 inline constexpr uint8_t kRespBattAndStorage = 0x0C;
 inline constexpr uint8_t kRespDeviceInfo = 0x0D;
+inline constexpr uint8_t kRespPrivateKey = 0x0E;
+inline constexpr uint8_t kRespDisabled = 0x0F;
 inline constexpr uint8_t kRespContactMsgRecvV3 = 0x10;
 inline constexpr uint8_t kRespChannelMsgRecvV3 = 0x11;
 inline constexpr uint8_t kRespChannelInfo = 0x12;
+inline constexpr uint8_t kRespSignStart = 0x13;
+inline constexpr uint8_t kRespSignature = 0x14;
 inline constexpr uint8_t kRespCustomVars = 0x15;
+inline constexpr uint8_t kRespAdvertPath = 0x16;
+inline constexpr uint8_t kRespTuningParams = 0x17;
 inline constexpr uint8_t kRespStats = 0x18;
+inline constexpr uint8_t kRespAutoaddConfig = 0x19;
+inline constexpr uint8_t kRespAllowedRepeatFreq = 0x1A;
+inline constexpr uint8_t kRespChannelDataRecv = 0x1B;
+inline constexpr uint8_t kRespDefaultFloodScope = 0x1C;
+inline constexpr uint8_t kRespCliReply = 0x1D;
 
 // Asynchronous Push Notifications (Radio -> App)
 inline constexpr uint8_t kPushAdvert = 0x80;
 inline constexpr uint8_t kPushMsgWaiting = 0x83;
+inline constexpr uint8_t kPushTelemetryResponse = 0x8B;
+
+inline size_t encodeDisabled(uint8_t* out, size_t cap) {
+  if (out == nullptr || cap < 1) return 0;
+  out[0] = kRespDisabled;
+  return 1;
+}
 
 inline size_t encodeOk(uint8_t* out, size_t cap) {
   if (out == nullptr || cap < 1) return 0;
@@ -157,7 +224,11 @@ inline size_t encodeSelfInfo(uint8_t advType,
                              uint8_t crDenom,
                              const char* nodeName,
                              uint8_t* out,
-                             size_t cap) {
+                             size_t cap,
+                             uint8_t multiAcks = 0U,
+                             uint8_t advLocPolicy = 1U,
+                             uint8_t telemetryModes = 0U,
+                             uint8_t manualAddContacts = 0U) {
   const size_t nameLen = (nodeName != nullptr) ? std::strlen(nodeName) : 0;
   const size_t clampedName = nameLen > 31 ? 31 : nameLen;
   const size_t total = 58 + clampedName;
@@ -172,12 +243,11 @@ inline size_t encodeSelfInfo(uint8_t advType,
   }
   detail::writeLe32(out + 36, static_cast<uint32_t>(advLatE6));
   detail::writeLe32(out + 40, static_cast<uint32_t>(advLonE6));
-  out[44] = 0;  // multi_acks
-  out[45] = 1;  // adv_loc_policy = share
-  out[46] = 0;  // telemetry_modes
-  out[47] = 0;  // manual_add_contacts = false
-  // radio_freq is in kHz * 1000 = Hz? Wait: MeshCore uses kHz (e.g. 927875 -> 927.875 MHz)
-  // Wait: MeshCore companion_radio MyMesh.cpp writes uint32_t freq = radio_freq_mhz * 1000 (= kHz)!
+  out[44] = multiAcks;
+  out[45] = advLocPolicy;
+  out[46] = telemetryModes;
+  out[47] = manualAddContacts;
+  // MeshCore companion_radio MyMesh.cpp writes uint32_t freq = radio_freq_mhz * 1000 (= kHz)
   detail::writeLe32(out + 48, freqKhz);
   detail::writeLe32(out + 52, bwHz);  // bw in Hz (kHz * 1000, e.g. 62500)
   out[56] = sf;
@@ -269,8 +339,9 @@ inline size_t encodeStatsPackets(uint32_t recvCount,
                                  uint32_t floodRx,
                                  uint32_t directRx,
                                  uint8_t* out,
-                                 size_t cap) {
-  if (out == nullptr || cap < 26U) return 0;
+                                 size_t cap,
+                                 uint32_t recvErrors = 0U) {
+  if (out == nullptr || cap < 30U) return 0;
   out[0] = kRespStats;
   out[1] = kStatsTypePackets;
   detail::writeLe32(out + 2, recvCount);
@@ -279,7 +350,98 @@ inline size_t encodeStatsPackets(uint32_t recvCount,
   detail::writeLe32(out + 14, directTx);
   detail::writeLe32(out + 18, floodRx);
   detail::writeLe32(out + 22, directRx);
-  return 26U;
+  detail::writeLe32(out + 26, recvErrors);
+  return 30U;
+}
+
+inline size_t encodeTuningParams(uint32_t rxDelayMs,
+                                 uint32_t airtimeFactorMs,
+                                 uint8_t* out,
+                                 size_t cap) {
+  if (out == nullptr || cap < 9U) return 0;
+  out[0] = kRespTuningParams;
+  detail::writeLe32(out + 1, rxDelayMs);
+  detail::writeLe32(out + 5, airtimeFactorMs);
+  return 9U;
+}
+
+inline size_t encodeAutoaddConfig(uint8_t configFlags,
+                                  uint8_t maxHops,
+                                  uint8_t* out,
+                                  size_t cap) {
+  if (out == nullptr || cap < 3U) return 0;
+  out[0] = kRespAutoaddConfig;
+  out[1] = configFlags;
+  out[2] = maxHops;
+  return 3U;
+}
+
+inline size_t encodeAllowedRepeatFreq(uint8_t* out, size_t cap) {
+  // Matches official MeshCore MyMesh.cpp repeat_freq_ranges
+  static constexpr uint32_t kRanges[3][2] = {
+      {433000U, 433000U},
+      {869495U, 869495U},
+      {918000U, 918000U},
+  };
+  if (out == nullptr || cap < 25U) return 0;
+  out[0] = kRespAllowedRepeatFreq;
+  size_t pos = 1;
+  for (size_t i = 0; i < 3U; ++i) {
+    detail::writeLe32(out + pos, kRanges[i][0]);
+    pos += 4;
+    detail::writeLe32(out + pos, kRanges[i][1]);
+    pos += 4;
+  }
+  return pos;
+}
+
+inline size_t encodeDefaultFloodScope(const char* scopeName,
+                                      const uint8_t scopeKey16[16],
+                                      uint8_t* out,
+                                      size_t cap) {
+  if (out == nullptr || cap < 1U) return 0;
+  out[0] = kRespDefaultFloodScope;
+  if (scopeName == nullptr || scopeName[0] == '\0') {
+    return 1U;
+  }
+  if (cap < 48U) return 0;
+  std::memset(out + 1, 0, 47);
+  snprintf(reinterpret_cast<char*>(out + 1), 31, "%s", scopeName);
+  if (scopeKey16 != nullptr) {
+    std::memcpy(out + 32, scopeKey16, 16);
+  }
+  return 48U;
+}
+
+inline size_t encodeSelfTelemetryPush(const uint8_t pubKey6[6],
+                                      uint16_t batteryMv,
+                                      uint8_t* out,
+                                      size_t cap) {
+  // PUSH_CODE_TELEMETRY_RESPONSE (0x8B) + reserved (0) + pub6 + CayenneLPP Voltage (ch=1, type=0x74, 0.01V BE)
+  if (out == nullptr || cap < 12U) return 0;
+  out[0] = kPushTelemetryResponse;
+  out[1] = 0x00;
+  if (pubKey6 != nullptr) {
+    std::memcpy(out + 2, pubKey6, 6);
+  } else {
+    std::memset(out + 2, 0, 6);
+  }
+  const uint16_t cV = static_cast<uint16_t>(batteryMv / 10U);
+  out[8] = 0x01;  // TELEM_CHANNEL_SELF
+  out[9] = 0x74;  // LPP_VOLTAGE (0.01V unsigned BE)
+  out[10] = static_cast<uint8_t>((cV >> 8) & 0xFFU);
+  out[11] = static_cast<uint8_t>(cV & 0xFFU);
+  return 12U;
+}
+
+inline size_t encodeCliReply(const char* text, uint8_t* out, size_t cap) {
+  if (out == nullptr || cap < 1U) return 0;
+  out[0] = kRespCliReply;
+  if (text == nullptr || text[0] == '\0') return 1U;
+  const size_t tlen = std::strlen(text);
+  const size_t copy = (tlen < cap - 1U) ? tlen : (cap - 1U);
+  std::memcpy(out + 1, text, copy);
+  return 1U + copy;
 }
 
 inline size_t encodeContactsStart(uint32_t count, uint8_t* out, size_t cap) {

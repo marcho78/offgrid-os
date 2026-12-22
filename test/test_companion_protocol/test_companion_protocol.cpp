@@ -59,11 +59,52 @@ void test_meshcore_companion_frames_and_tcp_framer() {
   TEST_ASSERT_EQUAL_INT8(-92, static_cast<int8_t>(buf[4]));
   TEST_ASSERT_EQUAL_INT8(21, static_cast<int8_t>(buf[5]));  // 5.25 * 4
 
-  const size_t nPkts = mc::encodeStatsPackets(42, 7, 5, 2, 40, 2, buf, sizeof(buf));
-  TEST_ASSERT_EQUAL_UINT32(26, nPkts);
+  const size_t nPkts = mc::encodeStatsPackets(42, 7, 5, 2, 40, 2, buf, sizeof(buf), 3);
+  TEST_ASSERT_EQUAL_UINT32(30, nPkts);
   TEST_ASSERT_EQUAL_UINT8(mc::kStatsTypePackets, buf[1]);
   TEST_ASSERT_EQUAL_UINT32(42U, cdetail::readLe32(buf + 2));
   TEST_ASSERT_EQUAL_UINT32(7U, cdetail::readLe32(buf + 6));
+  TEST_ASSERT_EQUAL_UINT32(3U, cdetail::readLe32(buf + 26));
+
+  // MeshCore v14 (v1.19.0) tuning, autoadd, repeat freq, flood scope, telemetry & CLI encoders
+  const size_t nTune = mc::encodeTuningParams(500, 1000, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_UINT32(9, nTune);
+  TEST_ASSERT_EQUAL_UINT8(mc::kRespTuningParams, buf[0]);
+  TEST_ASSERT_EQUAL_UINT32(500U, cdetail::readLe32(buf + 1));
+  TEST_ASSERT_EQUAL_UINT32(1000U, cdetail::readLe32(buf + 5));
+
+  const size_t nAuto = mc::encodeAutoaddConfig(0x1E, 4, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_UINT32(3, nAuto);
+  TEST_ASSERT_EQUAL_UINT8(mc::kRespAutoaddConfig, buf[0]);
+  TEST_ASSERT_EQUAL_UINT8(0x1E, buf[1]);
+  TEST_ASSERT_EQUAL_UINT8(4, buf[2]);
+
+  const size_t nFreq = mc::encodeAllowedRepeatFreq(buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_UINT32(25, nFreq);
+  TEST_ASSERT_EQUAL_UINT8(mc::kRespAllowedRepeatFreq, buf[0]);
+  TEST_ASSERT_EQUAL_UINT32(433000U, cdetail::readLe32(buf + 1));
+  TEST_ASSERT_EQUAL_UINT32(918000U, cdetail::readLe32(buf + 21));
+
+  const size_t nScopeEmpty = mc::encodeDefaultFloodScope("", nullptr, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_UINT32(1, nScopeEmpty);
+  TEST_ASSERT_EQUAL_UINT8(mc::kRespDefaultFloodScope, buf[0]);
+
+  const uint8_t scopeKey[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+  const size_t nScope = mc::encodeDefaultFloodScope("#socal", scopeKey, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_UINT32(48, nScope);
+  TEST_ASSERT_EQUAL_STRING("#socal", reinterpret_cast<const char*>(buf + 1));
+  TEST_ASSERT_EQUAL_UINT8(16, buf[47]);
+
+  const size_t nTel = mc::encodeSelfTelemetryPush(pubKey, 4050, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_UINT32(12, nTel);
+  TEST_ASSERT_EQUAL_UINT8(mc::kPushTelemetryResponse, buf[0]);
+  TEST_ASSERT_EQUAL_UINT8(0x74, buf[9]);
+  TEST_ASSERT_EQUAL_UINT16(405U, (static_cast<uint16_t>(buf[10]) << 8) | buf[11]);
+
+  const size_t nCli = mc::encodeCliReply("v1.19.0", buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_UINT32(8, nCli);
+  TEST_ASSERT_EQUAL_UINT8(mc::kRespCliReply, buf[0]);
+  TEST_ASSERT_EQUAL_INT(0, std::memcmp(buf + 1, "v1.19.0", 7));
 
   const size_t nContact = mc::encodeContact(pubKey, 1, -1, "Alice", 1700000100U, 34000000,
                                             -118000000, 1700000100U, buf, sizeof(buf));

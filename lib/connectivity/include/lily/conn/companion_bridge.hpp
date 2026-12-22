@@ -143,6 +143,21 @@ class CompanionBridge {
 
   uint8_t mcAppVer_ = 3;
   uint8_t mcPathHashMode_ = 0;
+  uint8_t mcClientRepeat_ = 0;
+  uint32_t mcBlePin_ = 0;
+  uint8_t mcManualAddContacts_ = 0;
+  uint8_t mcTelemetryModes_ = 0;
+  uint8_t mcAdvLocPolicy_ = 1;
+  uint8_t mcMultiAcks_ = 0;
+  uint32_t mcRxDelayMs_ = 0;
+  uint32_t mcAirtimeFactorMs_ = 0;
+  uint8_t mcAutoaddConfig_ = 0x1E;
+  uint8_t mcAutoaddMaxHops_ = 0;
+  char mcDefaultScopeName_[32]{};
+  uint8_t mcDefaultScopeKey_[16]{};
+  int32_t mcManualLatE6_ = 0;
+  int32_t mcManualLonE6_ = 0;
+  bool mcHasManualPos_ = false;
   uint32_t mtSeqId_ = 1;
   uint32_t mtLastHeartbeatMs_ = 0;
   uint32_t syncedEpochBase_ = 0;
