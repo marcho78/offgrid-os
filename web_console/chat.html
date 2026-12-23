@@ -556,7 +556,7 @@ function renderStatus(){
 }
 
 function renderList(){
-  if(!M)return;
+  if(!M||!Array.isArray(M.channels)||!Array.isArray(M.peers))return;
   const ap=M.activeProtocol;
   const q=($('searchIn').value||'').trim().toLowerCase();
   const mcCnt=M.channels.filter(c=>c.protocol===1).length+M.peers.filter(p=>p.protocol===1&&!p.isRepeater).length;
@@ -929,7 +929,13 @@ async function leaveChannel(id,name){
 // Live Sync & Notification Engine
 async function loadMesh(force=false){
   const prevMax=lastMaxSeq;
-  M=await api('/api/v1/mesh/state');
+  const next=await api('/api/v1/mesh/state');
+  if(!next||!Array.isArray(next.channels)||!Array.isArray(next.peers)){
+    throw new Error('Incomplete mesh state');
+  }
+  next.messages=Array.isArray(next.messages)?next.messages:[];
+  next.hints=Array.isArray(next.hints)?next.hints:[];
+  M=next;
   meshRev=M.revision||0;
 
   // Detect brand-new incoming messages for chime & browser notification

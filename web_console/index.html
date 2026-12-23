@@ -2991,9 +2991,15 @@ $('chatInput').addEventListener('input',()=>{$('chatCharCnt').textContent=String
 async function loadMeshState(force=false){
   if(!force&&M&&S&&S.mesh.revision===meshRev){renderMeshUi();return;}
   try{
-    M=await api('/api/v1/mesh/state');
+    const next=await api('/api/v1/mesh/state');
+    if(!next||!Array.isArray(next.channels)||!Array.isArray(next.peers)){
+      throw new Error('Incomplete mesh state response — retrying');
+    }
+    next.messages=Array.isArray(next.messages)?next.messages:[];
+    next.hints=Array.isArray(next.hints)?next.hints:[];
+    M=next;
     meshRev=M.revision||0;
-    if(!selThread&&M.channels&&M.channels.length){
+    if(!selThread&&M.channels.length){
       const def=M.channels.find(c=>c.protocol===M.activeProtocol)||M.channels[0];
       selThread={protocol:def.protocol,isChannel:true,channelId:def.id,peerNodeId:0};
     }
@@ -3003,7 +3009,7 @@ async function loadMeshState(force=false){
 }
 
 function renderMeshUi(){
-  if(!M)return;
+  if(!M||!Array.isArray(M.channels)||!Array.isArray(M.peers))return;
   const ap=M.activeProtocol;
   const apChs=M.channels.filter(c=>c.protocol===ap).length;
   const apPeers=M.peers.filter(p=>p.protocol===ap).length;

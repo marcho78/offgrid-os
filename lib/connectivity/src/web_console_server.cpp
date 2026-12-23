@@ -69,6 +69,80 @@ struct JsonWriter {
   }
 };
 
+struct ChunkedJsonStream {
+  WebServer& server;
+  char* buf;
+  size_t cap;
+  size_t pos;
+
+  void begin(int code = 200) {
+    pos = 0;
+    buf[0] = '\0';
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(code, "application/json", "");
+  }
+
+  void flush() {
+    if (pos > 0) {
+      server.sendContent(buf, pos);
+      pos = 0;
+      buf[0] = '\0';
+    }
+  }
+
+  void ensureSpace(size_t need) {
+    if (pos + need + 1 >= cap) {
+      flush();
+    }
+  }
+
+  void append(const char* s) {
+    if (s == nullptr) return;
+    const size_t n = std::strlen(s);
+    if (n == 0) return;
+    if (pos + n + 1 >= cap) {
+      flush();
+    }
+    if (n + 1 >= cap) {
+      server.sendContent(s, n);
+      return;
+    }
+    std::memcpy(buf + pos, s, n);
+    pos += n;
+    buf[pos] = '\0';
+  }
+
+  void appendf(const char* fmt, ...) {
+    ensureSpace(512);
+    va_list ap;
+    va_start(ap, fmt);
+    const int n = vsnprintf(buf + pos, cap - pos, fmt, ap);
+    va_end(ap);
+    if (n > 0) {
+      const size_t avail = cap - pos - 1;
+      pos += (static_cast<size_t>(n) < avail) ? static_cast<size_t>(n) : avail;
+      buf[pos] = '\0';
+    }
+  }
+
+  void appendQuoted(const char* s) {
+    ensureSpace(640);
+    append("\"");
+    if (pos + 2 < cap) {
+      const size_t n = core::web::jsonEscape(s ? s : "", buf + pos, cap - pos - 1);
+      pos += n;
+      buf[pos] = '\0';
+    }
+    append("\"");
+  }
+
+  void end() {
+    flush();
+    server.sendContent("", 0);
+  }
+};
+
 void bytesToHex(const uint8_t* src, size_t len, char* dst, size_t dstCap) {
   static const char kHex[] = "0123456789abcdef";
   size_t w = 0;
@@ -1928,7 +2002,8 @@ void WebConsoleServer::handleMeshState() {
   ++reqCount_;
   if (!requireAuth()) return;
 
-  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  ChunkedJsonStream j{server_, jsonBuf_, sizeof(jsonBuf_), 0};
+  j.begin(200);
   j.appendf("{\"activeProtocol\":%u,\"revision\":%lu,\"unread\":%u,\"channels\":[",
             static_cast<unsigned>(mesh_->activeProtocol()),
             static_cast<unsigned long>(mesh_->revision()),
@@ -2015,7 +2090,7 @@ void WebConsoleServer::handleMeshState() {
     j.append("}");
   }
   j.append("]}");
-  sendJson(200, jsonBuf_);
+  j.end();
 }
 
 void WebConsoleServer::handleMeshSend() {
@@ -2376,7 +2451,8 @@ void WebConsoleServer::handleMapMeta() {
   const bool force = server_.hasArg("rescan") && server_.arg("rescan") == "1";
   scanMapStyles(force);
 
-  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  ChunkedJsonStream j{server_, jsonBuf_, sizeof(jsonBuf_), 0};
+  j.begin(200);
   j.appendf("{\"sdReady\":%s,\"styles\":[",
             (bsp_ && bsp_->storage().sdMounted()) ? "true" : "false");
   for (size_t i = 0; i < mapStyleCount_; ++i) {
@@ -2438,7 +2514,7 @@ void WebConsoleServer::handleMapMeta() {
               static_cast<unsigned>(p->lastHops), static_cast<unsigned long>(p->lastHeardSec));
   }
   j.append("]}");
-  sendJson(200, jsonBuf_);
+  j.end();
 }
 
 void WebConsoleServer::handleMapTile() {
