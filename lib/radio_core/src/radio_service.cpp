@@ -27,6 +27,19 @@ class DiagSx1262 final : public SX1262 {
   uint8_t diagStatus() { return getStatus(); }
   uint16_t diagDeviceErrors() { return getDeviceErrors(); }
   int16_t diagClearIrq() { return clearIrqStatus(); }
+  int16_t diagFixSensitivity(uint32_t bwHz) {
+    // Semtech SX1262 Datasheet Errata 15.1 (reg 0x0889 bit 2):
+    // Clear bit 2 for 500 kHz LoRa BW (Meshtastic LongTurbo/ShortTurbo), set bit 2 for < 500 kHz.
+    uint8_t val = 0;
+    int16_t st = readRegister(RADIOLIB_SX126X_REG_SENSITIVITY_CONFIG, &val, 1);
+    if (st != RADIOLIB_ERR_NONE) return st;
+    if (bwHz >= 499000U) {
+      val &= static_cast<uint8_t>(~0x04U);
+    } else {
+      val |= 0x04U;
+    }
+    return writeRegister(RADIOLIB_SX126X_REG_SENSITIVITY_CONFIG, &val, 1);
+  }
   uint8_t diagReadReg08B5() {
     uint8_t val = 0;
     readRegister(0x08B5U, &val, 1);
@@ -41,7 +54,11 @@ class DiagSx1262 final : public SX1262 {
     outRegVal = diagReadReg08B5();
     return st;
   }
-  int16_t diagResetAgc(float freqMhz, int8_t txPowerDbm, bool boostedRxGain, uint8_t& outRegVal) {
+  int16_t diagResetAgc(float freqMhz,
+                       uint32_t bwHz,
+                       int8_t txPowerDbm,
+                       bool boostedRxGain,
+                       uint8_t& outRegVal) {
     // Matches official Meshtastic SX126xInterface::resetAGC():
     // Warm sleep powers down analog frontend to clear stuck AGC gain state.
     int16_t st = sleep(true);
@@ -72,6 +89,7 @@ class DiagSx1262 final : public SX1262 {
     fixPaClamping(true);
     setOutputPower(txPowerDbm);
     setRxBoostedGainMode(boostedRxGain);
+    diagFixSensitivity(bwHz);
     return diagApplyRxSensitivityPatch(outRegVal);
   }
 };
@@ -297,7 +315,8 @@ bool RadioService::tryResetAgc(uint32_t nowMs, bool force) {
   auto* drv = static_cast<DiagSx1262*>(radio_);
   const float freqMhz = static_cast<float>(config_.freqKhz) / 1000.0f;
   uint8_t regVal = 0;
-  const int16_t st = drv->diagResetAgc(freqMhz, config_.txPowerDbm, config_.boostedRxGain, regVal);
+  const int16_t st = drv->diagResetAgc(freqMhz, config_.bwHz, config_.txPowerDbm,
+                                       config_.boostedRxGain, regVal);
   metrics_.lastDriverCode = st;
   metrics_.reg08B5 = regVal;
   metrics_.rxPatchApplied = (st == RADIOLIB_ERR_NONE) && ((regVal & 0x01U) != 0U);
@@ -342,7 +361,12 @@ core::Error RadioService::configureHardware(const core::RadioConfig& cfg) {
     st = radio_->setOutputPower(cfg.txPowerDbm);
   }
   if (st == RADIOLIB_ERR_NONE) {
-    st = radio_->setPreambleLength(cfg.preambleLen);
+    // Official MeshCore v1.14+ uses 32-symbol preambles for SF <= 8 so duty-cycled repeaters catch TX
+    const uint16_t effPreamble =
+        (cfg.profile == core::RadioProfile::MeshCore && cfg.sf <= 8U && cfg.preambleLen < 32U)
+            ? 32U
+            : cfg.preambleLen;
+    st = radio_->setPreambleLength(effPreamble);
   }
   if (st == RADIOLIB_ERR_NONE) {
     st = radio_->setCRC(cfg.crcEnabled ? 2 : 0);
@@ -354,6 +378,9 @@ core::Error RadioService::configureHardware(const core::RadioConfig& cfg) {
     st = radio_->setRxBoostedGainMode(cfg.boostedRxGain);
   }
   if (st == RADIOLIB_ERR_NONE) {
+    // Semtech SX1262 Errata 15.1 (reg 0x0889): RadioLib only calls fixSensitivity() on TX,
+    // so apply it explicitly here for 500 kHz LongTurbo vs <500 kHz RX!
+    static_cast<DiagSx1262*>(radio_)->diagFixSensitivity(cfg.bwHz);
     applyRxSensitivityPatch();
   }
 
@@ -583,6 +610,28 @@ void RadioService::tick(uint32_t nowMs) {
     if (rssi > -150.0f && rssi < 10.0f) {
       metrics_.instantRssiDbm = rssi;
       pushRssiSample(rssi);
+    }
+  }
+
+  // Self-healing SX1262 RX watchdog every 5s: recover missed RX_DONE IRQ or accidental STDBY exit
+  if (metrics_.listening && !metrics_.transmitting && (nowMs - lastRxWatchdogMs_) >= 5000U) {
+    lastRxWatchdogMs_ = nowMs;
+    auto* drv = static_cast<DiagSx1262*>(radio_);
+    const uint32_t irq = radio_->getIrqFlags();
+    if ((irq & (RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_CRC_ERR)) != 0U) {
+      Serial.printf("[RADIO] Watchdog caught missed RX IRQ=0x%04lx\n",
+                    static_cast<unsigned long>(irq));
+      handleDio1Event(nowMs);
+    } else {
+      const uint8_t stByte = drv->diagStatus();
+      const uint8_t chipMode = static_cast<uint8_t>((stByte >> 4) & 0x07U);
+      // SX1262 chipMode 5 = RX, 4 = FS, 6 = TX; if dropped back to STDBY (2/3), re-enter RX
+      if (chipMode != 5U && chipMode != 6U) {
+        Serial.printf("[RADIO] Watchdog: SX1262 left RX (mode=%u, err=0x%04x) -> restarting RX\n",
+                      static_cast<unsigned>(chipMode),
+                      static_cast<unsigned>(drv->diagDeviceErrors()));
+        startRxMode();
+      }
     }
   }
 

@@ -57,7 +57,7 @@ class MeshService {
  public:
 #if defined(LILYOS_COMPACT_RAM)
   static constexpr size_t kMaxChannels = 12;
-  static constexpr size_t kMaxPeers = 24;
+  static constexpr size_t kMaxPeers = 40;
   static constexpr size_t kMaxMessages = 32;
   static constexpr size_t kMaxHeardHints = 8;
   static constexpr size_t kDedupCap = 64;
@@ -67,7 +67,7 @@ class MeshService {
   static constexpr size_t kMaxRepeaterNeighbors = 12;
 #else
   static constexpr size_t kMaxChannels = 24;
-  static constexpr size_t kMaxPeers = 64;
+  static constexpr size_t kMaxPeers = 160;
   static constexpr size_t kMaxMessages = 96;
   static constexpr size_t kMaxHeardHints = 12;
   static constexpr size_t kDedupCap = 128;
@@ -321,6 +321,7 @@ class MeshService {
   PendingMtTx pendingMtTx_[kPendingMtTxCap]{};
   PendingNodeInfoReply pendingNodeInfoReply_{};
   uint32_t lastAutoNodeInfoReplyMs_ = 0;
+  uint32_t nextAutoMtAnnounceMs_ = 0;
 
   core::RepeaterConfig repeaterCfg_ = core::defaultRepeaterConfig();
   core::RepeaterStats repeaterStats_{};

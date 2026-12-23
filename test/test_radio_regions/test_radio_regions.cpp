@@ -53,6 +53,7 @@ void test_meshcore_presets_configure_narrow_bw_and_private_syncword() {
   TEST_ASSERT_EQUAL_UINT32(62500U, cfg.bwHz);
   TEST_ASSERT_EQUAL_UINT8(7, cfg.sf);
   TEST_ASSERT_EQUAL_UINT8(5, cfg.crDenom);
+  TEST_ASSERT_EQUAL_UINT8(32, cfg.preambleLen);
   TEST_ASSERT_EQUAL_HEX8(0x12, cfg.syncWord);
   TEST_ASSERT_EQUAL(ModemPresetId::MeshCoreUsWest, detectMatchingPreset(cfg));
 

@@ -176,6 +176,36 @@ void test_meshtastic_position_roundtrip() {
   TEST_ASSERT_EQUAL_UINT32(kBitfieldOkToMqtt, dec.bitfield);
 }
 
+void test_meshtastic_default_preset_hash_fallback() {
+  // Sender transmits on "LongFast" (0x08) with default AQ== key, while receiver only has "LongTurbo" (0x76)
+  MeshChannel senderCh{};
+  senderCh.id = 0;
+  senderCh.protocol = MeshProtocol::Meshtastic;
+  std::strcpy(senderCh.name, "LongFast");
+  const uint8_t aq = 0x01;
+  expandPsk(&aq, 1, senderCh.psk, senderCh.pskLen);
+  senderCh.hashByte = computeChannelHash(senderCh.name, senderCh.psk, senderCh.pskLen);
+
+  MeshChannel receiverCh{};
+  receiverCh.id = 0;
+  receiverCh.protocol = MeshProtocol::Meshtastic;
+  std::strcpy(receiverCh.name, "LongTurbo");
+  expandPsk(&aq, 1, receiverCh.psk, receiverCh.pskLen);
+  receiverCh.hashByte = computeChannelHash(receiverCh.name, receiverCh.psk, receiverCh.pskLen);
+  TEST_ASSERT_NOT_EQUAL(senderCh.hashByte, receiverCh.hashByte);
+
+  uint8_t wire[255]{};
+  const size_t wlen = encodeTextPacket(0x11223344U, kBroadcastAddr, 0xABCDEF01U, senderCh,
+                                       "SoCalMesh test", false, wire, sizeof(wire));
+  TEST_ASSERT_GREATER_THAN(kHeaderSize, wlen);
+
+  DecodedPacket dec{};
+  TEST_ASSERT_TRUE(decodePacket(wire, wlen, 0x55667788U, nullptr, nullptr, 0, &receiverCh, 1, dec));
+  TEST_ASSERT_TRUE(dec.decrypted);
+  TEST_ASSERT_EQUAL(PortNum::TextMessage, dec.port);
+  TEST_ASSERT_EQUAL_STRING("SoCalMesh test", dec.text);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_meshtastic_channel_hashes_and_psk_expansion);
@@ -183,5 +213,6 @@ int main() {
   RUN_TEST(test_meshtastic_2_5_pki_dm_roundtrip_and_tamper_rejection);
   RUN_TEST(test_meshtastic_wrong_key_and_corrupt_packets_rejected);
   RUN_TEST(test_meshtastic_position_roundtrip);
+  RUN_TEST(test_meshtastic_default_preset_hash_fallback);
   return UNITY_END();
 }

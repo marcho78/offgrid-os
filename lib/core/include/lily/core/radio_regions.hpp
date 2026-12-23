@@ -78,17 +78,17 @@ inline constexpr PresetInfo kPresets[] = {
     {ModemPresetId::MeshShortTurbo, RadioProfile::Meshtastic, "ShortTurbo", "ShortTurbo", 7,
      500000U, 5, 16, 0x2B, false, RegionId::US, 0},
 
-    // MeshCore regional presets
-    {ModemPresetId::MeshCoreUsCa, RadioProfile::MeshCore, "MC US/CA", "MeshCore", 7, 62500U, 5, 16,
+    // MeshCore regional presets (official MeshCore v1.14+: preambleLen = 32 for SF <= 8, 16 for SF > 8)
+    {ModemPresetId::MeshCoreUsCa, RadioProfile::MeshCore, "MC US/CA", "MeshCore", 7, 62500U, 5, 32,
      0x12, true, RegionId::US, 910525U},
     {ModemPresetId::MeshCoreEuUkNarrow, RadioProfile::MeshCore, "MC EU Nar", "MeshCore", 8, 62500U,
-     8, 16, 0x12, true, RegionId::EU_868, 869618U},
+     8, 32, 0x12, true, RegionId::EU_868, 869618U},
     {ModemPresetId::MeshCoreEuUkLongRange, RadioProfile::MeshCore, "MC EU Long", "MeshCore", 11,
      250000U, 5, 16, 0x12, true, RegionId::EU_868, 869525U},
-    {ModemPresetId::MeshCoreAuNz, RadioProfile::MeshCore, "MC AU/NZ", "MeshCore", 8, 62500U, 5, 16,
+    {ModemPresetId::MeshCoreAuNz, RadioProfile::MeshCore, "MC AU/NZ", "MeshCore", 8, 62500U, 5, 32,
      0x12, true, RegionId::ANZ, 915800U},
     {ModemPresetId::MeshCoreNzNarrow, RadioProfile::MeshCore, "MC NZ Nar", "MeshCore", 8, 62500U, 5,
-     16, 0x12, true, RegionId::ANZ, 917375U},
+     32, 0x12, true, RegionId::ANZ, 917375U},
 
     // Raw LoRa quick presets
     {ModemPresetId::RawLongRange, RadioProfile::RawLoRa, "Long range", "Raw", 12, 125000U, 5, 8,
@@ -102,7 +102,7 @@ inline constexpr PresetInfo kPresets[] = {
     {ModemPresetId::MeshLongTurbo, RadioProfile::Meshtastic, "LongTurbo", "LongTurbo", 11, 500000U,
      8, 16, 0x2B, false, RegionId::US, 0},
     {ModemPresetId::MeshCoreUsWest, RadioProfile::MeshCore, "MC US West", "MeshCore", 7, 62500U, 5,
-     16, 0x12, true, RegionId::US, 927875U},
+     32, 0x12, true, RegionId::US, 927875U},
 
     {ModemPresetId::Custom, RadioProfile::RawLoRa, "Custom", "Custom", 9, 125000U, 5, 8, 0x12,
      false, RegionId::US, 0},

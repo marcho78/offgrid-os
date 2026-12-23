@@ -801,6 +801,29 @@ inline bool decodePacket(const uint8_t* raw,
       return true;
     }
   }
+
+  // 3. Official Meshtastic fallback (Channels::setDefaultPresetCryptoForHash):
+  // Auto-decrypt packets using standard preset channel names + default AQ== PSK
+  // even when the node only has its current preset channel in channels_[].
+  static constexpr const char* kDefaultPresetNames[] = {
+      "LongTurbo",  "LongFast",  "MediumFast", "MediumSlow", "ShortFast",
+      "ShortSlow",  "ShortTurbo", "LongMod",   "LongSlow",   "VLongSlow",
+      "SoCalMesh",  "Socal",
+  };
+  for (const char* pName : kDefaultPresetNames) {
+    if (computeChannelHash(pName, kDefaultPsk, 16) != out.header.channelHash) continue;
+    if (!crypto::aesCtrCrypt(kDefaultPsk, 16, nonce, body, plain, bodyLen)) break;
+    DecodedPacket candidate{};
+    candidate.header = out.header;
+    if (detail::decodeDataPb(plain, bodyLen, candidate)) {
+      candidate.decrypted = true;
+      candidate.pkiEncrypted = false;
+      candidate.matchedChannelId = 0;  // Map to default primary channel slot
+      out = candidate;
+      return true;
+    }
+    break;
+  }
   return false;
 }
 

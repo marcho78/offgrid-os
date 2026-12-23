@@ -137,6 +137,7 @@ class RadioService {
   uint32_t txStartMs_ = 0;
   uint32_t txTimeoutMs_ = 5000;
   uint32_t lastRssiSampleMs_ = 0;
+  uint32_t lastRxWatchdogMs_ = 0;
   uint32_t lastAgcResetMs_ = 0;
   uint32_t pingSeq_ = 0;
   bool okToMqtt_ = true;

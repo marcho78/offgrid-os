@@ -169,6 +169,8 @@ core::Error MeshService::init(bsp::Bsp& bsp, radio::RadioService& radio) {
                                     (activeProtocol() == core::MeshProtocol::MeshCore) ? uint8_t{1}
                                                                                        : uint8_t{0},
                                     0};
+  // Schedule polite initial Meshtastic NodeInfo (wantResponse=true) ~12s after boot so nearby nodes reply
+  nextAutoMtAnnounceMs_ = millis() + 12000U;
   initialized_ = true;
   ++revision_;
   return core::Error::Ok;
@@ -1827,6 +1829,23 @@ void MeshService::handleMeshtasticRx(const radio::RadioPacket& pkt) {
                 static_cast<unsigned long>(hdr.id), hdr.channelHash, pkt.len, ok ? 1 : 0,
                 ok ? static_cast<unsigned>(meshDecScratch_.port) : 0U);
   if (!ok) {
+    // Official Meshtastic records heard RF senders from the cleartext 16B header even when
+    // payload uses a private/unjoined channel, so nearby nodes still show up in NodeDB.
+    if (hdr.from != 0U && hdr.from != core::meshtastic::kBroadcastAddr &&
+        !isDuplicate(hdr.from, hdr.id)) {
+      const uint8_t rawHops =
+          (hdr.hopStart >= hdr.hopLimit) ? static_cast<uint8_t>(hdr.hopStart - hdr.hopLimit) : 0U;
+      core::MeshPeer* rawPeer = upsertPeer(core::MeshProtocol::Meshtastic, hdr.from);
+      rawPeer->lastRssiDbm = pkt.rssiDbm;
+      rawPeer->lastSnrDb = pkt.snrDb;
+      rawPeer->lastHops = rawHops;
+      rawPeer->lastHeardSec = currentEpochSec();
+      dirtyPeers_ = true;
+      ++revision_;
+      if (peerUpdatedCb_ != nullptr) {
+        peerUpdatedCb_(*rawPeer, peerUpdatedCtx_);
+      }
+    }
     // Record heard unknown channel hash (skip 0x00 PKI packets for other peers)
     if (hdr.channelHash != 0x00) {
       bool knownHash = false;
@@ -1995,6 +2014,12 @@ void MeshService::handleMeshtasticRx(const radio::RadioPacket& pkt) {
     return;
   }
 
+  // Telemetry / MapReport / NeighborInfo / Traceroute etc.: persist & notify companion app too!
+  dirtyPeers_ = true;
+  ++revision_;
+  if (peerUpdatedCb_ != nullptr) {
+    peerUpdatedCb_(*peer, peerUpdatedCtx_);
+  }
   Serial.printf("[MESH PKT] port=%u from=!%08lx hops=%u rssi=%.0f\n",
                 static_cast<unsigned>(meshDecScratch_.port),
                 static_cast<unsigned long>(peer->nodeId), hops, static_cast<double>(pkt.rssiDbm));
@@ -2432,11 +2457,16 @@ void MeshService::tick(uint32_t nowMs) {
     const auto& rc = radio_->config();
     if (rc.profile != lastRadioProfile_ || rc.preset != lastRadioPreset_ ||
         rc.sf != lastRadioSf_ || rc.bwHz != lastRadioBw_) {
+      const bool switchedToMt =
+          (rc.profile == core::RadioProfile::Meshtastic && lastRadioProfile_ != rc.profile);
       lastRadioProfile_ = rc.profile;
       lastRadioPreset_ = rc.preset;
       lastRadioSf_ = rc.sf;
       lastRadioBw_ = rc.bwHz;
       syncDefaultMeshtasticChannel();
+      if (switchedToMt) {
+        nextAutoMtAnnounceMs_ = nowMs + 5000U;
+      }
       ++revision_;
     }
   }
@@ -2514,6 +2544,15 @@ void MeshService::tick(uint32_t nowMs) {
         }
       }
     }
+  }
+
+  // Polite periodic Meshtastic NodeInfo (wantResponse=true) discovery on boot/switch & every 30 min
+  if (activeProtocol() == core::MeshProtocol::Meshtastic && radio_ != nullptr &&
+      !radio_->metrics().transmitting && !radio_->metrics().listenOnly &&
+      nextAutoMtAnnounceMs_ != 0U && static_cast<int32_t>(nowMs - nextAutoMtAnnounceMs_) >= 0) {
+    nextAutoMtAnnounceMs_ = nowMs + 1800000UL;  // 30 minutes
+    const auto err = sendAnnounce(false);
+    Serial.printf("[MESH] Auto NodeInfo discovery broadcast -> %s\n", core::errorToString(err));
   }
 
   // Repeater relay queue & periodic Repeater Advert beacon
