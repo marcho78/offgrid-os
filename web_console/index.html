@@ -57,7 +57,7 @@ button,input,select{font-family:inherit;color:inherit}
 .nav-btn svg{width:19px;height:19px;flex:0 0 19px;stroke-width:1.9}
 .nav-badge{margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--accent);color:var(--accent-ink);font-size:11px;font-weight:700;display:none;align-items:center;justify-content:center}
 .nav-badge.show{display:inline-flex}
-.mob-badge{position:absolute;top:2px;right:12px;width:8px;height:8px;border-radius:50%;background:var(--accent);display:none}
+.mob-badge{position:absolute;top:2px;right:8px;width:8px;height:8px;border-radius:50%;background:var(--accent);display:none}
 .mob-badge.show{display:block}
 .mob-subnav{display:none;gap:6px;margin-bottom:14px;padding:4px;background:var(--card);border:1px solid var(--border);border-radius:12px;overflow-x:auto}
 .mob-subnav button{flex:1;white-space:nowrap;border:0;background:transparent;color:var(--text-2);font-size:13px;font-weight:600;padding:8px 10px;border-radius:9px;cursor:pointer}
@@ -181,10 +181,10 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 .pkt-row:first-child{border-top:0}
 .pkt-hex{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text-2)}
 
-/* Mobile Bottom Tab Bar (Native App Feel) */
-.tabbar{display:none;position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--glass);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);border-top:1px solid var(--border);padding:6px 4px calc(6px + var(--sab));grid-template-columns:repeat(5,1fr);gap:2px}
-.tabbar-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:0;background:transparent;color:var(--text-3);padding:4px 0;font-size:10.5px;font-weight:600;cursor:pointer}
-.tabbar-btn .pill-ic{display:flex;align-items:center;justify-content:center;width:46px;height:28px;border-radius:999px;transition:background .15s}
+/* Mobile Bottom Tab Bar (Native App Feel — flex auto-distributes visible slots edge-to-edge) */
+.tabbar{display:none;position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--glass);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);border-top:1px solid var(--border);padding:6px 6px calc(6px + var(--sab));align-items:stretch;justify-content:space-around;gap:2px}
+.tabbar-btn{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:0;background:transparent;color:var(--text-3);padding:4px 0;font-size:10.5px;font-weight:600;cursor:pointer}
+.tabbar-btn .pill-ic{position:relative;display:flex;align-items:center;justify-content:center;width:48px;height:28px;border-radius:999px;transition:background .15s}
 
 /* Screen Mirror Bezel & Stage */
 .mirror-stage{display:flex;flex-direction:column;align-items:center;gap:14px}
@@ -321,7 +321,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
   .bento,.bento-4,.net-cards{grid-template-columns:1fr}
   .bento-4{grid-template-columns:repeat(2,minmax(0,1fr))}
   .hero-freq{font-size:26px}
-  .tabbar{display:grid}
+  .tabbar{display:flex}
   .mob-subnav.show{display:flex}
   .chat-shell{grid-template-columns:1fr;height:calc(100dvh - 235px);min-height:420px}
   .chat-shell.in-thread .chat-side{display:none}
@@ -1915,8 +1915,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
     Home
   </button>
   <button class="tabbar-btn" data-tab="mesh">
-    <span class="mob-badge" id="mobUnread"></span>
-    <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
+    <span class="pill-ic"><span class="mob-badge" id="mobUnread"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
     Mesh
   </button>
   <button class="tabbar-btn" data-tab="map">
@@ -1926,6 +1925,14 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
   <button class="tabbar-btn" data-tab="mirror">
     <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg></span>
     Mirror
+  </button>
+  <button class="tabbar-btn" data-tab="radio" data-headless-tab="1" style="display:none">
+    <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.2 19.1 19.1"/></svg></span>
+    Radio
+  </button>
+  <button class="tabbar-btn" data-tab="network" data-headless-tab="1" style="display:none">
+    <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg></span>
+    Network
   </button>
   <button class="tabbar-btn" data-tab="device">
     <span class="pill-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg></span>
@@ -2083,7 +2090,9 @@ function setTab(tab){
   $('pageTitle').textContent=TAB_TITLES[tab]||'Overview';
   document.querySelectorAll('.tab-pane').forEach(p=>p.classList.toggle('active',p.id==='tab-'+tab));
   document.querySelectorAll('#sideNav [data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
-  const isDev=DEV_TABS.includes(tab);
+  const directMobBtn=document.querySelector(`#mobNav [data-tab="${tab}"]`);
+  const hasDirectMob=!!(directMobBtn&&directMobBtn.style.display!=='none');
+  const isDev=DEV_TABS.includes(tab)&&!hasDirectMob;
   document.querySelectorAll('#mobNav [data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===(isDev?'device':tab)));
   $('mobDeviceSub').classList.toggle('show',isDev);
   document.querySelectorAll('#mobDeviceSub [data-devtab]').forEach(b=>b.classList.toggle('active',b.dataset.devtab===tab));
@@ -2193,9 +2202,14 @@ function render(s){
 
   // Hide board-specific tabs/sections on headless/OLED boards (e.g. Heltec V3)
   const cap=d.capabilities||{touchUi:true,mirror:true,audio:true,gps:true,sdCard:true,keyboard:true,lua:true};
+  const isHeadless=(!cap.mirror&&!cap.gps&&!cap.sdCard);
   document.querySelectorAll('[data-tab="mirror"],[data-devtab="mirror"]').forEach(el=>el.style.display=cap.mirror?'':'none');
   document.querySelectorAll('[data-tab="studio"],[data-devtab="studio"]').forEach(el=>el.style.display=cap.lua?'':'none');
   document.querySelectorAll('[data-tab="map"],[data-devtab="map"]').forEach(el=>el.style.display=(cap.gps||cap.sdCard)?'':'none');
+  // Promote Radio & Network into the 5-slot mobile bottom bar on headless boards (Home · Mesh · Radio · Network · Device)
+  document.querySelectorAll('#mobNav [data-headless-tab]').forEach(el=>el.style.display=isHeadless?'':'none');
+  document.querySelectorAll('#mobDeviceSub [data-devtab="radio"],#mobDeviceSub [data-devtab="network"]').forEach(el=>el.style.display=isHeadless?'none':'');
+  if(isHeadless&&(lastDeviceTab==='radio'||lastDeviceTab==='network'))lastDeviceTab='settings';
   if($('ovGpsCard'))$('ovGpsCard').style.display=cap.gps?'':'none';
   if($('webMirRow'))$('webMirRow').style.display=cap.mirror?'':'none';
   if($('otaSdRow'))$('otaSdRow').style.display=cap.sdCard?'':'none';
