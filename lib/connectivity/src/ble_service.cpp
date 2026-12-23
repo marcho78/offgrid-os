@@ -15,6 +15,7 @@ namespace {
 constexpr uint8_t kHidReportIdKeyboard = 0x01;
 constexpr uint32_t kKeyHoldMs = 18;
 constexpr uint32_t kMcNotifyIntervalMs = 14;
+constexpr uint32_t kMtFromNumIntervalMs = 35;
 
 // MeshCore Nordic UART Service (NUS) UUIDs
 constexpr const char* kMeshCoreSvcUuid = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
@@ -108,11 +109,19 @@ void BleService::setStatus(const char* msg) {
   snprintf(statusText_, sizeof(statusText_), "%s", msg != nullptr ? msg : "");
 }
 
+void BleService::clearTxQueue() {
+  taskENTER_CRITICAL(&mux_);
+  txHead_ = txTail_ = txCount_ = 0;
+  taskEXIT_CRITICAL(&mux_);
+  mtFromNumDirty_.store(false);
+}
+
 void BleService::clearCompanionQueues() {
   taskENTER_CRITICAL(&mux_);
   rxHead_ = rxTail_ = rxCount_ = 0;
   txHead_ = txTail_ = txCount_ = 0;
   taskEXIT_CRITICAL(&mux_);
+  mtFromNumDirty_.store(false);
 }
 
 bool BleService::pushRxLocked(const uint8_t* data, size_t len) {
@@ -200,16 +209,12 @@ bool BleService::enqueueMeshtasticFromRadio(const uint8_t* data, size_t len) {
   }
   taskEXIT_CRITICAL(&mux_);
 
-  if (pushed && mtFromNumChar_) {
-    ++mtFromNumCounter_;
-    uint8_t le[4] = {
-        static_cast<uint8_t>(mtFromNumCounter_ & 0xFFU),
-        static_cast<uint8_t>((mtFromNumCounter_ >> 8) & 0xFFU),
-        static_cast<uint8_t>((mtFromNumCounter_ >> 16) & 0xFFU),
-        static_cast<uint8_t>((mtFromNumCounter_ >> 24) & 0xFFU),
-    };
-    mtFromNumChar_.setValue(le, 4);
-    mtFromNumChar_.notify(le, 4);
+  if (pushed) {
+    // Coalesce FromNum notifications in tick() so WantConfig bursts never flood NimBLE mbufs
+    mtFromNumDirty_.store(true);
+  } else {
+    Serial.printf("[BLE MT] TX queue full (cap=%u), dropped %u B\n",
+                  static_cast<unsigned>(kTxQueueCap), static_cast<unsigned>(len));
   }
   return pushed;
 }
@@ -278,6 +283,20 @@ core::Error BleService::setEnabled(bool enabled) {
   }
 
   BLE.setMTU(512);
+  // Give each BLE profile a distinct deterministic BLE address so iOS/Android never
+  // serve a stale cached MeshCore GATT table when switching to Meshtastic (or vice versa).
+  if (profile_ == BleProfile::Meshtastic || profile_ == BleProfile::Keyboard) {
+    const BTAddress pubAddr = BLE.getAddress();
+    uint8_t rnd[6]{};
+    std::memcpy(rnd, pubAddr.data(), 6);
+    rnd[0] ^= (profile_ == BleProfile::Meshtastic) ? 0x5AU : 0xA5U;
+    rnd[5] = static_cast<uint8_t>((rnd[5] & 0x3FU) | 0xC0U);  // Static Random Address bits (11)
+    if (BLE.setOwnAddress(BTAddress(rnd, BTAddress::Random)) == BTStatus::OK) {
+      BLE.setOwnAddressType(BTAddress::Random);
+    }
+  } else {
+    BLE.setOwnAddressType(BTAddress::Public);
+  }
   snprintf(localAddr_, sizeof(localAddr_), "%s", BLE.getAddress().toString().c_str());
   enabled_ = true;
   clientConnected_.store(false);
@@ -419,6 +438,18 @@ bool BleService::setupProfileGatt() {
     mtFromNumCounter_ = 0;
     uint8_t zero4[4]{};
     mtFromNumChar_.setValue(zero4, 4);
+    mtFromNumChar_.onSubscribe([this](BLECharacteristic&, const BLEConnInfo&, uint16_t subVal) {
+      Serial.printf("[BLE MT] FromNum subscribe=0x%04X\n", static_cast<unsigned>(subVal));
+      if (subVal != 0U) {
+        size_t pending = 0;
+        taskENTER_CRITICAL(&mux_);
+        pending = txCount_;
+        taskEXIT_CRITICAL(&mux_);
+        if (pending > 0U) {
+          mtFromNumDirty_.store(true);
+        }
+      }
+    });
 
     server.start();
 
@@ -742,6 +773,22 @@ void BleService::tick(uint32_t nowMs) {
     if (bondedCount_.load() != prev) {
       ++revision_;
     }
+  }
+
+  // Coalesce Meshtastic FromNum notifications so WantConfig bursts never flood NimBLE mbufs
+  if (profile_ == BleProfile::Meshtastic && clientConnected_.load() && mtFromNumChar_ &&
+      mtFromNumDirty_.load() && (nowMs - lastMtNotifyMs_) >= kMtFromNumIntervalMs) {
+    mtFromNumDirty_.store(false);
+    ++mtFromNumCounter_;
+    uint8_t le[4] = {
+        static_cast<uint8_t>(mtFromNumCounter_ & 0xFFU),
+        static_cast<uint8_t>((mtFromNumCounter_ >> 8) & 0xFFU),
+        static_cast<uint8_t>((mtFromNumCounter_ >> 16) & 0xFFU),
+        static_cast<uint8_t>((mtFromNumCounter_ >> 24) & 0xFFU),
+    };
+    mtFromNumChar_.setValue(le, 4);
+    mtFromNumChar_.notify(le, 4);
+    lastMtNotifyMs_ = nowMs;
   }
 
   // Pace outbound MeshCore NUS TX notifications cleanly so bursts of contacts/channels never drop

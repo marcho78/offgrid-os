@@ -1680,10 +1680,18 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
     mtEditActive_ = false;
     mtEditHasChannels_ = false;
     mtEditHasLora_ = false;
+    if (!viaTcp && ble_ != nullptr) {
+      // Clear any stale unread FromRadio packets from a prior disconnect so ConfigComplete fits
+      ble_->clearTxQueue();
+    }
     const auto& id = mesh_->identity();
     const bool configOnly = (parsed.wantConfigId == mt::kSpecialNonceOnlyConfig);
     const bool nodesOnly = (parsed.wantConfigId == mt::kSpecialNonceOnlyNodes);
+#if defined(LILYOS_COMPACT_RAM)
+    const size_t maxPeers = viaTcp ? 64U : 24U;
+#else
     const size_t maxPeers = viaTcp ? 64U : 40U;
+#endif
 
     // Count exact Meshtastic peers we will emit so MyNodeInfo.nodedb_count matches 100%
     size_t mtPeerCount = 0;

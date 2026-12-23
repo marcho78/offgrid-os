@@ -47,7 +47,7 @@ class BleService {
   static constexpr size_t kMaxDevices = 16;
 #if defined(LILYOS_COMPACT_RAM)
   static constexpr size_t kRxQueueCap = 8;
-  static constexpr size_t kTxQueueCap = 24;
+  static constexpr size_t kTxQueueCap = 48;
 #else
   static constexpr size_t kRxQueueCap = 16;
   static constexpr size_t kTxQueueCap = 64;
@@ -79,6 +79,7 @@ class BleService {
   bool popInboundPacket(uint8_t* outBuf, size_t maxLen, size_t& outLen);
   bool enqueueMeshCoreTx(const uint8_t* data, size_t len);
   bool enqueueMeshtasticFromRadio(const uint8_t* data, size_t len);
+  void clearTxQueue();
   void clearCompanionQueues();
 
   // Non-blocking HID report dispatch (only active when profile == Keyboard)
@@ -122,6 +123,8 @@ class BleService {
   BLECharacteristic mtFromRadioChar_{};
   BLECharacteristic mtFromNumChar_{};
   uint32_t mtFromNumCounter_ = 0;
+  uint32_t lastMtNotifyMs_ = 0;
+  std::atomic<bool> mtFromNumDirty_{false};
   uint32_t lastMcNotifyMs_ = 0;
 
   bool keyDownPending_ = false;
