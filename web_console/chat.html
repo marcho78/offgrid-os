@@ -342,16 +342,16 @@ button,input,textarea,select{font-family:inherit;color:inherit}
     </div>
 
     <div id="jQuickBox" class="field">
-      <label>Quick Public MeshCore Rooms</label>
-      <div class="chips" id="jQuickChips">
-        <button type="button" class="chip" onclick="quickJoinTag('#public')">#public</button>
-        <button type="button" class="chip" onclick="quickJoinTag('#socal')">#socal</button>
-        <button type="button" class="chip" onclick="quickJoinTag('#mesh')">#mesh</button>
-        <button type="button" class="chip" onclick="quickJoinTag('#emergency')">#emergency</button>
-        <button type="button" class="chip" onclick="quickJoinTag('#ham')">#ham</button>
-        <button type="button" class="chip" onclick="quickJoinTag('#offgrid')">#offgrid</button>
-        <button type="button" class="chip" onclick="quickJoinTag('#test')">#test</button>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+        <label style="margin:0">Channel Catalog</label>
+        <span class="tag num" id="jSlotBadge">0 / 48</span>
       </div>
+      <div class="seg" id="jCatSeg" style="margin-bottom:8px">
+        <button type="button" data-c="wcmesh" class="active" onclick="setChatCat('wcmesh')">WCMesh</button>
+        <button type="button" data-c="regions" onclick="setChatCat('regions')">SoCal</button>
+        <button type="button" data-c="tech" onclick="setChatCat('tech')">Tech</button>
+      </div>
+      <div class="card-list" id="jCatalogList" style="max-height:190px;overflow-y:auto"></div>
     </div>
 
     <div class="field" id="jMcModeField">
@@ -813,6 +813,70 @@ async function shareGps(){
   }
 }
 
+const CHAT_CATALOG=[
+  {p:1,cat:'wcmesh',name:'#public',desc:'Primary open MeshCore chat'},
+  {p:1,cat:'wcmesh',name:'#test',desc:'WCMesh signal & ACK testing'},
+  {p:1,cat:'wcmesh',name:'#meshbud',desc:'WCMesh community chat'},
+  {p:1,cat:'wcmesh',name:'#emergency',desc:'Emergency alerts ONLY'},
+  {p:1,cat:'wcmesh',name:'#socalalert',desc:'SoCal regional alerts'},
+  {p:1,cat:'wcmesh',name:'#breakingnews',desc:'Major breaking events'},
+  {p:1,cat:'wcmesh',name:'#emcommplanning',desc:'EmComm planning & nets'},
+  {p:1,cat:'wcmesh',name:'#prepping',desc:'Preparedness & off-grid'},
+  {p:1,cat:'wcmesh',name:'#3dprinting',desc:'3D cases & node builds'},
+  {p:1,cat:'regions',name:'#socal',desc:'Southern California'},
+  {p:1,cat:'regions',name:'#wcmesh',desc:'West Coast Mesh'},
+  {p:1,cat:'regions',name:'#losangeles',desc:'Greater Los Angeles'},
+  {p:1,cat:'regions',name:'#sfv',desc:'San Fernando Valley'},
+  {p:1,cat:'regions',name:'#sgv',desc:'San Gabriel Valley'},
+  {p:1,cat:'regions',name:'#tujunga',desc:'Sunland-Tujunga & foothills'},
+  {p:1,cat:'regions',name:'#glendale',desc:'Glendale'},
+  {p:1,cat:'regions',name:'#burbank',desc:'Burbank'},
+  {p:1,cat:'regions',name:'#pasadena',desc:'Pasadena'},
+  {p:1,cat:'regions',name:'#orangecounty',desc:'Orange County'},
+  {p:1,cat:'regions',name:'#sandiego',desc:'San Diego'},
+  {p:1,cat:'regions',name:'#inlandempire',desc:'Inland Empire'},
+  {p:1,cat:'tech',name:'#ham',desc:'Amateur radio'},
+  {p:1,cat:'tech',name:'#gmrs',desc:'GMRS radio'},
+  {p:1,cat:'tech',name:'#ares',desc:'ARES / RACES nets'},
+  {p:1,cat:'tech',name:'#weather',desc:'Weather & storm spotting'},
+  {p:1,cat:'tech',name:'#offroad',desc:'4x4 & overlanding'},
+  {p:1,cat:'tech',name:'#hiking',desc:'Trails & backcountry'},
+  {p:1,cat:'tech',name:'#solar',desc:'Solar repeaters'},
+  {p:1,cat:'tech',name:'#hardware',desc:'Boards & antennas'},
+  {p:1,cat:'tech',name:'#offgrid',desc:'Off Grid OS users'},
+  {p:0,cat:'meshtastic',name:'LongFast',desc:'US LongFast default (906.875 MHz)'},
+  {p:0,cat:'meshtastic',name:'LongTurbo',desc:'SoCalMesh primary (908.750 MHz)'},
+  {p:0,cat:'meshtastic',name:'Public',desc:'Open public channel (0x23)'},
+  {p:0,cat:'meshtastic',name:'SoCalMesh',desc:'SoCalMesh secondary channel'},
+  {p:0,cat:'meshtastic',name:'SoCalAlerts',desc:'SoCalMesh regional alerts'},
+];
+let chatCat='wcmesh';
+
+function setChatCat(c){
+  chatCat=c;
+  document.querySelectorAll('#jCatSeg button').forEach(b=>b.classList.toggle('active',b.dataset.c===c));
+  renderChatCatalog();
+}
+
+function renderChatCatalog(){
+  const el=$('jCatalogList');
+  if(!el)return;
+  const used=(M&&M.channels)?M.channels.length:0;
+  const maxCh=(M&&M.maxChannels)?M.maxChannels:48;
+  const badge=$('jSlotBadge');
+  if(badge)badge.textContent=`${used} / ${maxCh}`;
+  const full=used>=maxCh;
+  const items=CHAT_CATALOG.filter(it=>jProto===0?(it.p===0):(it.p===1&&it.cat===chatCat));
+  el.innerHTML=items.map(it=>{
+    const joined=M&&M.channels&&M.channels.find(c=>c.protocol===it.p&&c.name.toLowerCase()===it.name.toLowerCase());
+    const safe=esc(it.name).replace(/'/g,"\\'");
+    const btn=joined
+      ? `<button type="button" class="btn btn-sm" onclick="closeSheets();openThread(${joined.protocol},true,${joined.id},0,true)">Open</button>`
+      : `<button type="button" class="btn btn-primary btn-sm" ${full?'disabled':''} onclick="quickJoinTag('${safe}',${it.p})">Join</button>`;
+    return `<div class="crow"><div><strong>${esc(it.name)}</strong>${joined?' <span class="tag">Joined</span>':''}<div class="hdr-sub">${esc(it.desc)}</div></div>${btn}</div>`;
+  }).join('');
+}
+
 // Join / Discover Room Sheet
 function openJoinSheet(prefillTag=''){
   const ap=M?M.activeProtocol:1;
@@ -828,6 +892,7 @@ function openJoinSheet(prefillTag=''){
       <button class="btn btn-primary btn-sm" onclick="quickJoinTag('${esc(h.suggestedName).replace(/'/g,"\\'")}',${h.protocol})">Join</button>
     </div>`).join('');
   }else{box.style.display='none';}
+  renderChatCatalog();
   $('joinSheet').classList.add('open');
   setTimeout(()=>$('jNameIn').focus(),60);
 }
@@ -838,7 +903,8 @@ function closeSheets(){
 function setJoinProto(p){
   jProto=p;
   document.querySelectorAll('#jProtoSeg button').forEach(b=>b.classList.toggle('active',+b.dataset.p===p));
-  $('jQuickBox').style.display=(p===1)?'block':'none';
+  $('jQuickBox').style.display='block';
+  $('jCatSeg').style.display=(p===1)?'grid':'none';
   $('jMcModeField').style.display=(p===1)?'block':'none';
   if(p===1){
     $('jKeyField').style.display=jHashtag?'none':'block';
@@ -851,6 +917,7 @@ function setJoinProto(p){
     $('jNameIn').placeholder='LongTurbo or TeamAlpha';
     $('jKeyLbl').textContent='Channel PSK (leave blank for public AQ==)';
   }
+  renderChatCatalog();
 }
 function setJoinMode(isTag){
   jHashtag=!!isTag;

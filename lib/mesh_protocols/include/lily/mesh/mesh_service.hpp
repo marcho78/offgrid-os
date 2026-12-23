@@ -56,20 +56,20 @@ struct MeshtasticSlotSpec {
 class MeshService {
  public:
 #if defined(LILYOS_COMPACT_RAM)
-  static constexpr size_t kMaxChannels = 12;
+  static constexpr size_t kMaxChannels = 24;
   static constexpr size_t kMaxPeers = 40;
   static constexpr size_t kMaxMessages = 32;
-  static constexpr size_t kMaxHeardHints = 8;
+  static constexpr size_t kMaxHeardHints = 12;
   static constexpr size_t kDedupCap = 64;
   static constexpr size_t kRelayQueueCap = 4;
   static constexpr size_t kRelayDedupCap = 64;
   static constexpr size_t kMaxRepeaterClients = 6;
   static constexpr size_t kMaxRepeaterNeighbors = 12;
 #else
-  static constexpr size_t kMaxChannels = 24;
+  static constexpr size_t kMaxChannels = 48;
   static constexpr size_t kMaxPeers = 160;
   static constexpr size_t kMaxMessages = 96;
-  static constexpr size_t kMaxHeardHints = 12;
+  static constexpr size_t kMaxHeardHints = 16;
   static constexpr size_t kDedupCap = 128;
   static constexpr size_t kRelayQueueCap = 8;
   static constexpr size_t kRelayDedupCap = 128;

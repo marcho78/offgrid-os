@@ -483,7 +483,8 @@ void WifiService::tick(uint32_t nowMs) {
     nextReconnectMs_ = nowMs + 5000U;
     ++revision_;
   } else if (config_.autoConnect && !userDisconnected_ && !scanning_ && config_.savedCount > 0 &&
-             nextReconnectMs_ != 0 && static_cast<int32_t>(nowMs - nextReconnectMs_) >= 0) {
+             !(softApActive_ && softApClients() > 0) && nextReconnectMs_ != 0 &&
+             static_cast<int32_t>(nowMs - nextReconnectMs_) >= 0) {
     nextReconnectMs_ = 0;
     connect(config_.saved[0].ssid, config_.saved[0].password);
   }

@@ -630,7 +630,10 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 
         <!-- Sub-tab: Channels -->
         <div class="mesh-sub" id="msub-channels">
-          <div class="sec-label">Active Channels</div>
+          <div class="sec-label" style="display:flex;justify-content:space-between;align-items:center">
+            <span>Active Channels</span>
+            <span class="tag num" id="meshChCapBadge">0 / 48 slots</span>
+          </div>
           <div class="group" id="meshChanList"></div>
 
           <div id="meshHintsWrap" style="display:none">
@@ -640,6 +643,19 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             </div>
             <div class="group" id="meshHintsList"></div>
           </div>
+
+          <div class="sec-label" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <span>Channel Catalog</span>
+            <input class="input" id="catSearchIn" placeholder="Search #hashtag or topic..." oninput="renderChannelCatalog()" style="max-width:210px;padding:5px 9px;font-size:12px">
+          </div>
+          <div class="seg-bar" id="catFilterSeg" style="margin-bottom:8px;flex-wrap:wrap">
+            <button class="seg-opt active" data-cf="wcmesh" onclick="setCatFilter('wcmesh')">WCMesh</button>
+            <button class="seg-opt" data-cf="regions" onclick="setCatFilter('regions')">SoCal</button>
+            <button class="seg-opt" data-cf="tech" onclick="setCatFilter('tech')">Tech &amp; EmComm</button>
+            <button class="seg-opt" data-cf="meshtastic" onclick="setCatFilter('meshtastic')">Meshtastic</button>
+            <button class="seg-opt" data-cf="all" onclick="setCatFilter('all')">All</button>
+          </div>
+          <div class="group" id="meshCatalogList" style="max-height:360px;overflow-y:auto"></div>
 
           <div class="sec-label">Join or Add Channel</div>
           <div class="group">
@@ -3161,9 +3177,116 @@ async function sendChatMsg(){
   finally{$('chatSendBtn').disabled=false;}
 }
 
+const CHANNEL_CATALOG=[
+  // WCMesh official public MeshCore #hashtag channels (wcmesh.com)
+  {p:1,cat:'wcmesh',name:'#public',desc:'Primary open MeshCore public community chat'},
+  {p:1,cat:'wcmesh',name:'#test',desc:'WCMesh signal reach, hop & ACK testing'},
+  {p:1,cat:'wcmesh',name:'#meshbud',desc:'WCMesh community & companion chatter'},
+  {p:1,cat:'wcmesh',name:'#emergency',desc:'Emergency alerts ONLY — leave clear for real incidents'},
+  {p:1,cat:'wcmesh',name:'#socalalert',desc:'Southern California non-emergency regional alerts'},
+  {p:1,cat:'wcmesh',name:'#breakingnews',desc:'Major breaking & global event updates'},
+  {p:1,cat:'wcmesh',name:'#emcommplanning',desc:'Emergency communications planning & practice nets'},
+  {p:1,cat:'wcmesh',name:'#prepping',desc:'Preparedness & off-grid readiness'},
+  {p:1,cat:'wcmesh',name:'#3dprinting',desc:'3D-printed cases, mounts & node builds'},
+  // SoCal & West Coast regional rooms
+  {p:1,cat:'regions',name:'#socal',desc:'General Southern California mesh room'},
+  {p:1,cat:'regions',name:'#wcmesh',desc:'West Coast Mesh general community'},
+  {p:1,cat:'regions',name:'#losangeles',desc:'Greater Los Angeles area'},
+  {p:1,cat:'regions',name:'#sfv',desc:'San Fernando Valley'},
+  {p:1,cat:'regions',name:'#sgv',desc:'San Gabriel Valley'},
+  {p:1,cat:'regions',name:'#tujunga',desc:'Sunland-Tujunga & Verdugo foothills'},
+  {p:1,cat:'regions',name:'#glendale',desc:'Glendale area'},
+  {p:1,cat:'regions',name:'#burbank',desc:'Burbank area'},
+  {p:1,cat:'regions',name:'#pasadena',desc:'Pasadena & San Gabriel foothills'},
+  {p:1,cat:'regions',name:'#orangecounty',desc:'Orange County'},
+  {p:1,cat:'regions',name:'#sandiego',desc:'San Diego County'},
+  {p:1,cat:'regions',name:'#inlandempire',desc:'Inland Empire'},
+  {p:1,cat:'regions',name:'#ventura',desc:'Ventura County'},
+  {p:1,cat:'regions',name:'#southbay',desc:'Los Angeles South Bay'},
+  {p:1,cat:'regions',name:'#bayarea',desc:'San Francisco Bay Area'},
+  // Tech, Radio, EmComm & Outdoors
+  {p:1,cat:'tech',name:'#ham',desc:'Amateur radio operators'},
+  {p:1,cat:'tech',name:'#gmrs',desc:'GMRS & family radio'},
+  {p:1,cat:'tech',name:'#ares',desc:'ARES / RACES emergency nets'},
+  {p:1,cat:'tech',name:'#cert',desc:'CERT neighborhood response'},
+  {p:1,cat:'tech',name:'#weather',desc:'Weather reports & storm spotting'},
+  {p:1,cat:'tech',name:'#offroad',desc:'4x4 trails, off-roading & overlanding'},
+  {p:1,cat:'tech',name:'#hiking',desc:'Backcountry & trail communications'},
+  {p:1,cat:'tech',name:'#solar',desc:'Solar repeaters & off-grid power'},
+  {p:1,cat:'tech',name:'#hardware',desc:'LoRa boards, antennas & RF tuning'},
+  {p:1,cat:'tech',name:'#offgrid',desc:'Off Grid OS devices & users'},
+  {p:1,cat:'tech',name:'#meshbot',desc:'Automated mesh bots & info services'},
+  // Meshtastic public channels (default AQ== key)
+  {p:0,cat:'meshtastic',name:'LongFast',desc:'Default US LongFast public channel (906.875 MHz, AQ==)'},
+  {p:0,cat:'meshtastic',name:'LongTurbo',desc:'SoCalMesh primary public channel (908.750 MHz Slot 14, AQ==)'},
+  {p:0,cat:'meshtastic',name:'Public',desc:'Secondary open public channel (hash 0x23, AQ==)'},
+  {p:0,cat:'meshtastic',name:'SoCalMesh',desc:'SoCalMesh regional secondary channel (AQ==)'},
+  {p:0,cat:'meshtastic',name:'SoCalAlerts',desc:'SoCalMesh regional alerts channel (AQ==)'},
+];
+let catFilter='wcmesh';
+
+function setCatFilter(f){
+  catFilter=f;
+  document.querySelectorAll('#catFilterSeg .seg-opt').forEach(b=>b.classList.toggle('active',b.dataset.cf===f));
+  renderChannelCatalog();
+}
+
+function renderChannelCatalog(){
+  const el=$('meshCatalogList');
+  if(!el||!M)return;
+  const q=($('catSearchIn')?$('catSearchIn').value:'').trim().toLowerCase();
+  const totalUsed=(M.channels||[]).length;
+  const maxCh=M.maxChannels||48;
+  const full=totalUsed>=maxCh;
+  const items=CHANNEL_CATALOG.filter(it=>{
+    if(catFilter!=='all'&&it.cat!==catFilter)return false;
+    if(q&&!it.name.toLowerCase().includes(q)&&!it.desc.toLowerCase().includes(q))return false;
+    return true;
+  });
+  if(!items.length){
+    el.innerHTML='<div class="row"><div class="row-sub">No matching channels in catalog</div></div>';
+    return;
+  }
+  el.innerHTML=items.map(it=>{
+    const joined=(M.channels||[]).find(c=>c.protocol===it.p&&c.name.toLowerCase()===it.name.toLowerCase());
+    const safeName=esc(it.name).replace(/'/g,"\\'");
+    const ctrl=joined
+      ? `<button class="btn btn-sm" onclick="openChannelChat(${joined.protocol},${joined.id})">Open</button>`+
+        (!joined.isDefault?`<button class="btn btn-sm btn-ghost" onclick="removeMeshChannel(${joined.id},'${safeName}')">Leave</button>`:'')
+      : `<button class="btn btn-primary btn-sm" ${full?'disabled title="Channel limit reached — remove a channel first"':''} onclick="joinCatalogChannel(${it.p},'${safeName}')">Join</button>`;
+    return `<div class="row">
+      <div class="row-info">
+        <div class="row-title" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span>${esc(it.name)}</span>
+          <span class="tag ${it.p===1?'accent':''}">${protoName(it.p)}</span>
+          ${joined?'<span class="tag ok">Joined</span>':''}
+        </div>
+        <div class="row-sub">${esc(it.desc)}</div>
+      </div>
+      <div class="row-ctrl">${ctrl}</div>
+    </div>`;
+  }).join('');
+}
+
+async function joinCatalogChannel(proto,name){
+  try{
+    const r=await api('/api/v1/mesh/channels',{action:'add',protocol:proto,name,key:'',isHashtag:(proto===1)});
+    toast('Joined '+name,'ok');
+    await loadMeshState(true);
+    if(r.channelId!==undefined&&M&&M.activeProtocol===proto)openChannelChat(proto,r.channelId);
+  }catch(e){toast(e.message,'err');}
+}
+
 function renderMeshChannels(){
   const el=$('meshChanList');
   const chs=M.channels.filter(c=>c.protocol===M.activeProtocol);
+  const maxCh=M.maxChannels||48;
+  const totalCh=M.channels.length;
+  const capEl=$('meshChCapBadge');
+  if(capEl){
+    capEl.textContent=`${totalCh} / ${maxCh} slots`;
+    capEl.className='tag num'+(totalCh>=maxCh?' warn':'');
+  }
   if(!chs.length){el.innerHTML=`<div class="row"><div class="row-sub">No ${protoName(M.activeProtocol)} channels configured</div></div>`;}
   else{
     el.innerHTML=chs.map(c=>`
@@ -3184,6 +3307,8 @@ function renderMeshChannels(){
         </div>
       </div>`).join('');
   }
+
+  renderChannelCatalog();
 
   // Heard over the air hints (active protocol)
   const hints=(M.hints||[]).filter(h=>h.protocol===M.activeProtocol);

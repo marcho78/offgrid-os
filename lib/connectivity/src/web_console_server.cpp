@@ -2004,10 +2004,11 @@ void WebConsoleServer::handleMeshState() {
 
   ChunkedJsonStream j{server_, jsonBuf_, sizeof(jsonBuf_), 0};
   j.begin(200);
-  j.appendf("{\"activeProtocol\":%u,\"revision\":%lu,\"unread\":%u,\"channels\":[",
+  j.appendf("{\"activeProtocol\":%u,\"revision\":%lu,\"unread\":%u,\"maxChannels\":%u,\"channels\":[",
             static_cast<unsigned>(mesh_->activeProtocol()),
             static_cast<unsigned long>(mesh_->revision()),
-            static_cast<unsigned>(mesh_->totalUnreadCount()));
+            static_cast<unsigned>(mesh_->totalUnreadCount()),
+            static_cast<unsigned>(mesh::MeshService::kMaxChannels));
 
   const size_t chCount = mesh_->channelCount();
   for (size_t i = 0; i < chCount; ++i) {

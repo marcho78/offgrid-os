@@ -438,7 +438,12 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
 
   switch (cmd) {
     case mc::kCmdDeviceQuery: {
-      const size_t n = mc::encodeDeviceInfo(core::kMeshCoreCompanionProtoVer, 64, 8, mcBlePin_,
+#if defined(LILYOS_COMPACT_RAM)
+      constexpr uint8_t kMcMaxCh = 16U;
+#else
+      constexpr uint8_t kMcMaxCh = 32U;
+#endif
+      const size_t n = mc::encodeDeviceInfo(core::kMeshCoreCompanionProtoVer, 64, kMcMaxCh, mcBlePin_,
                                             core::kMeshCoreCompanionBuildTag, core::kBoardName,
                                             core::kMeshCoreCompanionFwVer, txScratch_,
                                             sizeof(txScratch_), mcClientRepeat_, mcPathHashMode_);
@@ -522,7 +527,12 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
     }
 
     case mc::kCmdGetChannel: {
-      if (len < 2 || data[1] >= 8U) {
+#if defined(LILYOS_COMPACT_RAM)
+      constexpr uint8_t kMcMaxCh = 16U;
+#else
+      constexpr uint8_t kMcMaxCh = 32U;
+#endif
+      if (len < 2 || data[1] >= kMcMaxCh) {
         const size_t n = mc::encodeErr(kMcErrNotFound, txScratch_, sizeof(txScratch_));
         sendMeshCoreResp(txScratch_, n, viaTcp);
         break;

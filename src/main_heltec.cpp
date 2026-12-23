@@ -65,6 +65,37 @@ bool gBtnLongFired = false;
 uint8_t gBtnClickCount = 0;
 uint32_t gBtnLastReleaseMs = 0;
 bool gPreferBleMode = false;
+bool gBootHotspotOnce = false;
+
+void formatHeltecApSsid(char* out, size_t cap) {
+  const char* nm = gBsp.settings().nodeName;
+  if (nm != nullptr && nm[0] != '\0') {
+    snprintf(out, cap, "OffGrid-%.18s", nm);
+  } else {
+    snprintf(out, cap, "OffGrid-Heltec");
+  }
+}
+
+void saveHotspotOncePref(bool wantAp) {
+  Preferences prefs;
+  if (prefs.begin("lilyos", false)) {
+    prefs.putBool("heltec_ap", wantAp);
+    prefs.end();
+  }
+}
+
+bool consumeHotspotOncePref() {
+  Preferences prefs;
+  bool val = false;
+  if (prefs.begin("lilyos", false)) {
+    val = prefs.getBool("heltec_ap", false);
+    if (val) {
+      prefs.putBool("heltec_ap", false);
+    }
+    prefs.end();
+  }
+  return val;
+}
 
 void saveBlePref(bool preferBle) {
   gPreferBleMode = preferBle;
@@ -153,12 +184,36 @@ void switchToWifiMode(bool persist) {
                     gWifi->config().saved[0].ssid,
                     static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024UL));
     } else {
-      gWifi->setSoftApEnabled(true, "OffGrid-Heltec");
-      Serial.printf("[WIFI] Mode ON -> SoftAP fallback (no saved Wi-Fi, freeDRAM=%lu KB)\n",
+      char apSsid[32]{};
+      formatHeltecApSsid(apSsid, sizeof(apSsid));
+      gWifi->setSoftApEnabled(true, apSsid);
+      Serial.printf("[WIFI] Mode ON -> SoftAP '%s' fallback (no saved Wi-Fi, freeDRAM=%lu KB)\n",
+                    apSsid,
                     static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024UL));
     }
   }
   gOledDirty = true;
+}
+
+void switchToHotspotMode() {
+  if (gBle != nullptr && gBle->isEnabled()) {
+    saveHotspotOncePref(true);
+    drawBootSplash("Starting AP...");
+    Serial.println("[AP] Requested field Hotspot AP from BLE -> clean reboot");
+    Serial.flush();
+    delay(120);
+    ESP.restart();
+  }
+  if (gWifi != nullptr) {
+    char apSsid[32]{};
+    formatHeltecApSsid(apSsid, sizeof(apSsid));
+    gWifi->setSoftApEnabled(true, apSsid);
+    Serial.printf("[AP] Field Hotspot ON -> '%s' http://%s (freeDRAM=%lu KB)\n", apSsid,
+                  gWifi->softApIp(),
+                  static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024UL));
+    gOledPage = 2;
+    gOledDirty = true;
+  }
 }
 
 void switchRadioProfile(lily::core::RadioProfile target) {
@@ -426,8 +481,8 @@ void drawOledPage() {
              rp ? rp->label : "app0");
     d.drawText(2, 38, line, true, 1);
 
-    snprintf(line, sizeof(line), "2x:%s 3x:%s",
-             (gBle != nullptr && gBle->isEnabled()) ? "WiFi" : "BLE ",
+    snprintf(line, sizeof(line), "2:%s 3:%s 4:AP",
+             (gBle != nullptr && gBle->isEnabled()) ? "WF" : "BT",
              rc.profile == lily::core::RadioProfile::MeshCore ? "MT" : "MC");
     d.drawText(2, 52, line, true, 1);
   }
@@ -691,11 +746,11 @@ void pollUserButton(uint32_t nowMs) {
       } else {
         ++gBtnClickCount;
         gBtnLastReleaseMs = nowMs;
-        if (gBtnClickCount >= 3U) {
-          // Triple press PRG: toggle MeshCore <-> Meshtastic radio (and BLE profile)
+        if (gBtnClickCount >= 4U) {
+          // Quad press PRG: instant Field Hotspot AP (OffGrid-<Name> @ 192.168.4.1)
           gBtnClickCount = 0;
           gDisplayTimer.onActivity(nowMs);
-          toggleRadioProfile();
+          switchToHotspotMode();
         }
       }
     }
@@ -719,6 +774,9 @@ void pollUserButton(uint32_t nowMs) {
       }
       gOledPage = 2;
       gOledDirty = true;
+    } else if (clicks == 3U) {
+      // Triple press PRG: toggle MeshCore <-> Meshtastic radio (and BLE profile)
+      toggleRadioProfile();
     }
   }
   gBtnPrev = down;
@@ -839,8 +897,11 @@ void setup() {
     }
   }
 
-  // Restore user's preferred wireless mode (BLE vs saved Wi-Fi STA vs SoftAP setup hotspot)
-  if (gPreferBleMode && gBle != nullptr) {
+  // Restore user's preferred wireless mode (one-shot Field AP vs BLE vs saved Wi-Fi STA)
+  gBootHotspotOnce = consumeHotspotOncePref();
+  if (gBootHotspotOnce && gWifi != nullptr) {
+    switchToHotspotMode();
+  } else if (gPreferBleMode && gBle != nullptr) {
     switchToBleMode(false);
   } else if (gWifi != nullptr) {
     switchToWifiMode(false);
@@ -903,7 +964,9 @@ void loop() {
       gWifi->setSoftApEnabled(false);
       gOledDirty = true;
     } else if (gWifi->state() == lily::conn::WifiState::Failed && !gWifi->isSoftApActive()) {
-      gWifi->setSoftApEnabled(true, "OffGrid-Heltec");
+      char apSsid[32]{};
+      formatHeltecApSsid(apSsid, sizeof(apSsid));
+      gWifi->setSoftApEnabled(true, apSsid);
       gOledDirty = true;
     }
   }
