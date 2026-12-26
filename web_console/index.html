@@ -308,6 +308,13 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 .toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);z-index:70;padding:11px 16px;border-radius:12px;background:var(--bg-elev);border:1px solid var(--border-strong);box-shadow:var(--shadow);font-size:13.5px;font-weight:600;opacity:0;pointer-events:none;transition:all .2s;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .toast.ok{border-color:var(--ok);color:var(--ok)}.toast.err{border-color:var(--danger);color:var(--danger)}
+.alert-banner{display:none;align-items:center;justify-content:space-between;gap:12px;padding:11px 14px;border-radius:var(--r-md);background:rgba(245,158,11,.13);border:1px solid rgba(245,158,11,.45);margin-bottom:14px;flex-wrap:wrap}
+.alert-banner.show{display:flex}
+.trace-card{display:none;background:var(--card);border:1px solid var(--border-strong);border-radius:var(--r-lg);padding:13px 15px;margin-bottom:14px}
+.trace-card.show{display:block}
+.trace-chain{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:8px}
+.trace-hop{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:9px;background:var(--card-2);border:1px solid var(--border);font-size:12.5px;font-weight:600}
+.trace-arrow{color:var(--text-3);font-size:12px;font-weight:700}
 
 /* Responsive: Mobile Native App Mode */
 @media (max-width:860px){
@@ -474,6 +481,13 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 
       <!-- TAB 1: OVERVIEW -->
       <section class="tab-pane active" id="tab-overview">
+        <div class="alert-banner" id="ovLowTxBanner">
+          <div>
+            <div class="row-title" id="ovLowTxTitle">Low TX Power Warning</div>
+            <div class="row-sub" id="ovLowTxSub">TX power is below 17 dBm — LoRa range and repeater reach are significantly reduced.</div>
+          </div>
+          <button class="btn btn-sm btn-primary" onclick="boostTxPower()">Boost to 22 dBm</button>
+        </div>
         <div class="card-hero">
           <div class="hero-top">
             <div>
@@ -657,6 +671,36 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           </div>
           <div class="group" id="meshCatalogList" style="max-height:360px;overflow-y:auto"></div>
 
+          <div class="sec-label">Meshtastic Channel URL (Import / Export)</div>
+          <div class="group">
+            <div class="row row-col">
+              <div class="row-col-top">
+                <div class="row-info"><div class="row-title">Import Channel URL</div><div class="row-sub">Paste any https://meshtastic.org/e/#... link (e.g. SoCalMesh or private family channel)</div></div>
+              </div>
+              <div style="display:flex;gap:8px;width:100%;flex-wrap:wrap">
+                <input class="input mono" style="flex:1;min-width:200px" id="mtUrlIn" placeholder="https://meshtastic.org/e/#...">
+                <button class="btn btn-primary btn-sm" onclick="importMtUrl()">Import URL</button>
+              </div>
+              <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:6px;font-size:12.5px;color:var(--text-2)">
+                <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtUrlReplace" checked> Replace existing Meshtastic slots</label>
+                <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtUrlApplyLora" checked> Apply LoRa preset &amp; frequency</label>
+              </div>
+            </div>
+            <div class="row row-col">
+              <div class="row-col-top">
+                <div class="row-info"><div class="row-title">Share Your Channels</div><div class="row-sub">Generate an official Meshtastic URL for phone apps or other Off Grid OS nodes</div></div>
+                <div class="row-ctrl">
+                  <button class="btn btn-sm" onclick="exportMtUrl(false)">Full URL</button>
+                  <button class="btn btn-sm" onclick="exportMtUrl(true)">Add-Only URL</button>
+                </div>
+              </div>
+              <div id="mtUrlOutWrap" style="display:none;width:100%;gap:8px;align-items:center">
+                <input class="input mono" style="flex:1" id="mtUrlOut" readonly>
+                <button class="btn btn-sm btn-primary" onclick="copyMtUrl()">Copy</button>
+              </div>
+            </div>
+          </div>
+
           <div class="sec-label">Join or Add Channel</div>
           <div class="group">
             <div class="row">
@@ -690,6 +734,19 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 
         <!-- Sub-tab: Nodes -->
         <div class="mesh-sub" id="msub-nodes">
+          <div class="trace-card" id="traceCard">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <div>
+                <div class="row-title" id="traceTitle">Path Diagnostics</div>
+                <div class="row-sub num" id="traceSub">Ready</div>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center">
+                <span class="tag" id="traceBadge">Idle</span>
+                <button class="btn btn-sm btn-ghost" onclick="hideTraceCard()">✕</button>
+              </div>
+            </div>
+            <div id="traceBody"></div>
+          </div>
           <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
             <input class="input" style="flex:1;min-width:180px" id="nodeSearch" placeholder="Filter nodes by name, short tag, or !ID..." oninput="renderMeshNodes()">
             <select class="select" id="nodeProtoFilter" onchange="renderMeshNodes()">
@@ -811,6 +868,13 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 
       <!-- TAB 2: RADIO & RF -->
       <section class="tab-pane" id="tab-radio">
+        <div class="alert-banner" id="radLowTxBanner">
+          <div>
+            <div class="row-title" id="radLowTxTitle">Low TX Power Warning</div>
+            <div class="row-sub" id="radLowTxSub">TX power is below 17 dBm — LoRa range is reduced.</div>
+          </div>
+          <button class="btn btn-sm btn-primary" onclick="boostTxPower()">Boost to 22 dBm</button>
+        </div>
         <div class="sec-label">Active Protocol Profile (Saved Independently)</div>
         <div class="group">
           <div class="row">
@@ -936,6 +1000,13 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 
         <div class="sec-label">Repeater Mode (MeshCore &amp; Meshtastic)</div>
         <div class="group">
+          <div class="row">
+            <div class="row-info"><div class="row-title">Meshtastic Node Role</div><div class="row-sub" id="mtRoleSub">CLIENT_MUTE (default, quiet) · Switch to CLIENT to help rebroadcast nearby Meshtastic packets with SNR-weighted delay</div></div>
+            <div class="seg-bar" id="mtRoleSeg">
+              <button class="seg-opt active" data-mr="0" onclick="saveRepeaterQuick({mtClientRole:false},'Meshtastic role: CLIENT_MUTE')">Client Mute</button>
+              <button class="seg-opt" data-mr="1" onclick="saveRepeaterQuick({mtClientRole:true},'Meshtastic role: CLIENT (Smart Relay)')">Client</button>
+            </div>
+          </div>
           <div class="row">
             <div class="row-info"><div class="row-title">Enable LoRa Repeater</div><div class="row-sub" id="repStatsSub">Off · Companion chat node only</div></div>
             <label class="switch"><input type="checkbox" id="repEn" onchange="saveRepeaterQuick({enabled:this.checked})"><span class="slider"></span></label>
@@ -2252,6 +2323,18 @@ function render(s){
   $('ovRssiNow').textContent=`${r.instantRssiDbm.toFixed(1)} dBm`+(r.rxCount?` · Last SNR ${r.lastSnrDb.toFixed(1)} dB`:'');
   drawSpark(r.rssiHistory);
 
+  // Low-TX-Power Guardrail (< 17 dBm while radio is active & not listen-only)
+  const lowTx=!!(r.enabled&&!r.listenOnly&&r.txPowerDbm<17);
+  ['ovLowTxBanner','radLowTxBanner'].forEach(id=>{if($(id))$(id).classList.toggle('show',lowTx);});
+  if(lowTx){
+    const title=`Low TX Power: ${r.txPowerDbm} dBm (${r.profileName})`;
+    const sub=`Transmit power is set low (${r.txPowerDbm} dBm vs 22 dBm max) — range and repeater coverage will be sharply reduced.`;
+    if($('ovLowTxTitle'))$('ovLowTxTitle').textContent=title;
+    if($('ovLowTxSub'))$('ovLowTxSub').textContent=sub;
+    if($('radLowTxTitle'))$('radLowTxTitle').textContent=title;
+    if($('radLowTxSub'))$('radLowTxSub').textContent=sub;
+  }
+
   // Bento 4
   $('ovBat').textContent=d.battery.pct+'%';
   $('ovBatSub').textContent=`${d.battery.volts.toFixed(2)} V`+(d.battery.charging?' · Charging':'');
@@ -2451,6 +2534,11 @@ function syncRepeaterUi(rp){
   $('repEn').checked=!!rp.enabled;
   $('repMc').checked=rp.relayMeshCore!==false;
   $('repMt').checked=rp.relayMeshtastic!==false;
+  const mtCli=!!rp.mtClientRole;
+  document.querySelectorAll('#mtRoleSeg .seg-opt').forEach(b=>b.classList.toggle('active',(+b.dataset.mr===1)===mtCli));
+  if($('mtRoleSub'))$('mtRoleSub').textContent=mtCli
+    ?'CLIENT (Smart Relay) · Politely rebroadcasts nearby Meshtastic packets with SNR-weighted backoff'
+    :'CLIENT_MUTE (default, quiet) · Never rebroadcasts unless Repeater Mode is enabled';
   if(document.activeElement!==$('repLoop'))$('repLoop').value=String(rp.loopDetect!=null?rp.loopDetect:2);
   if(document.activeElement!==$('repHops'))$('repHops').value=rp.maxFloodHops||16;
   if(document.activeElement!==$('repDuty'))$('repDuty').value=rp.maxDutyCyclePct||10;
@@ -2459,8 +2547,16 @@ function syncRepeaterUi(rp){
   const st=rp.stats||{};
   $('repStatsSub').textContent=rp.enabled
     ?`ON · Relayed ${st.relayedFlood||0} flood, ${st.relayedDirect||0} direct · Duty ${st.dutyPct||0}%`
-    :'Off · Companion chat node only';
+    :(mtCli?`Off · Meshtastic CLIENT relayed ${st.relayedFlood||0} pkts · Duty ${st.dutyPct||0}%`:'Off · Companion chat node only');
   $('repDropSub').textContent=`Dupes: ${st.droppedDup||0} · Loops: ${st.droppedLoop||0} · MaxHops: ${st.droppedMaxHops||0} · Neighbors: ${rp.neighbors||0} · Logins: ${st.remoteLogins||0} · Adv: ${st.advertsSent||0}`;
+}
+async function boostTxPower(){
+  try{
+    await api('/api/v1/radio/config',{txPowerDbm:22});
+    toast('TX power boosted to 22 dBm','ok');
+    radioDirty=false;
+    await pollStatus();
+  }catch(e){toast(e.message,'err');}
 }
 async function saveRepeaterQuick(payload,msg){
   try{
@@ -3388,6 +3484,104 @@ async function meshChannelAction(payload){
   }catch(e){toast(e.message,'err');}
 }
 
+async function importMtUrl(){
+  const url=($('mtUrlIn').value||'').trim();
+  if(!url){toast('Paste a https://meshtastic.org/e/#... URL first','err');return;}
+  try{
+    const r=await api('/api/v1/mesh/mt_url',{
+      action:'import',
+      url,
+      replace:!!$('mtUrlReplace').checked,
+      applyLora:!!$('mtUrlApplyLora').checked
+    });
+    $('mtUrlIn').value='';
+    const extra=r.appliedLora?` · ${r.presetName} (${(r.freqKhz/1000).toFixed(3)} MHz)`:'';
+    toast(`Imported ${r.importedCount} Meshtastic channel${r.importedCount===1?'':'s'}${extra}`,'ok');
+    await loadMeshState(true);
+    await pollStatus();
+  }catch(e){toast(e.message,'err');}
+}
+async function exportMtUrl(addOnly){
+  try{
+    const r=await api('/api/v1/mesh/mt_url',{action:'export',add:!!addOnly});
+    $('mtUrlOut').value=r.url||'';
+    $('mtUrlOutWrap').style.display='flex';
+    toast(`Generated ${addOnly?'add-only':'full'} URL (${r.channelCount} ch)`,'ok');
+  }catch(e){toast(e.message,'err');}
+}
+async function copyMtUrl(){
+  const v=$('mtUrlOut').value||'';
+  if(!v)return;
+  try{
+    if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(v);}
+    else{$('mtUrlOut').select();document.execCommand('copy');}
+    toast('Meshtastic URL copied','ok');
+  }catch(e){$('mtUrlOut').select();toast('Select & copy the URL above');}
+}
+
+let traceTimer=null;
+function hideTraceCard(){
+  if(traceTimer){clearInterval(traceTimer);traceTimer=null;}
+  if($('traceCard'))$('traceCard').classList.remove('show');
+}
+async function startNodeTrace(proto,nodeId,label){
+  try{
+    const r=await api('/api/v1/mesh/trace',{protocol:proto,nodeId});
+    renderTraceState(r);
+    toast(`Traceroute sent to ${label}`,'ok');
+    if(traceTimer)clearInterval(traceTimer);
+    traceTimer=setInterval(pollTraceState,1200);
+  }catch(e){toast(e.message,'err');}
+}
+async function pollTraceState(){
+  try{
+    const r=await api('/api/v1/mesh/trace');
+    renderTraceState(r);
+    if(r.status!=='pending'&&traceTimer){clearInterval(traceTimer);traceTimer=null;}
+  }catch(e){if(traceTimer){clearInterval(traceTimer);traceTimer=null;}}
+}
+function fmtSnrPill(v){return (v===null||v===undefined)?'':` <span class="num" style="color:var(--accent)">${v>=0?'+':''}${Number(v).toFixed(1)} dB</span>`;}
+function renderTraceState(tr){
+  if(!$('traceCard')||!tr||tr.status==='idle')return;
+  $('traceCard').classList.add('show');
+  const protoLbl=tr.protocol===1?'MeshCore Trace':'Meshtastic Traceroute';
+  $('traceTitle').textContent=`${protoLbl} → ${tr.targetName||tr.targetNodeIdHex}`;
+  const b=$('traceBadge');
+  if(tr.status==='pending'){
+    b.textContent='Tracing...';b.className='tag accent';
+    $('traceSub').textContent=`Waiting for RF reply (${((tr.elapsedMs||0)/1000).toFixed(1)}s / 15s)...`;
+    $('traceBody').innerHTML='';
+    return;
+  }
+  if(tr.status==='timeout'){
+    b.textContent='No Reply';b.className='tag warn';
+    $('traceSub').textContent=tr.error||'No response within 15s';
+    $('traceBody').innerHTML='';
+    return;
+  }
+  b.textContent=`${tr.rttMs} ms`;b.className='tag ok';
+  $('traceSub').textContent=`Completed · Return RSSI ${Number(tr.rxRssiDbm||0).toFixed(0)} dBm · SNR ${Number(tr.rxSnrDb||0).toFixed(1)} dB`;
+  const fwd=(tr.hopsTowards||[]);
+  const snrFwd=(tr.snrTowards||[]);
+  const back=(tr.hopsBack||[]);
+  const snrBack=(tr.snrBack||[]);
+  let fwdHtml=`<span class="trace-hop">You</span>`;
+  fwd.forEach((h,i)=>{fwdHtml+=`<span class="trace-arrow">→</span><span class="trace-hop">${esc(h.name||h.nodeIdHex)}${fmtSnrPill(snrFwd[i])}</span>`;});
+  const tgtSnr=snrFwd.length>fwd.length?snrFwd[fwd.length]:(snrFwd.length?snrFwd[snrFwd.length-1]:null);
+  fwdHtml+=`<span class="trace-arrow">→</span><span class="trace-hop" style="border-color:var(--accent)">${esc(tr.targetName||tr.targetNodeIdHex)}${fmtSnrPill(tgtSnr)}</span>`;
+
+  let backHtml=`<span class="trace-hop" style="border-color:var(--accent)">${esc(tr.targetName||tr.targetNodeIdHex)}</span>`;
+  back.forEach((h,i)=>{backHtml+=`<span class="trace-arrow">→</span><span class="trace-hop">${esc(h.name||h.nodeIdHex)}${fmtSnrPill(snrBack[i])}</span>`;});
+  const homeSnr=snrBack.length>back.length?snrBack[back.length]:tr.rxSnrDb;
+  backHtml+=`<span class="trace-arrow">→</span><span class="trace-hop">You${fmtSnrPill(homeSnr)}</span>`;
+
+  $('traceBody').innerHTML=`
+    <div style="margin-top:10px;font-size:11.5px;color:var(--text-3);font-weight:700;text-transform:uppercase;letter-spacing:.04em">Outbound Path (${fwd.length} hop${fwd.length===1?'':'s'})</div>
+    <div class="trace-chain">${fwdHtml}</div>
+    <div style="margin-top:10px;font-size:11.5px;color:var(--text-3);font-weight:700;text-transform:uppercase;letter-spacing:.04em">Return Path (${back.length} hop${back.length===1?'':'s'})</div>
+    <div class="trace-chain">${backHtml}</div>`;
+}
+
 function renderMeshNodes(){
   if(!M)return;
   const q=($('nodeSearch').value||'').trim().toLowerCase();
@@ -3423,6 +3617,7 @@ function renderMeshNodes(){
         <div class="row-sub num">${esc(p.nodeIdHex)} · ${p.rssi.toFixed(0)} dBm · SNR ${p.snr.toFixed(1)} dB · ${p.hops} hop${p.hops===1?'':'s'} · ${fmtAgo(p.lastHeardSec)}${p.hasPosition?` · ${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}`:''}</div>
       </div>
       <div class="row-ctrl">
+        <button class="btn btn-sm" onclick="startNodeTrace(${p.protocol},${p.nodeId},'${esc(p.longName||p.nodeIdHex).replace(/'/g,"\\'")}')">Trace</button>
         ${p.hasPosition?`<button class="btn btn-sm" onclick="locatePeerOnMap(${p.lat},${p.lon},${p.nodeId})">Map</button>`:''}
         ${canDm?`<button class="btn btn-primary btn-sm" onclick="openDmWithPeer(${p.protocol},${p.nodeId})">Message</button>`:''}
       </div>

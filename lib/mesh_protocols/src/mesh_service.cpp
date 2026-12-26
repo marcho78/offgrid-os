@@ -20,6 +20,7 @@ namespace {
 constexpr const char* kNvsNs = "lilyos";
 constexpr const char* kNvsIdKey = "mesh_id_v1";
 constexpr const char* kNvsRepeaterKey = "rep_v1";
+constexpr const char* kNvsMtRoleKey = "mt_role";
 constexpr const char* kMeshDir = "/mesh";
 constexpr const char* kChannelsFile = "/mesh/channels.bin";
 constexpr const char* kPeersFile = "/mesh/peers.bin";
@@ -451,6 +452,42 @@ core::Error MeshService::addMeshtasticChannel(const char* name,
   return core::Error::Ok;
 }
 
+core::Error MeshService::addMeshtasticChannelRaw(const char* name,
+                                                 const uint8_t* expandedPsk,
+                                                 size_t pskLen,
+                                                 uint8_t* outId) {
+  if (name == nullptr || name[0] == '\0') return core::Error::InvalidArg;
+  if (pskLen != 0U && pskLen != 16U && pskLen != 32U) return core::Error::InvalidArg;
+  if (pskLen > 0U && expandedPsk == nullptr) return core::Error::InvalidArg;
+
+  core::MeshChannel ch{};
+  ch.id = allocateChannelId();
+  ch.protocol = core::MeshProtocol::Meshtastic;
+  snprintf(ch.name, sizeof(ch.name), "%s", name);
+  if (pskLen > 0U) {
+    std::memcpy(ch.psk, expandedPsk, pskLen);
+  }
+  ch.pskLen = static_cast<uint8_t>(pskLen);
+  ch.hashByte = core::meshtastic::computeChannelHash(ch.name, ch.psk, ch.pskLen);
+  ch.isDefault = false;
+
+  for (size_t i = 0; i < channelCount_; ++i) {
+    if (channels_[i].protocol == ch.protocol && std::strcmp(channels_[i].name, ch.name) == 0 &&
+        channels_[i].hashByte == ch.hashByte) {
+      if (outId != nullptr) *outId = channels_[i].id;
+      return core::Error::Ok;
+    }
+  }
+  if (channelCount_ >= kMaxChannels) return core::Error::OutOfMemory;
+
+  channels_[channelCount_++] = ch;
+  removeHeardHint(core::MeshProtocol::Meshtastic, ch.hashByte);
+  if (outId != nullptr) *outId = ch.id;
+  saveChannelsToFs();
+  ++revision_;
+  return core::Error::Ok;
+}
+
 core::Error MeshService::applyMeshtasticChannelTable(const MeshtasticSlotSpec slots[8]) {
   if (slots == nullptr) return core::Error::InvalidArg;
 
@@ -810,6 +847,7 @@ void MeshService::loadRepeaterConfigFromNvs() {
   Preferences prefs;
   if (!prefs.begin(kNvsNs, true)) {
     repeaterCfg_ = core::defaultRepeaterConfig();
+    mtClientRebroadcast_ = false;
     return;
   }
   core::RepeaterConfig raw{};
@@ -819,6 +857,7 @@ void MeshService::loadRepeaterConfigFromNvs() {
   } else {
     repeaterCfg_ = core::defaultRepeaterConfig();
   }
+  mtClientRebroadcast_ = prefs.getBool(kNvsMtRoleKey, false);
   prefs.end();
 }
 
@@ -826,7 +865,26 @@ void MeshService::saveRepeaterConfigToNvs() const {
   Preferences prefs;
   if (!prefs.begin(kNvsNs, false)) return;
   prefs.putBytes(kNvsRepeaterKey, &repeaterCfg_, sizeof(repeaterCfg_));
+  prefs.putBool(kNvsMtRoleKey, mtClientRebroadcast_);
   prefs.end();
+}
+
+void MeshService::setMtClientRebroadcast(bool on, bool saveToNvs) {
+  if (mtClientRebroadcast_ == on) return;
+  mtClientRebroadcast_ = on;
+  if (saveToNvs) {
+    saveRepeaterConfigToNvs();
+  }
+  if (on && !repeaterCfg_.enabled) {
+    relayDedup_.clear();
+    dutyTracker_.reset(millis());
+  } else if (!on && !repeaterCfg_.enabled) {
+    for (size_t i = 0; i < kRelayQueueCap; ++i) {
+      relayQueue_[i].active = false;
+    }
+  }
+  Serial.printf("[MESH] Meshtastic role -> %s\n", on ? "CLIENT (Smart Relay)" : "CLIENT_MUTE");
+  ++revision_;
 }
 
 size_t MeshService::repeaterNeighborCount() const {
@@ -1292,12 +1350,15 @@ bool MeshService::handleRepeaterServerRx(const radio::RadioPacket& pkt) {
 }
 
 void MeshService::considerRepeaterRelay(const radio::RadioPacket& pkt) {
-  if (!repeaterCfg_.enabled || radio_ == nullptr || radio_->metrics().listenOnly) return;
+  if (radio_ == nullptr || radio_->metrics().listenOnly) return;
   if (pkt.crcError || pkt.len < 3) return;
 
   const auto proto = activeProtocol();
-  if (proto == core::MeshProtocol::MeshCore && !repeaterCfg_.relayMeshCore) return;
-  if (proto == core::MeshProtocol::Meshtastic && !repeaterCfg_.relayMeshtastic) return;
+  const bool allowMc = repeaterCfg_.enabled && repeaterCfg_.relayMeshCore;
+  const bool allowMt =
+      (repeaterCfg_.enabled && repeaterCfg_.relayMeshtastic) || mtClientRebroadcast_;
+  if (proto == core::MeshProtocol::MeshCore && !allowMc) return;
+  if (proto == core::MeshProtocol::Meshtastic && !allowMt) return;
 
   // Handle remote repeater server requests addressed to THIS node first (don't flood-relay them!)
   if (proto == core::MeshProtocol::MeshCore && handleRepeaterServerRx(pkt)) {
@@ -1413,7 +1474,7 @@ void MeshService::tickRepeater(uint32_t nowMs) {
     pendingRepeaterRebootAtMs_ = 0U;
     ESP.restart();
   }
-  if (!repeaterCfg_.enabled || radio_ == nullptr) return;
+  if ((!repeaterCfg_.enabled && !mtClientRebroadcast_) || radio_ == nullptr) return;
 
   if ((nowMs - lastRepeaterDutySyncMs_) >= 2000U) {
     lastRepeaterDutySyncMs_ = nowMs;
@@ -1454,7 +1515,8 @@ void MeshService::tickRepeater(uint32_t nowMs) {
       } else {
         ++repeaterStats_.relayedFlood;
       }
-      Serial.printf("[REPEATER TX] %s len=%u air=%lums duty=%u%%\n",
+      Serial.printf("[%s TX] %s len=%u air=%lums duty=%u%%\n",
+                    repeaterCfg_.enabled ? "REPEATER" : "MT CLIENT",
                     q.isDirect ? "DIRECT" : "FLOOD", static_cast<unsigned>(q.wireLen),
                     static_cast<unsigned long>(q.estAirtimeMs),
                     static_cast<unsigned>(repeaterStats_.dutyPct));
@@ -1462,6 +1524,8 @@ void MeshService::tickRepeater(uint32_t nowMs) {
       return;
     }
   }
+
+  if (!repeaterCfg_.enabled) return;
 
   // Dual advert schedule: polite Zero-Hop local advert + periodic Flood advert
   if (repeaterCfg_.localAdvertIntervalMin > 0U && nextLocalAdvertMs_ != 0U &&
@@ -1487,7 +1551,8 @@ void MeshService::tickRepeater(uint32_t nowMs) {
 void MeshService::handleRxPacket(const radio::RadioPacket& pkt) {
   if (!initialized_ || pkt.crcError || pkt.len == 0) return;
   syncDefaultMeshtasticChannel();
-  if (repeaterCfg_.enabled) {
+  if (repeaterCfg_.enabled ||
+      (activeProtocol() == core::MeshProtocol::Meshtastic && mtClientRebroadcast_)) {
     considerRepeaterRelay(pkt);
   }
   if (activeProtocol() == core::MeshProtocol::Meshtastic) {
@@ -1550,6 +1615,45 @@ void MeshService::handleMeshCoreRx(const radio::RadioPacket& pkt) {
                 static_cast<unsigned>(fv.hopCount), static_cast<unsigned>(fv.pathHashSize),
                 static_cast<unsigned>(fv.payloadLen), static_cast<double>(pkt.rssiDbm),
                 static_cast<double>(pkt.snrDb));
+
+  if (fv.payloadType == core::meshcore::PayloadType::Trace) {
+    uint32_t tag = 0;
+    uint32_t auth = 0;
+    uint8_t hashes[8]{};
+    size_t hashCount = 0;
+    int8_t snrQ4[8]{};
+    size_t snrCount = 0;
+    if (core::meshcore::decodeTracePacket(pkt.data, pkt.len, tag, auth, hashes, hashCount, snrQ4,
+                                          snrCount) &&
+        activeTrace_.status == TraceStatus::Pending &&
+        activeTrace_.protocol == core::MeshProtocol::MeshCore && tag == activeTrace_.traceTag &&
+        snrCount >= 1U) {
+      activeTrace_.status = TraceStatus::Done;
+      activeTrace_.rttMs = millis() - activeTrace_.startedMs;
+      activeTrace_.rxSnrDb = pkt.snrDb;
+      activeTrace_.rxRssiDbm = pkt.rssiDbm;
+      activeTrace_.hopsTowardsCount = 0;
+      activeTrace_.snrTowardsCount = 0;
+      activeTrace_.hopsBackCount = 0;
+      activeTrace_.snrBackCount = 0;
+      for (size_t i = 0; i < snrCount && i < 8U; ++i) {
+        activeTrace_.snrTowards[activeTrace_.snrTowardsCount++] = snrQ4[i];
+        if (i + 1U < snrCount && i < hashCount) {
+          activeTrace_.hopsTowards[activeTrace_.hopsTowardsCount++] = hashes[i];
+        }
+      }
+      int32_t backQ = static_cast<int32_t>(pkt.snrDb * 4.0f);
+      if (backQ < -128) backQ = -128;
+      if (backQ > 127) backQ = 127;
+      activeTrace_.snrBack[0] = static_cast<int8_t>(backQ);
+      activeTrace_.snrBackCount = 1;
+      ++revision_;
+      Serial.printf("[MC TRACE] Reply tag=0x%08lx rtt=%lums targetSnr=%.1f backSnr=%.1f\n",
+                    static_cast<unsigned long>(tag), static_cast<unsigned long>(activeTrace_.rttMs),
+                    static_cast<double>(snrQ4[0]) / 4.0, static_cast<double>(pkt.snrDb));
+    }
+    return;
+  }
 
   if ((fv.payloadType == core::meshcore::PayloadType::GrpData ||
        fv.payloadType == core::meshcore::PayloadType::RawCustom) &&
@@ -1950,6 +2054,77 @@ void MeshService::handleMeshtasticRx(const radio::RadioPacket& pkt) {
       resolveMeshtasticTx(meshDecScratch_.requestId, meshDecScratch_.routingError,
                           meshDecScratch_.header.from);
     }
+    return;
+  }
+
+  if (meshDecScratch_.port == core::meshtastic::PortNum::Traceroute) {
+    int32_t rxQ = static_cast<int32_t>(pkt.snrDb * 4.0f);
+    if (rxQ < -128) rxQ = -128;
+    if (rxQ > 127) rxQ = 127;
+    const int8_t rxSnrQ4 = static_cast<int8_t>(rxQ);
+
+    if (meshDecScratch_.header.to == id_.meshtasticNodeId && meshDecScratch_.wantResponse &&
+        !radio_->metrics().listenOnly) {
+      pendingTraceReply_ = PendingTraceReply{};
+      pendingTraceReply_.active = true;
+      pendingTraceReply_.sendAtMs = millis() + 350U;
+      pendingTraceReply_.toNode = meshDecScratch_.header.from;
+      pendingTraceReply_.requestId = meshDecScratch_.header.id;
+      pendingTraceReply_.channelId = meshDecScratch_.matchedChannelId;
+      pendingTraceReply_.routeTowardsCount = meshDecScratch_.routeTowardsCount;
+      for (uint8_t i = 0; i < meshDecScratch_.routeTowardsCount && i < 8U; ++i) {
+        pendingTraceReply_.routeTowards[i] = meshDecScratch_.routeTowards[i];
+      }
+      pendingTraceReply_.snrTowardsCount = meshDecScratch_.snrTowardsCount;
+      for (uint8_t i = 0; i < meshDecScratch_.snrTowardsCount && i < 8U; ++i) {
+        pendingTraceReply_.snrTowards[i] = meshDecScratch_.snrTowards[i];
+      }
+      if (pendingTraceReply_.snrTowardsCount < 8U) {
+        pendingTraceReply_.snrTowards[pendingTraceReply_.snrTowardsCount++] = rxSnrQ4;
+      }
+      Serial.printf("[MESH TRACE] Req from=!%08lx hops=%u -> queuing reply\n",
+                    static_cast<unsigned long>(meshDecScratch_.header.from),
+                    static_cast<unsigned>(meshDecScratch_.routeTowardsCount));
+    } else if (meshDecScratch_.header.to == id_.meshtasticNodeId &&
+               activeTrace_.status == TraceStatus::Pending &&
+               activeTrace_.protocol == core::MeshProtocol::Meshtastic &&
+               (meshDecScratch_.requestId == activeTrace_.requestId ||
+                (!meshDecScratch_.wantResponse &&
+                 meshDecScratch_.header.from == activeTrace_.targetNodeId))) {
+      activeTrace_.status = TraceStatus::Done;
+      activeTrace_.rttMs = millis() - activeTrace_.startedMs;
+      activeTrace_.rxSnrDb = pkt.snrDb;
+      activeTrace_.rxRssiDbm = pkt.rssiDbm;
+      activeTrace_.hopsTowardsCount = meshDecScratch_.routeTowardsCount;
+      for (uint8_t i = 0; i < meshDecScratch_.routeTowardsCount && i < 8U; ++i) {
+        activeTrace_.hopsTowards[i] = meshDecScratch_.routeTowards[i];
+      }
+      activeTrace_.snrTowardsCount = meshDecScratch_.snrTowardsCount;
+      for (uint8_t i = 0; i < meshDecScratch_.snrTowardsCount && i < 8U; ++i) {
+        activeTrace_.snrTowards[i] = meshDecScratch_.snrTowards[i];
+      }
+      activeTrace_.hopsBackCount = meshDecScratch_.routeBackCount;
+      for (uint8_t i = 0; i < meshDecScratch_.routeBackCount && i < 8U; ++i) {
+        activeTrace_.hopsBack[i] = meshDecScratch_.routeBack[i];
+      }
+      activeTrace_.snrBackCount = meshDecScratch_.snrBackCount;
+      for (uint8_t i = 0; i < meshDecScratch_.snrBackCount && i < 8U; ++i) {
+        activeTrace_.snrBack[i] = meshDecScratch_.snrBack[i];
+      }
+      if (activeTrace_.snrBackCount < 8U &&
+          activeTrace_.snrBackCount <= activeTrace_.hopsBackCount) {
+        activeTrace_.snrBack[activeTrace_.snrBackCount++] = rxSnrQ4;
+      }
+      ++revision_;
+      Serial.printf("[MESH TRACE] Reply from=!%08lx rtt=%lums fwdHops=%u backHops=%u snr=%.1f\n",
+                    static_cast<unsigned long>(meshDecScratch_.header.from),
+                    static_cast<unsigned long>(activeTrace_.rttMs),
+                    static_cast<unsigned>(activeTrace_.hopsTowardsCount),
+                    static_cast<unsigned>(activeTrace_.hopsBackCount),
+                    static_cast<double>(pkt.snrDb));
+    }
+    dirtyPeers_ = true;
+    ++revision_;
     return;
   }
 
@@ -2419,6 +2594,65 @@ core::Error MeshService::sendPosition(int32_t latE7,
   return txErr;
 }
 
+core::Error MeshService::sendTraceroute(core::MeshProtocol proto, uint32_t targetNodeId) {
+  if (!initialized_ || radio_ == nullptr) return core::Error::NotInitialized;
+  if (radio_->metrics().listenOnly) return core::Error::Blocked;
+  if (targetNodeId == 0U || targetNodeId == core::meshtastic::kBroadcastAddr) {
+    return core::Error::InvalidArg;
+  }
+  if (proto != activeProtocol()) {
+    return core::Error::Unsupported;
+  }
+
+  const core::MeshPeer* peer = findPeer(proto, targetNodeId);
+  char targetName[28]{};
+  if (peer != nullptr && peer->longName[0] != '\0') {
+    copyStr(targetName, peer->longName);
+  } else {
+    snprintf(targetName, sizeof(targetName), "!%08lx", static_cast<unsigned long>(targetNodeId));
+  }
+
+  size_t wireLen = 0;
+  uint32_t reqId = 0;
+  uint32_t tag = 0;
+
+  if (proto == core::MeshProtocol::Meshtastic) {
+    syncDefaultMeshtasticChannel();
+    const core::MeshChannel* defCh = findChannelById(0);
+    if (defCh == nullptr) return core::Error::NotFound;
+    reqId = nextPacketId();
+    const uint32_t mtBitfield = radio_->okToMqtt() ? core::meshtastic::kBitfieldOkToMqtt : 0U;
+    wireLen = core::meshtastic::encodeTraceroutePacket(
+        id_.meshtasticNodeId, targetNodeId, reqId, 0U, *defCh, nullptr, 0, nullptr, 0, nullptr, 0,
+        nullptr, 0, true, txWire_, sizeof(txWire_), 5U, mtBitfield);
+  } else {
+    if (peer == nullptr || !peer->hasPubKey) return core::Error::NotFound;
+    tag = esp_random();
+    if (tag == 0U) tag = 0x54524301U;
+    const uint8_t targetHash = peer->pubKey[0];
+    wireLen =
+        core::meshcore::encodeTracePacket(tag, 0U, &targetHash, 1U, txWire_, sizeof(txWire_));
+  }
+
+  if (wireLen == 0) return core::Error::InvalidArg;
+  const core::Error err = radio_->transmit(txWire_, wireLen);
+  if (err != core::Error::Ok) return err;
+
+  activeTrace_ = TraceResult{};
+  activeTrace_.status = TraceStatus::Pending;
+  activeTrace_.protocol = proto;
+  activeTrace_.targetNodeId = targetNodeId;
+  copyStr(activeTrace_.targetName, targetName);
+  activeTrace_.startedMs = millis();
+  activeTrace_.requestId = reqId;
+  activeTrace_.traceTag = tag;
+  ++revision_;
+  Serial.printf("[%s TRACE] Sent to %s (!%08lx)\n",
+                proto == core::MeshProtocol::Meshtastic ? "MESH" : "MC", targetName,
+                static_cast<unsigned long>(targetNodeId));
+  return core::Error::Ok;
+}
+
 void MeshService::handleTxDone(uint32_t airtimeMs, bool ok) {
   const uint32_t seq = pendingTxMsgSeq_;
   if (seq != 0) {
@@ -2544,6 +2778,41 @@ void MeshService::tick(uint32_t nowMs) {
         }
       }
     }
+  }
+
+  // Deferred polite Meshtastic Traceroute reply
+  if (pendingTraceReply_.active &&
+      static_cast<int32_t>(nowMs - pendingTraceReply_.sendAtMs) >= 0) {
+    pendingTraceReply_.active = false;
+    if (radio_ != nullptr && activeProtocol() == core::MeshProtocol::Meshtastic &&
+        !radio_->metrics().transmitting && !radio_->metrics().listenOnly) {
+      const core::MeshChannel* ch = findChannelById(pendingTraceReply_.channelId);
+      if (ch == nullptr) ch = findChannelById(0);
+      if (ch != nullptr) {
+        const uint32_t mtBitfield =
+            radio_->okToMqtt() ? core::meshtastic::kBitfieldOkToMqtt : 0U;
+        const size_t n = core::meshtastic::encodeTraceroutePacket(
+            id_.meshtasticNodeId, pendingTraceReply_.toNode, nextPacketId(),
+            pendingTraceReply_.requestId, *ch, pendingTraceReply_.routeTowards,
+            pendingTraceReply_.routeTowardsCount, pendingTraceReply_.snrTowards,
+            pendingTraceReply_.snrTowardsCount, nullptr, 0, nullptr, 0, false, txWire_,
+            sizeof(txWire_), 5U, mtBitfield);
+        if (n > 0) {
+          radio_->transmit(txWire_, n);
+        }
+      }
+    }
+  }
+
+  // Active traceroute / MeshCore path trace timeout (15s)
+  if (activeTrace_.status == TraceStatus::Pending &&
+      static_cast<int32_t>(nowMs - activeTrace_.startedMs) >= 15000) {
+    activeTrace_.status = TraceStatus::Timeout;
+    activeTrace_.rttMs =
+        static_cast<uint32_t>(static_cast<int32_t>(nowMs - activeTrace_.startedMs));
+    snprintf(activeTrace_.error, sizeof(activeTrace_.error),
+             "No reply within 15s (out of direct/mesh reach or busy)");
+    ++revision_;
   }
 
   // Polite periodic Meshtastic NodeInfo (wantResponse=true) discovery on boot/switch & every 30 min

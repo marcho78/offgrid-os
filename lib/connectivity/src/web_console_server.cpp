@@ -22,6 +22,7 @@
 #include <freertos/task.h>
 #include <mdns.h>
 #include "lily/conn/web_console_assets.hpp"
+#include "lily/core/meshtastic_url.hpp"
 #include "lily/core/radio_regions.hpp"
 #include "lily/core/version.hpp"
 
@@ -345,6 +346,9 @@ void WebConsoleServer::registerRoutes() {
   server_.on("/api/v1/mesh/send", HTTP_POST, [this]() { handleMeshSend(); });
   server_.on("/api/v1/mesh/read", HTTP_POST, [this]() { handleMeshRead(); });
   server_.on("/api/v1/mesh/channels", HTTP_POST, [this]() { handleMeshChannels(); });
+  server_.on("/api/v1/mesh/mt_url", HTTP_POST, [this]() { handleMeshMtUrl(); });
+  server_.on("/api/v1/mesh/trace", HTTP_GET, [this]() { handleMeshTrace(); });
+  server_.on("/api/v1/mesh/trace", HTTP_POST, [this]() { handleMeshTrace(); });
   server_.on("/api/v1/mesh/repeater", HTTP_POST, [this]() { handleMeshRepeater(); });
 
   server_.on("/api/v1/map/meta", HTTP_GET, [this]() { handleMapMeta(); });
@@ -960,16 +964,17 @@ void WebConsoleServer::handleStatus() {
   }
   const auto& repCfg = mesh_->repeaterConfig();
   const auto& repSt = mesh_->repeaterStats();
-  j.appendf("},\"repeater\":{\"enabled\":%s,\"relayMeshCore\":%s,\"relayMeshtastic\":%s,"
-            "\"maxFloodHops\":%u,\"maxDutyCyclePct\":%u,\"loopDetect\":%u,"
+  j.appendf("},\"repeater\":{\"enabled\":%s,\"mtClientRole\":%s,\"relayMeshCore\":%s,"
+            "\"relayMeshtastic\":%s,\"maxFloodHops\":%u,\"maxDutyCyclePct\":%u,\"loopDetect\":%u,"
             "\"localAdvertIntervalMin\":%u,\"advertIntervalMin\":%u,"
             "\"adminPassSet\":%s,\"guestPassSet\":%s,\"neighbors\":%u,"
             "\"stats\":{\"rxConsidered\":%lu,\"relayedFlood\":%lu,\"relayedDirect\":%lu,"
             "\"droppedDup\":%lu,\"droppedLoop\":%lu,\"droppedMaxHops\":%lu,\"droppedDuty\":%lu,"
             "\"droppedQueue\":%lu,\"advertsSent\":%lu,\"remoteLogins\":%lu,\"remoteRequests\":%lu,"
             "\"dutyPct\":%u}}}",
-            repCfg.enabled ? "true" : "false", repCfg.relayMeshCore ? "true" : "false",
-            repCfg.relayMeshtastic ? "true" : "false", static_cast<unsigned>(repCfg.maxFloodHops),
+            repCfg.enabled ? "true" : "false", mesh_->mtClientRebroadcast() ? "true" : "false",
+            repCfg.relayMeshCore ? "true" : "false", repCfg.relayMeshtastic ? "true" : "false",
+            static_cast<unsigned>(repCfg.maxFloodHops),
             static_cast<unsigned>(repCfg.maxDutyCyclePct),
             static_cast<unsigned>(repCfg.loopDetect),
             static_cast<unsigned>(repCfg.localAdvertIntervalMin),
@@ -1256,6 +1261,9 @@ void WebConsoleServer::handleMeshRepeater() {
   }
   if (changed) {
     mesh_->setRepeaterConfig(cfg, true);
+  }
+  if (core::web::jsonGetBool(s, n, "mtClientRole", bv)) {
+    mesh_->setMtClientRebroadcast(bv, true);
   }
   if (core::web::jsonGetBool(s, n, "resetStats", bv) && bv) {
     mesh_->resetRepeaterStats();
@@ -2212,7 +2220,10 @@ void WebConsoleServer::handleMeshChannels() {
                 static_cast<unsigned long>(mesh_->revision()));
       sendJson(200, jsonBuf_);
     } else if (err == core::Error::OutOfMemory) {
-      sendErrJson(409, "CHANNEL_LIMIT", "Maximum 16 channels reached");
+      char limBuf[48];
+      snprintf(limBuf, sizeof(limBuf), "Maximum %u channels reached",
+               static_cast<unsigned>(mesh::MeshService::kMaxChannels));
+      sendErrJson(409, "CHANNEL_LIMIT", limBuf);
     } else {
       sendErrJson(422, "INVALID_CHANNEL", "Invalid channel name or key (use Base64 or Hex PSK)");
     }
@@ -2245,6 +2256,252 @@ void WebConsoleServer::handleMeshChannels() {
   } else {
     sendErrJson(422, "VALIDATION_ERROR", "Unknown channel action");
   }
+}
+
+void WebConsoleServer::handleMeshMtUrl() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const String body = server_.arg("plain");
+  const char* s = body.c_str();
+  const size_t n = body.length();
+
+  char act[20]{};
+  if (!core::web::jsonGetString(s, n, "action", act, sizeof(act))) {
+    sendErrJson(422, "VALIDATION_ERROR", "Missing action (export or import)");
+    return;
+  }
+
+  if (std::strcmp(act, "export") == 0) {
+    bool addMode = false;
+    core::web::jsonGetBool(s, n, "add", addMode);
+
+    core::MeshChannel mtChs[8]{};
+    size_t cnt = 0;
+    // Primary channel first (slot 0)
+    for (size_t i = 0; i < mesh_->channelCount() && cnt < 8U; ++i) {
+      const auto* ch = mesh_->channelAt(i);
+      if (ch != nullptr && ch->protocol == core::MeshProtocol::Meshtastic && ch->isDefault) {
+        mtChs[cnt++] = *ch;
+        break;
+      }
+    }
+    for (size_t i = 0; i < mesh_->channelCount() && cnt < 8U; ++i) {
+      const auto* ch = mesh_->channelAt(i);
+      if (ch != nullptr && ch->protocol == core::MeshProtocol::Meshtastic && !ch->isDefault) {
+        mtChs[cnt++] = *ch;
+      }
+    }
+
+    const auto& mtRc = (radio_->config().profile == core::RadioProfile::Meshtastic)
+                           ? radio_->config()
+                           : radio_->savedProfileConfig(core::RadioProfile::Meshtastic);
+    char urlBuf[768]{};
+    const size_t uLen =
+        core::meshtastic::encodeChannelUrl(mtChs, cnt, mtRc, addMode, urlBuf, sizeof(urlBuf));
+    if (uLen == 0) {
+      sendErrJson(500, "ENCODE_FAILED", "Could not encode Meshtastic channel URL");
+      return;
+    }
+
+    JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+    j.append("{\"ok\":true,\"url\":");
+    j.appendQuoted(urlBuf);
+    j.appendf(",\"channelCount\":%u,\"addMode\":%s}", static_cast<unsigned>(cnt),
+              addMode ? "true" : "false");
+    sendJson(200, jsonBuf_);
+    return;
+  }
+
+  if (std::strcmp(act, "import") == 0) {
+    char urlBuf[768]{};
+    if (!core::web::jsonGetString(s, n, "url", urlBuf, sizeof(urlBuf)) || urlBuf[0] == '\0') {
+      sendErrJson(422, "VALIDATION_ERROR", "Paste a https://meshtastic.org/e/#... URL");
+      return;
+    }
+
+    core::meshtastic::ChannelUrlDecoded dec{};
+    if (!core::meshtastic::decodeChannelUrl(urlBuf, dec)) {
+      sendErrJson(422, "INVALID_URL", "Could not decode Meshtastic channel URL");
+      return;
+    }
+
+    bool replace = !dec.addMode;
+    bool applyLora = true;
+    core::web::jsonGetBool(s, n, "replace", replace);
+    core::web::jsonGetBool(s, n, "applyLora", applyLora);
+
+    core::RadioConfig mtCfg = (radio_->config().profile == core::RadioProfile::Meshtastic)
+                                  ? radio_->config()
+                                  : radio_->savedProfileConfig(core::RadioProfile::Meshtastic);
+    bool appliedLora = false;
+    if (applyLora && dec.hasLora) {
+      core::meshtastic::applyUrlLoraToRadioConfig(dec, mtCfg);
+      if (radio_->config().profile == core::RadioProfile::Meshtastic) {
+        radio_->applyConfig(mtCfg, true);
+        if (hooks_.onRadioConfigUpdated != nullptr) {
+          hooks_.onRadioConfigUpdated(hooks_.ctx);
+        }
+      } else {
+        radio_->saveProfileConfig(core::RadioProfile::Meshtastic, mtCfg);
+      }
+      appliedLora = true;
+    }
+
+    size_t importedCount = 0;
+    if (dec.channelCount > 0U) {
+      if (replace && !dec.addMode) {
+        mesh::MeshtasticSlotSpec slots[8]{};
+        for (size_t i = 0; i < dec.channelCount && i < 8U; ++i) {
+          slots[i].role = (i == 0U) ? 1U : 2U;
+          snprintf(slots[i].name, sizeof(slots[i].name), "%s", dec.channels[i].name);
+          if (dec.channels[i].pskLen > 0U) {
+            std::memcpy(slots[i].psk, dec.channels[i].psk, dec.channels[i].pskLen);
+            slots[i].pskLen = dec.channels[i].pskLen;
+          }
+          ++importedCount;
+        }
+        mesh_->applyMeshtasticChannelTable(slots);
+      } else {
+        const char* fallbackNm = core::presetInfo(mtCfg.preset).presetChannelName;
+        if (fallbackNm == nullptr || fallbackNm[0] == '\0') fallbackNm = "LongFast";
+        for (size_t i = 0; i < dec.channelCount && i < 8U; ++i) {
+          const char* nm = (dec.channels[i].name[0] != '\0') ? dec.channels[i].name : fallbackNm;
+          if (mesh_->addMeshtasticChannelRaw(nm, dec.channels[i].psk, dec.channels[i].pskLen) ==
+              core::Error::Ok) {
+            ++importedCount;
+          }
+        }
+      }
+    }
+    mesh_->syncDefaultMeshtasticChannel();
+
+    JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+    j.appendf("{\"ok\":true,\"importedCount\":%u,\"appliedLora\":%s,\"addMode\":%s,"
+              "\"freqKhz\":%lu,\"presetName\":",
+              static_cast<unsigned>(importedCount), appliedLora ? "true" : "false",
+              dec.addMode ? "true" : "false", static_cast<unsigned long>(mtCfg.freqKhz));
+    j.appendQuoted(core::presetInfo(mtCfg.preset).shortName);
+    j.append("}");
+    sendJson(200, jsonBuf_);
+    return;
+  }
+
+  sendErrJson(422, "VALIDATION_ERROR", "Unknown action (use export or import)");
+}
+
+void WebConsoleServer::handleMeshTrace() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+
+  if (server_.method() == HTTP_POST) {
+    const String body = server_.arg("plain");
+    const char* s = body.c_str();
+    const size_t n = body.length();
+
+    int64_t protoVal = static_cast<int64_t>(mesh_->activeProtocol());
+    int64_t nodeVal = 0;
+    core::web::jsonGetInt(s, n, "protocol", protoVal);
+    if (!core::web::jsonGetInt(s, n, "nodeId", nodeVal) || nodeVal <= 0) {
+      sendErrJson(422, "VALIDATION_ERROR", "Missing target nodeId");
+      return;
+    }
+    const auto proto =
+        (protoVal == 1) ? core::MeshProtocol::MeshCore : core::MeshProtocol::Meshtastic;
+    const auto err = mesh_->sendTraceroute(proto, static_cast<uint32_t>(nodeVal));
+    if (err == core::Error::Unsupported) {
+      sendErrJson(409, "WRONG_PROTOCOL", "Switch active radio to that network before tracing");
+      return;
+    }
+    if (err == core::Error::Blocked) {
+      sendErrJson(409, "TX_BLOCKED", "Transmit blocked (listen-only mode or radio off)");
+      return;
+    }
+    if (err == core::Error::NotFound) {
+      sendErrJson(404, "NOT_FOUND", "Peer or public key not found");
+      return;
+    }
+    if (err != core::Error::Ok) {
+      sendErrJson(409, "TRACE_FAILED", "Could not transmit traceroute packet");
+      return;
+    }
+  }
+
+  const auto& tr = mesh_->lastTrace();
+  const char* stStr = "idle";
+  if (tr.status == mesh::TraceStatus::Pending) stStr = "pending";
+  else if (tr.status == mesh::TraceStatus::Done) stStr = "done";
+  else if (tr.status == mesh::TraceStatus::Timeout) stStr = "timeout";
+
+  char tgtHex[12]{};
+  snprintf(tgtHex, sizeof(tgtHex), "!%08lx", static_cast<unsigned long>(tr.targetNodeId));
+  const int32_t pendingDelta = static_cast<int32_t>(millis() - tr.startedMs);
+  const uint32_t elapsed = (tr.status == mesh::TraceStatus::Pending)
+                               ? static_cast<uint32_t>(pendingDelta > 0 ? pendingDelta : 0)
+                               : tr.rttMs;
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.append("{\"ok\":true,\"status\":");
+  j.appendQuoted(stStr);
+  j.appendf(",\"protocol\":%u,\"targetNodeId\":%lu,\"targetNodeIdHex\":",
+            static_cast<unsigned>(tr.protocol), static_cast<unsigned long>(tr.targetNodeId));
+  j.appendQuoted(tgtHex);
+  j.append(",\"targetName\":");
+  j.appendQuoted(tr.targetName);
+  j.appendf(",\"rttMs\":%lu,\"elapsedMs\":%lu,\"rxSnrDb\":%.2f,\"rxRssiDbm\":%.1f,\"error\":",
+            static_cast<unsigned long>(tr.rttMs), static_cast<unsigned long>(elapsed),
+            static_cast<double>(tr.rxSnrDb), static_cast<double>(tr.rxRssiDbm));
+  j.appendQuoted(tr.error);
+
+  auto emitHopArray = [&](const uint32_t* hops, uint8_t count) {
+    j.append("[");
+    for (uint8_t i = 0; i < count && i < 8U; ++i) {
+      char hHex[16]{};
+      char hName[32]{};
+      if (tr.protocol == core::MeshProtocol::MeshCore && hops[i] <= 0xFFU) {
+        snprintf(hHex, sizeof(hHex), "0x%02X", static_cast<unsigned>(hops[i]));
+        snprintf(hName, sizeof(hName), "0x%02X", static_cast<unsigned>(hops[i]));
+      } else {
+        snprintf(hHex, sizeof(hHex), "!%08lx", static_cast<unsigned long>(hops[i]));
+        const auto* p = mesh_->findPeer(tr.protocol, hops[i]);
+        if (p != nullptr && p->longName[0] != '\0') {
+          snprintf(hName, sizeof(hName), "%s", p->longName);
+        } else {
+          snprintf(hName, sizeof(hName), "%s", hHex);
+        }
+      }
+      j.appendf("%s{\"nodeId\":%lu,\"nodeIdHex\":", i ? "," : "",
+                static_cast<unsigned long>(hops[i]));
+      j.appendQuoted(hHex);
+      j.append(",\"name\":");
+      j.appendQuoted(hName);
+      j.append("}");
+    }
+    j.append("]");
+  };
+
+  auto emitSnrArray = [&](const int8_t* snrs, uint8_t count) {
+    j.append("[");
+    for (uint8_t i = 0; i < count && i < 8U; ++i) {
+      if (i > 0) j.append(",");
+      if (snrs[i] == -128) {
+        j.append("null");
+      } else {
+        j.appendf("%.2f", static_cast<double>(snrs[i]) / 4.0);
+      }
+    }
+    j.append("]");
+  };
+
+  j.append(",\"hopsTowards\":");
+  emitHopArray(tr.hopsTowards, tr.hopsTowardsCount);
+  j.append(",\"snrTowards\":");
+  emitSnrArray(tr.snrTowards, tr.snrTowardsCount);
+  j.append(",\"hopsBack\":");
+  emitHopArray(tr.hopsBack, tr.hopsBackCount);
+  j.append(",\"snrBack\":");
+  emitSnrArray(tr.snrBack, tr.snrBackCount);
+  j.append("}");
+  sendJson(200, jsonBuf_);
 }
 
 void WebConsoleServer::scanMapStyles(bool force) {

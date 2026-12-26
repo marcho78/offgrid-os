@@ -702,4 +702,61 @@ inline bool decodePacket(const uint8_t* raw,
   return false;
 }
 
+// Encodes an official MeshCore Direct TRACE packet (PayloadType::Trace = 0x09, RouteType::Direct = 0x02)
+// Wire: [0x26][path_len=0][tag:4B LE][auth:4B LE][flags=0x00][path_hashes:N]
+inline size_t encodeTracePacket(uint32_t tag,
+                                uint32_t authCode,
+                                const uint8_t* pathHashes,
+                                size_t hashCount,
+                                uint8_t* outBuf,
+                                size_t outCap) {
+  if (outBuf == nullptr || hashCount > 8U || outCap < 11U + hashCount) return 0;
+  outBuf[0] = static_cast<uint8_t>((static_cast<uint8_t>(PayloadType::Trace) << 2) |
+                                   static_cast<uint8_t>(RouteType::Direct));
+  outBuf[1] = 0x00;  // hop count starts at 0; each matched repeater appends its SNR byte
+  detail::writeLe32(outBuf + 2, tag);
+  detail::writeLe32(outBuf + 6, authCode);
+  outBuf[10] = 0x00;  // flags: 1-byte hashes (bits 0..1 = 0)
+  if (hashCount > 0 && pathHashes != nullptr) {
+    std::memcpy(outBuf + 11, pathHashes, hashCount);
+  }
+  return 11U + hashCount;
+}
+
+// Decodes a received MeshCore Direct TRACE frame and extracts recorded per-hop SNR (Q4) values
+inline bool decodeTracePacket(const uint8_t* raw,
+                              size_t rawLen,
+                              uint32_t& outTag,
+                              uint32_t& outAuth,
+                              uint8_t outHashes[8],
+                              size_t& outHashCount,
+                              int8_t outSnrQ4[8],
+                              size_t& outSnrCount) {
+  outTag = 0;
+  outAuth = 0;
+  outHashCount = 0;
+  outSnrCount = 0;
+  FrameView fv{};
+  if (!parseFrame(raw, rawLen, fv)) return false;
+  if (fv.payloadType != PayloadType::Trace || fv.payload == nullptr || fv.payloadLen < 9U) {
+    return false;
+  }
+  outTag = detail::readLe32(fv.payload);
+  outAuth = detail::readLe32(fv.payload + 4);
+  const uint8_t flags = fv.payload[8];
+  const size_t entrySize = static_cast<size_t>(1U << (flags & 0x03U));
+  const size_t hashBytes = fv.payloadLen - 9U;
+  if (entrySize == 1U) {
+    outHashCount = (hashBytes > 8U) ? 8U : hashBytes;
+    if (outHashCount > 0) std::memcpy(outHashes, fv.payload + 9U, outHashCount);
+  }
+  if (fv.path != nullptr && fv.pathByteLen > 0) {
+    outSnrCount = (fv.pathByteLen > 8U) ? 8U : fv.pathByteLen;
+    for (size_t i = 0; i < outSnrCount; ++i) {
+      outSnrQ4[i] = static_cast<int8_t>(fv.path[i]);
+    }
+  }
+  return true;
+}
+
 }  // namespace lily::core::meshcore

@@ -4,6 +4,7 @@
 #include "lily/core/crypto_primitives.hpp"
 #include "lily/core/curve25519.hpp"
 #include "lily/core/meshcore_codec.hpp"
+#include "lily/core/repeater_engine.hpp"
 
 using namespace lily::core;
 using namespace lily::core::meshcore;
@@ -234,6 +235,38 @@ void test_mac_verified_hashtag_discovery_and_collision_rejection() {
   TEST_ASSERT_FALSE(matchKnownHashtagPacket(ffv.payload, ffv.payloadLen, matched, sizeof(matched)));
 }
 
+void test_meshcore_trace_packet_roundtrip_with_repeater_snr() {
+  uint8_t repPub[32]{};
+  repPub[0] = 0xEE;
+  uint8_t pathHashes[1] = {0xEE};
+  uint8_t reqWire[64]{};
+  const size_t reqLen = encodeTracePacket(0xCAFEBABEU, 0x12345678U, pathHashes, 1, reqWire, sizeof(reqWire));
+  TEST_ASSERT_EQUAL_UINT(12, reqLen);
+
+  // Repeater appends its RX SNR (+6.5 dB -> Q4 = 26) and increments hop count
+  uint8_t repWire[64]{};
+  size_t repLen = 0;
+  uint64_t dedupKey = 0;
+  const auto decision = repeater::prepareMeshCoreRelay(
+      reqWire, reqLen, repPub, 6.5f, 16, repWire, sizeof(repWire), repLen, dedupKey);
+  TEST_ASSERT_EQUAL(repeater::RelayDecision::RelayDirect, decision);
+  TEST_ASSERT_EQUAL_UINT(13, repLen);
+
+  uint32_t outTag = 0, outAuth = 0;
+  uint8_t outHashes[8]{};
+  size_t outHashCount = 0;
+  int8_t outSnr[8]{};
+  size_t outSnrCount = 0;
+  TEST_ASSERT_TRUE(decodeTracePacket(repWire, repLen, outTag, outAuth, outHashes, outHashCount,
+                                     outSnr, outSnrCount));
+  TEST_ASSERT_EQUAL_UINT32(0xCAFEBABEU, outTag);
+  TEST_ASSERT_EQUAL_UINT32(0x12345678U, outAuth);
+  TEST_ASSERT_EQUAL_UINT(1, outHashCount);
+  TEST_ASSERT_EQUAL_HEX8(0xEE, outHashes[0]);
+  TEST_ASSERT_EQUAL_UINT(1, outSnrCount);
+  TEST_ASSERT_EQUAL_INT8(26, outSnr[0]);  // 26 / 4.0 = +6.5 dB
+}
+
 int main(int argc, char** argv) {
   (void)argc;
   (void)argv;
@@ -244,5 +277,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_advert_ed25519_sign_verify_roles_and_tamper_rejection);
   RUN_TEST(test_txt_msg_x25519_dm_and_ack_roundtrip);
   RUN_TEST(test_mac_verified_hashtag_discovery_and_collision_rejection);
+  RUN_TEST(test_meshcore_trace_packet_roundtrip_with_repeater_snr);
   return UNITY_END();
 }

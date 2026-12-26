@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include "lily/core/channel_catalog.hpp"
 #include "lily/core/crypto_primitives.hpp"
 #include "lily/core/settings_model.hpp"
 #include "lily/ui/components.hpp"
@@ -120,6 +121,9 @@ class JoinChannelScreen final : public IScreen {
 
   void onShow(ScreenManager& mgr) override {
     (void)mgr;
+    catFilter_ = (mesh_.activeProtocol() == core::MeshProtocol::Meshtastic)
+                     ? core::CatalogCategory::Meshtastic
+                     : core::CatalogCategory::WcMesh;
     lastRev_ = 0xFFFFFFFFU;
     rebuild();
   }
@@ -219,43 +223,116 @@ class JoinChannelScreen final : public IScreen {
       }
     }
 
-    // 2. Quick Join chips
-    createSectionHeader(scroll_, isMc ? "QUICK JOIN HASHTAGS" : "QUICK JOIN PRESET CHANNELS");
-    lv_obj_t* chipWrap = lv_obj_create(scroll_);
-    clearChrome(chipWrap);
-    lv_obj_set_size(chipWrap, 300, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(chipWrap, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_style_pad_row(chipWrap, 5, 0);
-    lv_obj_set_style_pad_column(chipWrap, 5, 0);
+    // 2. Categorized Channel Catalog (WCMesh / SoCal / Tech / Meshtastic)
+    char catHdr[44];
+    snprintf(catHdr, sizeof(catHdr), "CHANNEL CATALOG (%u / %u)",
+             static_cast<unsigned>(mesh_.channelCount()),
+             static_cast<unsigned>(MeshService::kMaxChannels));
+    createSectionHeader(scroll_, catHdr);
 
-    static constexpr const char* kMeshQuick[6] = {"LongTurbo", "LongFast", "ShortFast",
-                                                  "MediumFast", "ShortTurbo", "LongMod"};
-    static constexpr const char* kMcQuick[6] = {"#test",       "#meshbud",    "#emergency",
-                                                "#socalalert", "#socal",      "#breakingnews"};
-    const char* const* quickList = isMc ? kMcQuick : kMeshQuick;
-    for (size_t i = 0; i < 6; ++i) {
-      lv_obj_t* chip = lv_button_create(chipWrap);
-      clearChrome(chip);
-      lv_obj_set_size(chip, LV_SIZE_CONTENT, 24);
-      lv_obj_set_style_radius(chip, 12, 0);
-      lv_obj_set_style_bg_color(chip, lv_color_hex(colors::kChipBg), 0);
-      lv_obj_set_style_bg_opa(chip, LV_OPA_COVER, 0);
-      lv_obj_set_style_border_color(chip, lv_color_hex(colors::kChipBorder), 0);
-      lv_obj_set_style_border_width(chip, 1, 0);
-      lv_obj_set_style_pad_left(chip, 9, 0);
-      lv_obj_set_style_pad_right(chip, 9, 0);
-      lv_obj_set_style_outline_color(chip, lv_color_hex(colors::kPrimary), LV_STATE_FOCUS_KEY);
-      lv_obj_set_style_outline_width(chip, 2, LV_STATE_FOCUS_KEY);
-      lv_obj_set_user_data(chip, const_cast<char*>(quickList[i]));
-      lv_obj_add_event_cb(chip, onQuickChipClick, LV_EVENT_CLICKED, this);
+    lv_obj_t* catBar = lv_obj_create(scroll_);
+    clearChrome(catBar);
+    lv_obj_set_size(catBar, 300, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(catBar, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(catBar, 5, 0);
 
-      lv_obj_t* cl = lv_label_create(chip);
-      lv_label_set_text(cl, quickList[i]);
-      lv_obj_set_style_text_font(cl, Theme::fontLabel10(), 0);
-      lv_obj_set_style_text_color(cl, lv_color_hex(colors::kChipFg), 0);
-      lv_obj_center(cl);
-      lv_obj_set_event_bubble(cl, true);
-      lv_group_add_obj(group_, chip);
+    static constexpr core::CatalogCategory kCats[4] = {
+        core::CatalogCategory::WcMesh,
+        core::CatalogCategory::SoCal,
+        core::CatalogCategory::TechEmComm,
+        core::CatalogCategory::Meshtastic,
+    };
+    for (size_t i = 0; i < 4; ++i) {
+      const bool active = (kCats[i] == catFilter_);
+      lv_obj_t* pill = lv_button_create(catBar);
+      clearChrome(pill);
+      lv_obj_set_flex_grow(pill, 1);
+      lv_obj_set_height(pill, 24);
+      lv_obj_set_style_radius(pill, 12, 0);
+      lv_obj_set_style_bg_color(pill, lv_color_hex(active ? colors::kPrimary : colors::kChipBg), 0);
+      lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+      lv_obj_set_style_border_color(
+          pill, lv_color_hex(active ? colors::kPrimary : colors::kChipBorder), 0);
+      lv_obj_set_style_border_width(pill, 1, 0);
+      lv_obj_set_style_outline_color(pill, lv_color_hex(colors::kPrimary), LV_STATE_FOCUS_KEY);
+      lv_obj_set_style_outline_width(pill, 2, LV_STATE_FOCUS_KEY);
+      lv_obj_set_user_data(pill, reinterpret_cast<void*>(static_cast<uintptr_t>(kCats[i])));
+      lv_obj_add_event_cb(pill, onCatTabClick, LV_EVENT_CLICKED, this);
+
+      lv_obj_t* pl = lv_label_create(pill);
+      lv_label_set_text(pl, core::catalogCategoryLabel(kCats[i]));
+      lv_obj_set_style_text_font(pl, Theme::fontLabel10(), 0);
+      lv_obj_set_style_text_color(
+          pl, lv_color_hex(active ? colors::kOnPrimary : colors::kChipFg), 0);
+      lv_obj_center(pl);
+      lv_obj_set_event_bubble(pl, true);
+      lv_group_add_obj(group_, pill);
+    }
+
+    lv_obj_t* catCard = createGroupedList(scroll_, 300);
+    size_t catRowIdx = 0;
+    for (size_t i = 0; i < core::channelCatalogCount(); ++i) {
+      const auto& entry = core::kChannelCatalog[i];
+      if (entry.category != catFilter_) continue;
+
+      bool joined = false;
+      for (size_t j = 0; j < mesh_.channelCount(); ++j) {
+        const auto* c = mesh_.channelAt(j);
+        if (c != nullptr && c->protocol == entry.protocol &&
+            strcasecmp(c->name, entry.name) == 0) {
+          joined = true;
+          break;
+        }
+      }
+
+      lv_obj_t* row = lv_button_create(catCard);
+      clearChrome(row);
+      lv_obj_set_size(row, LV_PCT(100), 38);
+      lv_obj_set_style_pad_left(row, 10, 0);
+      lv_obj_set_style_pad_right(row, 8, 0);
+      lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+      lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+                            LV_FLEX_ALIGN_CENTER);
+      lv_obj_add_style(row, Theme::rowFocusStyle(), LV_STATE_FOCUS_KEY);
+      lv_obj_add_style(row, Theme::pressedStyle(), LV_STATE_PRESSED);
+      if (catRowIdx > 0) {
+        lv_obj_set_style_border_color(row, lv_color_hex(colors::kDivider), 0);
+        lv_obj_set_style_border_width(row, 1, 0);
+        lv_obj_set_style_border_side(row, LV_BORDER_SIDE_TOP, 0);
+      }
+      lv_obj_set_user_data(row, reinterpret_cast<void*>(static_cast<uintptr_t>(i)));
+      lv_obj_add_event_cb(row, onCatalogRowClick, LV_EVENT_CLICKED, this);
+
+      lv_obj_t* col = lv_obj_create(row);
+      clearChrome(col);
+      lv_obj_set_flex_grow(col, 1);
+      lv_obj_set_height(col, LV_SIZE_CONTENT);
+      lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+      lv_obj_set_event_bubble(col, true);
+
+      lv_obj_t* tLbl = lv_label_create(col);
+      lv_label_set_text(tLbl, entry.name);
+      lv_obj_set_style_text_font(tLbl, Theme::fontBody12(), 0);
+      lv_obj_set_style_text_color(tLbl, lv_color_hex(colors::kTextPrimary), 0);
+      lv_obj_set_event_bubble(tLbl, true);
+
+      lv_obj_t* dLbl = lv_label_create(col);
+      lv_label_set_text(dLbl, entry.desc);
+      lv_label_set_long_mode(dLbl, LV_LABEL_LONG_CLIP);
+      lv_obj_set_width(dLbl, 214);
+      lv_obj_set_style_text_font(dLbl, Theme::fontLabel10(), 0);
+      lv_obj_set_style_text_color(dLbl, lv_color_hex(colors::kTextSecondary), 0);
+      lv_obj_set_event_bubble(dLbl, true);
+
+      lv_obj_t* badge = lv_label_create(row);
+      lv_label_set_text(badge, joined ? "Joined" : "+ Join");
+      lv_obj_set_style_text_font(badge, Theme::fontLabel10(), 0);
+      lv_obj_set_style_text_color(
+          badge, lv_color_hex(joined ? colors::kTextMuted : colors::kPrimary), 0);
+      lv_obj_set_event_bubble(badge, true);
+
+      lv_group_add_obj(group_, row);
+      ++catRowIdx;
     }
 
     // 3. Custom Channel Form
@@ -398,10 +475,10 @@ class JoinChannelScreen final : public IScreen {
     }
   }
 
-  void joinByNameAndKey(const char* name, const char* key) {
+  void joinByProtoNameAndKey(core::MeshProtocol targetProto, const char* name, const char* key) {
     uint8_t newId = 0;
     core::Error err = core::Error::InvalidArg;
-    if (mesh_.activeProtocol() == core::MeshProtocol::MeshCore) {
+    if (targetProto == core::MeshProtocol::MeshCore) {
       if (key == nullptr || key[0] == '\0') {
         err = mesh_.addMeshCoreHashtagChannel(name, &newId);
       } else {
@@ -419,10 +496,17 @@ class JoinChannelScreen final : public IScreen {
       mgr_->showToast(toast, ToastTone::Success, 2000);
       rebuild();
     } else if (err == core::Error::OutOfMemory) {
-      mgr_->showToast("Max 16 channels reached", ToastTone::Warn);
+      char limMsg[40];
+      snprintf(limMsg, sizeof(limMsg), "Max %u channels reached",
+               static_cast<unsigned>(MeshService::kMaxChannels));
+      mgr_->showToast(limMsg, ToastTone::Warn);
     } else {
       mgr_->showToast("Invalid channel name or key", ToastTone::Alert);
     }
+  }
+
+  void joinByNameAndKey(const char* name, const char* key) {
+    joinByProtoNameAndKey(mesh_.activeProtocol(), name, key);
   }
 
   void submitCustomChannel() {
@@ -437,14 +521,23 @@ class JoinChannelScreen final : public IScreen {
     joinByNameAndKey(name, key);
   }
 
-  static void onQuickChipClick(lv_event_t* e) {
+  static void onCatTabClick(lv_event_t* e) {
     auto* self = static_cast<JoinChannelScreen*>(lv_event_get_user_data(e));
-    lv_obj_t* chip = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
-    if (self == nullptr || chip == nullptr) return;
-    const char* name = static_cast<const char*>(lv_obj_get_user_data(chip));
-    if (name != nullptr) {
-      self->joinByNameAndKey(name, "");
-    }
+    lv_obj_t* pill = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
+    if (self == nullptr || pill == nullptr) return;
+    self->catFilter_ = static_cast<core::CatalogCategory>(
+        reinterpret_cast<uintptr_t>(lv_obj_get_user_data(pill)));
+    self->rebuild();
+  }
+
+  static void onCatalogRowClick(lv_event_t* e) {
+    auto* self = static_cast<JoinChannelScreen*>(lv_event_get_user_data(e));
+    lv_obj_t* row = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
+    if (self == nullptr || row == nullptr) return;
+    const size_t idx = static_cast<size_t>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(row)));
+    if (idx >= core::channelCatalogCount()) return;
+    const auto& entry = core::kChannelCatalog[idx];
+    self->joinByProtoNameAndKey(entry.protocol, entry.name, "");
   }
 
   static void onHintClick(lv_event_t* e) {
@@ -481,6 +574,7 @@ class JoinChannelScreen final : public IScreen {
   lv_obj_t* scroll_ = nullptr;
   lv_obj_t* nameTa_ = nullptr;
   lv_obj_t* keyTa_ = nullptr;
+  core::CatalogCategory catFilter_ = core::CatalogCategory::WcMesh;
   uint32_t lastRev_ = 0;
 };
 

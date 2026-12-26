@@ -30,6 +30,7 @@ enum class PortNum : uint32_t {
   Routing = 5,
   Admin = 6,
   Telemetry = 67,
+  Traceroute = 70,
   PrivateApp = 256,
 };
 
@@ -78,6 +79,16 @@ struct DecodedPacket {
   int32_t lonE7 = 0;
   int32_t altMeters = 0;
   uint32_t posTimeSec = 0;
+
+  // Traceroute (PortNum::Traceroute = 70, RouteDiscovery proto)
+  uint32_t routeTowards[8]{};
+  uint8_t routeTowardsCount = 0;
+  int8_t snrTowards[8]{};  // Q4: snrDb = val / 4.0f (-128 = unknown)
+  uint8_t snrTowardsCount = 0;
+  uint32_t routeBack[8]{};
+  uint8_t routeBackCount = 0;
+  int8_t snrBack[8]{};     // Q4: snrDb = val / 4.0f (-128 = unknown)
+  uint8_t snrBackCount = 0;
 
   // PrivateApp (PortNum::PrivateApp = 256, e.g. Off Grid OS Secure Notes chunks/ACKs)
   uint8_t rawPayload[160]{};
@@ -380,6 +391,55 @@ inline bool decodeDataPb(const uint8_t* buf, size_t len, DecodedPacket& out) {
   if (out.port == PortNum::Routing) {
     return payload == nullptr || decodeRoutingPb(payload, payloadLen, out);
   }
+  if (out.port == PortNum::Traceroute) {
+    if (payload == nullptr || payloadLen == 0) return true;
+    size_t rpos = 0;
+    while (rpos < payloadLen) {
+      uint64_t rtag = 0;
+      if (!pbReadVarint(payload, payloadLen, rpos, rtag)) return false;
+      const uint32_t rf = static_cast<uint32_t>(rtag >> 3);
+      const uint8_t rwt = static_cast<uint8_t>(rtag & 0x07U);
+      if ((rf == 1U || rf == 3U) && rwt == 5U) {
+        if (rpos + 4 > payloadLen) return false;
+        const uint32_t node = readLe32(payload + rpos);
+        rpos += 4;
+        if (rf == 1U && out.routeTowardsCount < 8U) out.routeTowards[out.routeTowardsCount++] = node;
+        if (rf == 3U && out.routeBackCount < 8U) out.routeBack[out.routeBackCount++] = node;
+      } else if ((rf == 1U || rf == 3U) && rwt == 2U) {
+        uint64_t sl = 0;
+        if (!pbReadVarint(payload, payloadLen, rpos, sl) || sl > payloadLen - rpos) return false;
+        const size_t end = rpos + static_cast<size_t>(sl);
+        while (rpos + 4 <= end) {
+          const uint32_t node = readLe32(payload + rpos);
+          rpos += 4;
+          if (rf == 1U && out.routeTowardsCount < 8U) out.routeTowards[out.routeTowardsCount++] = node;
+          if (rf == 3U && out.routeBackCount < 8U) out.routeBack[out.routeBackCount++] = node;
+        }
+        rpos = end;
+      } else if ((rf == 2U || rf == 4U) && rwt == 0U) {
+        uint64_t sv = 0;
+        if (!pbReadVarint(payload, payloadLen, rpos, sv)) return false;
+        const int8_t snr = static_cast<int8_t>(static_cast<int32_t>(sv));
+        if (rf == 2U && out.snrTowardsCount < 8U) out.snrTowards[out.snrTowardsCount++] = snr;
+        if (rf == 4U && out.snrBackCount < 8U) out.snrBack[out.snrBackCount++] = snr;
+      } else if ((rf == 2U || rf == 4U) && rwt == 2U) {
+        uint64_t sl = 0;
+        if (!pbReadVarint(payload, payloadLen, rpos, sl) || sl > payloadLen - rpos) return false;
+        const size_t end = rpos + static_cast<size_t>(sl);
+        while (rpos < end) {
+          uint64_t sv = 0;
+          if (!pbReadVarint(payload, end, rpos, sv)) break;
+          const int8_t snr = static_cast<int8_t>(static_cast<int32_t>(sv));
+          if (rf == 2U && out.snrTowardsCount < 8U) out.snrTowards[out.snrTowardsCount++] = snr;
+          if (rf == 4U && out.snrBackCount < 8U) out.snrBack[out.snrBackCount++] = snr;
+        }
+        rpos = end;
+      } else {
+        if (!pbSkipField(payload, payloadLen, rpos, rwt)) return false;
+      }
+    }
+    return true;
+  }
   if (out.port == PortNum::PrivateApp) {
     if (payload == nullptr || payloadLen == 0 || payloadLen > sizeof(out.rawPayload)) return false;
     std::memcpy(out.rawPayload, payload, payloadLen);
@@ -647,6 +707,54 @@ inline size_t encodeAckPacket(uint32_t fromNode,
   h.channelHash = ch.hashByte;
   return encodeChannelDataPacket(h, PortNum::Routing, routingPb, routingLen, requestId, ch.psk,
                                  ch.pskLen, outBuf, outCap, false, bitfield);
+}
+
+// Meshtastic TRACEROUTE_APP (PortNum 70, RouteDiscovery proto)
+inline size_t encodeTraceroutePacket(uint32_t fromNode,
+                                     uint32_t toNode,
+                                     uint32_t packetId,
+                                     uint32_t requestId,
+                                     const MeshChannel& ch,
+                                     const uint32_t* routeTowards,
+                                     size_t routeTowardsCount,
+                                     const int8_t* snrTowards,
+                                     size_t snrTowardsCount,
+                                     const uint32_t* routeBack,
+                                     size_t routeBackCount,
+                                     const int8_t* snrBack,
+                                     size_t snrBackCount,
+                                     bool wantResponse,
+                                     uint8_t* outBuf,
+                                     size_t outCap,
+                                     uint8_t hopLimit = 5U,
+                                     uint32_t bitfield = kBitfieldOkToMqtt) {
+  uint8_t rdPb[128]{};
+  size_t rdLen = 0;
+  for (size_t i = 0; i < routeTowardsCount && i < 8U; ++i) {
+    if (!detail::pbWriteFixed32Field(rdPb, sizeof(rdPb), rdLen, 1U, routeTowards[i])) return 0;
+  }
+  for (size_t i = 0; i < snrTowardsCount && i < 8U; ++i) {
+    const uint64_t sv = static_cast<uint64_t>(static_cast<int64_t>(snrTowards[i]));
+    if (!detail::pbWriteVarintField(rdPb, sizeof(rdPb), rdLen, 2U, sv)) return 0;
+  }
+  for (size_t i = 0; i < routeBackCount && i < 8U; ++i) {
+    if (!detail::pbWriteFixed32Field(rdPb, sizeof(rdPb), rdLen, 3U, routeBack[i])) return 0;
+  }
+  for (size_t i = 0; i < snrBackCount && i < 8U; ++i) {
+    const uint64_t sv = static_cast<uint64_t>(static_cast<int64_t>(snrBack[i]));
+    if (!detail::pbWriteVarintField(rdPb, sizeof(rdPb), rdLen, 4U, sv)) return 0;
+  }
+
+  PacketHeader h{};
+  h.to = toNode;
+  h.from = fromNode;
+  h.id = packetId;
+  h.hopLimit = hopLimit > 7U ? 7U : hopLimit;
+  h.hopStart = h.hopLimit;
+  h.wantAck = false;
+  h.channelHash = ch.hashByte;
+  return encodeChannelDataPacket(h, PortNum::Traceroute, rdPb, rdLen, requestId, ch.psk, ch.pskLen,
+                                 outBuf, outCap, wantResponse, bitfield);
 }
 
 // Meshtastic PRIVATE_APP (PortNum 256) opaque binary carrier (relayed by Meshtastic repeaters,

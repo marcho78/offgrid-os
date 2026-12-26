@@ -2,6 +2,7 @@
 #include <cstring>
 
 #include "lily/core/meshtastic_codec.hpp"
+#include "lily/core/meshtastic_url.hpp"
 
 using namespace lily::core;
 using namespace lily::core::meshtastic;
@@ -206,6 +207,114 @@ void test_meshtastic_default_preset_hash_fallback() {
   TEST_ASSERT_EQUAL_STRING("SoCalMesh test", dec.text);
 }
 
+void test_meshtastic_traceroute_roundtrip() {
+  MeshChannel ch{};
+  ch.id = 0;
+  ch.protocol = MeshProtocol::Meshtastic;
+  std::strcpy(ch.name, "LongFast");
+  const uint8_t aq = 0x01;
+  expandPsk(&aq, 1, ch.psk, ch.pskLen);
+  ch.hashByte = computeChannelHash(ch.name, ch.psk, ch.pskLen);
+
+  // 1. Outgoing Traceroute request (empty RouteDiscovery, wantResponse=true, hopLimit=5)
+  uint8_t wire[255]{};
+  const size_t nReq = encodeTraceroutePacket(0x11223344U, 0xAABBCCDDU, 0x55AA1234U, 0U, ch,
+                                             nullptr, 0, nullptr, 0, nullptr, 0, nullptr, 0, true,
+                                             wire, sizeof(wire), 5U);
+  TEST_ASSERT_GREATER_THAN_UINT(kHeaderSize, nReq);
+  DecodedPacket reqDec{};
+  TEST_ASSERT_TRUE(decodePacket(wire, nReq, 0xAABBCCDDU, nullptr, nullptr, 0, &ch, 1, reqDec));
+  TEST_ASSERT_EQUAL(PortNum::Traceroute, reqDec.port);
+  TEST_ASSERT_TRUE(reqDec.wantResponse);
+  TEST_ASSERT_EQUAL_UINT8(5, reqDec.header.hopLimit);
+  TEST_ASSERT_EQUAL_UINT8(0, reqDec.routeTowardsCount);
+
+  // 2. Traceroute response with intermediate hops & per-hop SNR (Q4)
+  const uint32_t fwdHops[2] = {0xDEAD0001U, 0xDEAD0002U};
+  const int8_t fwdSnr[3] = {16, -12, 8};  // +4.0 dB, -3.0 dB, +2.0 dB
+  const uint32_t backHops[1] = {0xDEAD0002U};
+  const int8_t backSnr[2] = {-8, 12};     // -2.0 dB, +3.0 dB
+  const size_t nRep = encodeTraceroutePacket(0xAABBCCDDU, 0x11223344U, 0x55AA9999U, 0x55AA1234U, ch,
+                                             fwdHops, 2, fwdSnr, 3, backHops, 1, backSnr, 2, false,
+                                             wire, sizeof(wire), 5U);
+  TEST_ASSERT_GREATER_THAN_UINT(kHeaderSize, nRep);
+  DecodedPacket repDec{};
+  TEST_ASSERT_TRUE(decodePacket(wire, nRep, 0x11223344U, nullptr, nullptr, 0, &ch, 1, repDec));
+  TEST_ASSERT_EQUAL(PortNum::Traceroute, repDec.port);
+  TEST_ASSERT_FALSE(repDec.wantResponse);
+  TEST_ASSERT_EQUAL_UINT32(0x55AA1234U, repDec.requestId);
+  TEST_ASSERT_EQUAL_UINT8(2, repDec.routeTowardsCount);
+  TEST_ASSERT_EQUAL_UINT32(0xDEAD0001U, repDec.routeTowards[0]);
+  TEST_ASSERT_EQUAL_UINT32(0xDEAD0002U, repDec.routeTowards[1]);
+  TEST_ASSERT_EQUAL_UINT8(3, repDec.snrTowardsCount);
+  TEST_ASSERT_EQUAL_INT8(16, repDec.snrTowards[0]);
+  TEST_ASSERT_EQUAL_INT8(-12, repDec.snrTowards[1]);
+  TEST_ASSERT_EQUAL_INT8(8, repDec.snrTowards[2]);
+  TEST_ASSERT_EQUAL_UINT8(1, repDec.routeBackCount);
+  TEST_ASSERT_EQUAL_UINT32(0xDEAD0002U, repDec.routeBack[0]);
+  TEST_ASSERT_EQUAL_UINT8(2, repDec.snrBackCount);
+  TEST_ASSERT_EQUAL_INT8(-8, repDec.snrBack[0]);
+  TEST_ASSERT_EQUAL_INT8(12, repDec.snrBack[1]);
+}
+
+void test_meshtastic_channel_url_roundtrip_and_add_mode() {
+  MeshChannel chs[2]{};
+  chs[0].id = 0;
+  chs[0].protocol = MeshProtocol::Meshtastic;
+  chs[0].isDefault = true;
+  std::strcpy(chs[0].name, "LongTurbo");
+  const uint8_t aq = 0x01;
+  expandPsk(&aq, 1, chs[0].psk, chs[0].pskLen);
+  chs[0].hashByte = computeChannelHash(chs[0].name, chs[0].psk, chs[0].pskLen);
+
+  chs[1].id = 2;
+  chs[1].protocol = MeshProtocol::Meshtastic;
+  std::strcpy(chs[1].name, "FamilyNet");
+  for (size_t i = 0; i < 32; ++i) chs[1].psk[i] = static_cast<uint8_t>(0x40 + i);
+  chs[1].pskLen = 32;
+  chs[1].hashByte = computeChannelHash(chs[1].name, chs[1].psk, chs[1].pskLen);
+
+  RadioConfig rc = defaultRadioConfig();
+  applyPresetToConfig(rc, ModemPresetId::MeshLongTurbo);
+  rc.region = RegionId::US;
+  rc.channelSlot = 11;
+  rc.freqKhz = computeMeshtasticSlotFreqKhz(rc.region, rc.bwHz, rc.channelSlot, "LongTurbo");
+  rc.txPowerDbm = 22;
+
+  char url[512]{};
+  const size_t n = encodeChannelUrl(chs, 2, rc, false, url, sizeof(url));
+  TEST_ASSERT_GREATER_THAN_UINT(32, n);
+  TEST_ASSERT_TRUE(std::strncmp(url, "https://meshtastic.org/e/#", 26) == 0);
+
+  ChannelUrlDecoded dec{};
+  TEST_ASSERT_TRUE(decodeChannelUrl(url, dec));
+  TEST_ASSERT_FALSE(dec.addMode);
+  TEST_ASSERT_EQUAL_UINT(2, dec.channelCount);
+  TEST_ASSERT_EQUAL_UINT(16, dec.channels[0].pskLen);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(kDefaultPsk, dec.channels[0].psk, 16);
+  TEST_ASSERT_EQUAL_STRING("FamilyNet", dec.channels[1].name);
+  TEST_ASSERT_EQUAL_UINT(32, dec.channels[1].pskLen);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(chs[1].psk, dec.channels[1].psk, 32);
+  TEST_ASSERT_TRUE(dec.hasLora);
+  TEST_ASSERT_EQUAL(RegionId::US, dec.region);
+  TEST_ASSERT_EQUAL_UINT16(11, dec.channelNum);
+
+  RadioConfig applied = defaultRadioConfig();
+  applyUrlLoraToRadioConfig(dec, applied);
+  TEST_ASSERT_EQUAL(ModemPresetId::MeshLongTurbo, applied.preset);
+  TEST_ASSERT_EQUAL_UINT16(11, applied.channelSlot);
+  TEST_ASSERT_EQUAL_UINT32(rc.freqKhz, applied.freqKhz);
+
+  // Add-only URL (?add=true#)
+  char addUrl[512]{};
+  TEST_ASSERT_GREATER_THAN_UINT(36, encodeChannelUrl(chs, 2, rc, true, addUrl, sizeof(addUrl)));
+  TEST_ASSERT_TRUE(std::strncmp(addUrl, "https://meshtastic.org/e/?add=true#", 35) == 0);
+  ChannelUrlDecoded decAdd{};
+  TEST_ASSERT_TRUE(decodeChannelUrl(addUrl, decAdd));
+  TEST_ASSERT_TRUE(decAdd.addMode);
+  TEST_ASSERT_EQUAL_UINT(2, decAdd.channelCount);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_meshtastic_channel_hashes_and_psk_expansion);
@@ -214,5 +323,7 @@ int main() {
   RUN_TEST(test_meshtastic_wrong_key_and_corrupt_packets_rejected);
   RUN_TEST(test_meshtastic_position_roundtrip);
   RUN_TEST(test_meshtastic_default_preset_hash_fallback);
+  RUN_TEST(test_meshtastic_traceroute_roundtrip);
+  RUN_TEST(test_meshtastic_channel_url_roundtrip_and_add_mode);
   return UNITY_END();
 }

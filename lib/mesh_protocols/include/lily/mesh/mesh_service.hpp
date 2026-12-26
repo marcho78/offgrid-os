@@ -53,6 +53,35 @@ struct MeshtasticSlotSpec {
   size_t pskLen = 0;
 };
 
+enum class TraceStatus : uint8_t {
+  Idle = 0,
+  Pending = 1,
+  Done = 2,
+  Timeout = 3,
+};
+
+struct TraceResult {
+  TraceStatus status = TraceStatus::Idle;
+  core::MeshProtocol protocol = core::MeshProtocol::Meshtastic;
+  uint32_t targetNodeId = 0;
+  char targetName[28]{};
+  uint32_t startedMs = 0;
+  uint32_t rttMs = 0;
+  uint32_t requestId = 0;
+  uint32_t traceTag = 0;
+  uint32_t hopsTowards[8]{};
+  int8_t snrTowards[8]{};  // Q4 (snrDb = val / 4.0f; -128 = unknown)
+  uint8_t hopsTowardsCount = 0;
+  uint8_t snrTowardsCount = 0;
+  uint32_t hopsBack[8]{};
+  int8_t snrBack[8]{};     // Q4
+  uint8_t hopsBackCount = 0;
+  uint8_t snrBackCount = 0;
+  float rxSnrDb = 0.0f;
+  float rxRssiDbm = 0.0f;
+  char error[64]{};
+};
+
 class MeshService {
  public:
 #if defined(LILYOS_COMPACT_RAM)
@@ -94,12 +123,16 @@ class MeshService {
 
   // Channel management
   core::Error addMeshtasticChannel(const char* name, const char* keyStr, uint8_t* outId = nullptr);
+  core::Error addMeshtasticChannelRaw(const char* name,
+                                      const uint8_t* expandedPsk,
+                                      size_t pskLen,
+                                      uint8_t* outId = nullptr);
   core::Error applyMeshtasticChannelTable(const MeshtasticSlotSpec slots[8]);
   core::Error addMeshCoreHashtagChannel(const char* name, uint8_t* outId = nullptr);
   core::Error addMeshCorePskChannel(const char* name, const char* keyStr, uint8_t* outId = nullptr);
   core::Error removeChannel(uint8_t channelId);
 
-  // Messaging & Announce
+  // Messaging, Announce & Path Diagnostics (Traceroute / MeshCore Trace)
   core::Error sendChannelMessage(uint8_t channelId,
                                  const char* text,
                                  uint32_t externalPacketId = 0,
@@ -110,6 +143,8 @@ class MeshService {
                                 bool wantAck = true);
   core::Error sendAnnounce(bool zeroHop = false);
   core::Error sendPosition(int32_t latE7, int32_t lonE7, int32_t altMeters, uint32_t epochSec);
+  core::Error sendTraceroute(core::MeshProtocol proto, uint32_t targetNodeId);
+  const TraceResult& lastTrace() const { return activeTrace_; }
 
   // Optional GPS provider (wired in Module 5 gps-service)
   void setPositionProvider(PositionProviderFn fn, void* ctx) {
@@ -180,11 +215,14 @@ class MeshService {
   void flushPersistence();
 
   // Repeater Mode (dual-protocol MeshCore + Meshtastic, OFF by default)
+  // & Meshtastic Client Role (false = CLIENT_MUTE default, true = CLIENT smart SNR-weighted relay)
   const core::RepeaterConfig& repeaterConfig() const { return repeaterCfg_; }
   const core::RepeaterStats& repeaterStats() const { return repeaterStats_; }
   size_t repeaterNeighborCount() const;
   core::Error setRepeaterConfig(const core::RepeaterConfig& cfg, bool saveToNvs = true);
   void resetRepeaterStats();
+  bool mtClientRebroadcast() const { return mtClientRebroadcast_; }
+  void setMtClientRebroadcast(bool on, bool saveToNvs = true);
 
  private:
   struct DedupEntry {
@@ -224,6 +262,18 @@ class MeshService {
     uint32_t toNode = 0;
     uint32_t requestId = 0;
     uint8_t channelId = 0;
+  };
+
+  struct PendingTraceReply {
+    bool active = false;
+    uint32_t sendAtMs = 0;
+    uint32_t toNode = 0;
+    uint32_t requestId = 0;
+    uint8_t channelId = 0;
+    uint32_t routeTowards[8]{};
+    uint8_t routeTowardsCount = 0;
+    int8_t snrTowards[8]{};
+    uint8_t snrTowardsCount = 0;
   };
 
   struct PendingRelay {
@@ -320,10 +370,13 @@ class MeshService {
   PendingMcAck pendingMcAck_{};
   PendingMtTx pendingMtTx_[kPendingMtTxCap]{};
   PendingNodeInfoReply pendingNodeInfoReply_{};
+  PendingTraceReply pendingTraceReply_{};
+  TraceResult activeTrace_{};
   uint32_t lastAutoNodeInfoReplyMs_ = 0;
   uint32_t nextAutoMtAnnounceMs_ = 0;
 
   core::RepeaterConfig repeaterCfg_ = core::defaultRepeaterConfig();
+  bool mtClientRebroadcast_ = false;  // false = CLIENT_MUTE (default), true = CLIENT smart relay
   core::RepeaterStats repeaterStats_{};
   core::repeater::DedupCache<kRelayDedupCap> relayDedup_{};
   core::repeater::AirtimeDutyTracker dutyTracker_{};
