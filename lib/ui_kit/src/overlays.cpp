@@ -1175,7 +1175,7 @@ void ShortcutSheetOverlay::create(lv_obj_t* topLayer, ScreenManager& mgr) {
   static constexpr ShortcutRow kRows[] = {
       {nullptr, "Roll trackball", "Move focus / adjust slider"},
       {nullptr, "Click trackball", "Open, toggle, confirm"},
-      {nullptr, "Hold trackball", "Open quick controls"},
+      {nullptr, "Hold trackball", "Home (Quick Ctrl on Home)"},
       {nullptr, "Roll up at top", "Open quick controls"},
       {"⌫", "Delete", "Go back (outside text)"},
       {"↵", "Enter", "Open or send"},

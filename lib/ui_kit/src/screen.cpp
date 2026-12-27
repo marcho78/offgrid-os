@@ -582,7 +582,11 @@ bool ScreenManager::onTrackballAction(core::TrackballAction action, uint8_t step
   }
 
   if (action == core::TrackballAction::Hold) {
-    openQuickControls();
+    if (!stack_.isHome()) {
+      goHome();
+    } else {
+      openQuickControls();
+    }
     return true;
   }
 
