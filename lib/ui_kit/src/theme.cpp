@@ -70,7 +70,7 @@ void syncStylesFromColors() {
   const bool glass = gCfg.wallpaperEnabled && gWallpaperLoaded;
   const lv_opa_t cardOpa =
       glass ? static_cast<lv_opa_t>((static_cast<uint32_t>(gCfg.cardOpacityPct) * 255U) / 100U)
-            : LV_OPA_COVER;
+            : static_cast<lv_opa_t>(LV_OPA_COVER);
 
   lv_style_set_bg_color(&gScreen, lv_color_hex(colors::kGround));
   lv_style_set_bg_opa(&gScreen, LV_OPA_COVER);

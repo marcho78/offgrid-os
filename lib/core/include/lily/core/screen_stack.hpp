@@ -23,6 +23,7 @@ enum class ScreenId : uint8_t {
   Apps,
   Settings,
   KeyboardSettings,
+  AppearanceSettings,
   DisplaySettings,
   BatterySettings,
   StorageSettings,
