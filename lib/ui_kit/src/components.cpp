@@ -73,7 +73,7 @@ void StatusBar::create(lv_obj_t* parent, VoidCallback onTap, void* tapCtx) {
   lv_obj_set_size(root_, layout::kScreenW, layout::kStatusBarH);
   lv_obj_set_pos(root_, 0, 0);
   lv_obj_set_style_bg_color(root_, lv_color_hex(colors::kGround), 0);
-  lv_obj_set_style_bg_opa(root_, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_opa(root_, Theme::hasWallpaperLoaded() ? LV_OPA_70 : LV_OPA_COVER, 0);
   lv_obj_set_style_pad_left(root_, layout::kMargin, 0);
   lv_obj_set_style_pad_right(root_, layout::kMargin, 0);
   lv_obj_set_flex_flow(root_, LV_FLEX_FLOW_ROW);
@@ -180,6 +180,23 @@ void StatusBar::onClicked(lv_event_t* e) {
   if (self != nullptr && self->onTap_ != nullptr) {
     self->onTap_(self->tapCtx_);
   }
+}
+
+void StatusBar::applyTheme(bool wallpaperActive) {
+  if (root_ == nullptr) return;
+  lv_obj_set_style_bg_color(root_, lv_color_hex(colors::kGround), 0);
+  lv_obj_set_style_bg_opa(root_, wallpaperActive ? LV_OPA_70 : LV_OPA_COVER, 0);
+  if (timeLabel_ != nullptr) {
+    lv_obj_set_style_text_color(timeLabel_, lv_color_hex(colors::kTextPrimary), 0);
+  }
+  if (batLabel_ != nullptr) {
+    lv_obj_set_style_text_color(batLabel_, lv_color_hex(colors::kTextPrimary), 0);
+  }
+  // Force next refreshStatusBar() to repaint signal/GPS/battery/pill colors
+  lastSigBars_ = 0xFF;
+  lastGpsState_ = 0xFF;
+  lastBatPct_ = 0xFF;
+  lastPillMode_ = 0xFF;
 }
 
 void StatusBar::setTime(const char* hhmm) {

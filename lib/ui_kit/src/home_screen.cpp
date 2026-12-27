@@ -978,6 +978,98 @@ class DisplaySettingsScreen final : public IScreen {
     }
     timeoutSeg_.create(body, kOpts, 5, initIdx, false, onTimeoutSelect, this, group);
 
+    createSectionHeader(body, "COLOR THEME");
+    static constexpr const char* kThemeLabels[6] = {"Cyan",  "Amber",    "NVG Red",
+                                                    "Green", "Obsidian", "Light"};
+    lv_obj_t* themeWrap = lv_obj_create(body);
+    clearChrome(themeWrap);
+    lv_obj_set_size(themeWrap, 300, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(themeWrap, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_row(themeWrap, 6, 0);
+    lv_obj_set_style_pad_column(themeWrap, 6, 0);
+    const auto curPreset = Theme::config().preset;
+    for (size_t i = 0; i < 6; ++i) {
+      const auto pid = static_cast<core::ThemePresetId>(i);
+      const auto& pInfo = core::themePresetInfo(pid);
+      const bool active = (curPreset == pid);
+      lv_obj_t* btn = lv_button_create(themeWrap);
+      clearChrome(btn);
+      lv_obj_set_size(btn, 96, 28);
+      lv_obj_set_style_radius(btn, 10, 0);
+      lv_obj_set_style_bg_color(btn, lv_color_hex(active ? pInfo.accentColor : colors::kTile), 0);
+      lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
+      lv_obj_set_style_border_color(btn, lv_color_hex(pInfo.accentColor), 0);
+      lv_obj_set_style_border_width(btn, active ? 2 : 1, 0);
+      lv_obj_set_style_outline_color(btn, lv_color_hex(colors::kWhite), LV_STATE_FOCUS_KEY);
+      lv_obj_set_style_outline_width(btn, 2, LV_STATE_FOCUS_KEY);
+      lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_ROW);
+      lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+      lv_obj_set_style_pad_column(btn, 5, 0);
+      lv_obj_set_user_data(btn, reinterpret_cast<void*>(static_cast<uintptr_t>(i)));
+      lv_obj_add_event_cb(btn, onThemePresetClick, LV_EVENT_CLICKED, this);
+
+      lv_obj_t* dot = lv_obj_create(btn);
+      clearChrome(dot);
+      lv_obj_set_size(dot, 8, 8);
+      lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+      lv_obj_set_style_bg_color(dot, lv_color_hex(active ? pInfo.bgColor : pInfo.accentColor), 0);
+      lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+      lv_obj_set_event_bubble(dot, true);
+
+      lv_obj_t* lbl = lv_label_create(btn);
+      lv_label_set_text(lbl, kThemeLabels[i]);
+      lv_obj_set_style_text_font(lbl, Theme::fontLabel10(), 0);
+      const uint32_t txtCol =
+          active ? core::resolveThemePalette(core::themeConfigFromPreset(pid)).onPrimary
+                 : colors::kTextPrimary;
+      lv_obj_set_style_text_color(lbl, lv_color_hex(txtCol), 0);
+      lv_obj_set_event_bubble(lbl, true);
+      lv_group_add_obj(group, btn);
+    }
+
+    createSectionHeader(body, "WALLPAPER");
+    lv_obj_t* wpCard = createGroupedList(body);
+    char wpNames[8][32]{};
+    const size_t wpCount = Theme::listWallpapers(mgr.bsp(), wpNames, 8);
+    const auto& tc = Theme::config();
+    ListRowSpec wpToggle{};
+    wpToggle.title = "Background Wallpaper";
+    wpToggle.subtitle =
+        (wpCount > 0) ? (tc.wallpaperEnabled ? "Active behind screens" : "Tap to enable saved image")
+                      : "Upload any photo in Web Console";
+    wpToggle.rightKind = RowRightKind::Switch;
+    wpToggle.switchState = tc.wallpaperEnabled;
+    wpToggle.showTopDivider = false;
+    wpToggle.onToggle = onWallpaperToggle;
+    wpToggle.ctx = this;
+    addListRow(wpCard, wpToggle, group);
+
+    if (wpCount > 0) {
+      for (size_t i = 0; i < wpCount; ++i) {
+        const bool isSel = (std::strcmp(tc.wallpaperName, wpNames[i]) == 0) ||
+                           (tc.wallpaperName[0] == '\0' && std::strcmp(wpNames[i], "custom") == 0);
+        snprintf(wpSlugs_[i], sizeof(wpSlugs_[i]), "%s", wpNames[i]);
+        wpItems_[i] = WpItem{this, static_cast<uint8_t>(i)};
+        ListRowSpec wr{};
+        wr.title = wpSlugs_[i];
+        wr.value = isSel ? "Active" : "Use";
+        wr.rightKind = RowRightKind::ValueOnly;
+        wr.showTopDivider = true;
+        wr.onClick = onWallpaperSelect;
+        wr.ctx = &wpItems_[i];
+        addListRow(wpCard, wr, group);
+      }
+      lv_obj_t* dimBox = lv_obj_create(wpCard);
+      clearChrome(dimBox);
+      lv_obj_set_size(dimBox, LV_PCT(100), LV_SIZE_CONTENT);
+      lv_obj_set_style_pad_all(dimBox, 10, 0);
+      lv_obj_set_style_border_color(dimBox, lv_color_hex(colors::kRowDivider), 0);
+      lv_obj_set_style_border_width(dimBox, 1, 0);
+      lv_obj_set_style_border_side(dimBox, LV_BORDER_SIDE_TOP, 0);
+      wpDimSlider_.create(dimBox, 0, 85, tc.wallpaperDimPct, colors::kPrimary, true, nullptr,
+                          "Dim", onWallpaperDimChange, this, group);
+    }
+
     createSectionHeader(body, "DISPLAY POWER");
     lv_obj_t* pwrCard = createGroupedList(body);
     ListRowSpec sleepRow{};
@@ -1023,6 +1115,54 @@ class DisplaySettingsScreen final : public IScreen {
     }
   }
 
+  static void onThemePresetClick(lv_event_t* e) {
+    auto* self = static_cast<DisplaySettingsScreen*>(lv_event_get_user_data(e));
+    lv_obj_t* btn = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
+    if (self == nullptr || btn == nullptr || self->mgr_ == nullptr) return;
+    const auto pid = static_cast<core::ThemePresetId>(
+        reinterpret_cast<uintptr_t>(lv_obj_get_user_data(btn)));
+    auto next = core::themeConfigFromPreset(pid);
+    // Preserve user's wallpaper settings when switching color themes
+    const auto& cur = Theme::config();
+    next.wallpaperEnabled = cur.wallpaperEnabled;
+    next.wallpaperDimPct = cur.wallpaperDimPct;
+    next.wallpaperBlurPx = cur.wallpaperBlurPx;
+    next.cardOpacityPct = cur.cardOpacityPct;
+    std::memcpy(next.wallpaperName, cur.wallpaperName, sizeof(next.wallpaperName));
+    Theme::applyConfig(next, true);
+    self->mgr_->requestThemeReload();
+  }
+
+  static void onWallpaperToggle(bool on, void* ctx) {
+    auto* self = static_cast<DisplaySettingsScreen*>(ctx);
+    if (self == nullptr || self->mgr_ == nullptr) return;
+    auto next = Theme::config();
+    next.wallpaperEnabled = on;
+    Theme::applyConfig(next, true);
+    self->mgr_->requestThemeReload();
+  }
+
+  static void onWallpaperSelect(void* ctx) {
+    auto* item = static_cast<WpItem*>(ctx);
+    if (item == nullptr || item->self == nullptr || item->self->mgr_ == nullptr) return;
+    auto* self = item->self;
+    if (item->idx >= 8 || self->wpSlugs_[item->idx][0] == '\0') return;
+    auto next = Theme::config();
+    snprintf(next.wallpaperName, sizeof(next.wallpaperName), "%s", self->wpSlugs_[item->idx]);
+    next.wallpaperEnabled = true;
+    Theme::applyConfig(next, true);
+    self->mgr_->requestThemeReload();
+  }
+
+  static void onWallpaperDimChange(int32_t val, void* ctx) {
+    auto* self = static_cast<DisplaySettingsScreen*>(ctx);
+    if (self == nullptr || self->mgr_ == nullptr) return;
+    auto next = Theme::config();
+    next.wallpaperDimPct = static_cast<uint8_t>(val < 0 ? 0 : (val > 85 ? 85 : val));
+    Theme::applyConfig(next, true);
+    self->mgr_->requestThemeReload();
+  }
+
   static void onSleepNow(void* ctx) {
     auto* self = static_cast<DisplaySettingsScreen*>(ctx);
     if (self != nullptr && self->mgr_ != nullptr) {
@@ -1030,10 +1170,17 @@ class DisplaySettingsScreen final : public IScreen {
     }
   }
 
+  struct WpItem {
+    DisplaySettingsScreen* self = nullptr;
+    uint8_t idx = 0;
+  };
   ScreenManager* mgr_ = nullptr;
   ExpressiveSlider brSlider_{};
   ExpressiveSlider kbSlider_{};
+  ExpressiveSlider wpDimSlider_{};
   SegmentedControl timeoutSeg_{};
+  char wpSlugs_[8][32]{};
+  WpItem wpItems_[8]{};
   bool dirty_ = false;
 };
 

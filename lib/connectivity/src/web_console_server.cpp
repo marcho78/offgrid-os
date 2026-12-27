@@ -32,6 +32,11 @@ namespace {
 
 constexpr const char* kNvsNs = "lilyos";
 constexpr const char* kNvsWebKey = "web_v1";
+constexpr const char* kNvsThemeKey = "theme_v1";
+constexpr const char* kWebWallpaperPath = "/ui/wallpaper.jpg";
+constexpr const char* kLfsTdeckWallpaperPath = "/ui/bg.rgb565";
+constexpr size_t kTdeckWallpaperBytes = 320U * 240U * 2U;  // 153,600 bytes RGB565
+constexpr size_t kMaxWebWallpaperBytes = 240U * 1024U;     // 240 KB JPEG/WebP cap
 
 struct JsonWriter {
   char* buf;
@@ -190,6 +195,7 @@ core::Error WebConsoleServer::init(bsp::Bsp& bsp,
   hooks_ = hooks;
 
   loadConfigFromNvs();
+  loadThemeFromNvs();
   if (wifi_ != nullptr) {
     wifi_->setHostname(config_.hostname);
   }
@@ -221,6 +227,34 @@ void WebConsoleServer::saveConfigToNvs() const {
   if (!prefs.begin(kNvsNs, false)) return;
   prefs.putBytes(kNvsWebKey, &config_, sizeof(config_));
   prefs.end();
+}
+
+void WebConsoleServer::loadThemeFromNvs() {
+  Preferences prefs;
+  if (!prefs.begin(kNvsNs, true)) {
+    themeCfg_ = core::defaultThemeConfig();
+    return;
+  }
+  core::ThemeConfig raw{};
+  if (prefs.isKey(kNvsThemeKey) &&
+      prefs.getBytes(kNvsThemeKey, &raw, sizeof(raw)) == sizeof(raw)) {
+    themeCfg_ = core::sanitizeThemeConfig(raw);
+  } else {
+    themeCfg_ = core::defaultThemeConfig();
+  }
+  prefs.end();
+}
+
+void WebConsoleServer::saveThemeToNvs() const {
+  Preferences prefs;
+  if (!prefs.begin(kNvsNs, false)) return;
+  prefs.putBytes(kNvsThemeKey, &themeCfg_, sizeof(themeCfg_));
+  prefs.end();
+}
+
+void WebConsoleServer::syncThemeFromNvs() {
+  loadThemeFromNvs();
+  ++themeRev_;
 }
 
 void WebConsoleServer::rotateSessionToken() {
@@ -332,6 +366,12 @@ void WebConsoleServer::registerRoutes() {
   server_.on("/api/v1/settings/device", HTTP_POST, [this]() { handleDeviceSettings(); });
   server_.on("/api/v1/settings/audio", HTTP_POST, [this]() { handleAudioSettings(); });
   server_.on("/api/v1/settings/gps", HTTP_POST, [this]() { handleGpsSettings(); });
+  server_.on("/api/v1/theme/config", HTTP_POST, [this]() { handleThemeConfig(); });
+  server_.on("/api/v1/theme/wallpaper", HTTP_GET, [this]() { handleThemeWallpaperGet(); });
+  server_.on(
+      "/api/v1/theme/wallpaper", HTTP_POST, [this]() { handleThemeWallpaperUploadDone(); },
+      [this]() { handleThemeWallpaperUploadData(); });
+  server_.on("/api/v1/theme/wallpapers", HTTP_GET, [this]() { handleThemeWallpapersList(); });
 
   server_.on("/api/v1/connectivity/wifi/scan", HTTP_GET, [this]() { handleWifiScan(); });
   server_.on("/api/v1/connectivity/wifi", HTTP_POST, [this]() { handleWifiAction(); });
@@ -971,7 +1011,7 @@ void WebConsoleServer::handleStatus() {
             "\"stats\":{\"rxConsidered\":%lu,\"relayedFlood\":%lu,\"relayedDirect\":%lu,"
             "\"droppedDup\":%lu,\"droppedLoop\":%lu,\"droppedMaxHops\":%lu,\"droppedDuty\":%lu,"
             "\"droppedQueue\":%lu,\"advertsSent\":%lu,\"remoteLogins\":%lu,\"remoteRequests\":%lu,"
-            "\"dutyPct\":%u}}}",
+            "\"dutyPct\":%u}},\"theme\":{",
             repCfg.enabled ? "true" : "false", mesh_->mtClientRebroadcast() ? "true" : "false",
             repCfg.relayMeshCore ? "true" : "false", repCfg.relayMeshtastic ? "true" : "false",
             static_cast<unsigned>(repCfg.maxFloodHops),
@@ -993,6 +1033,40 @@ void WebConsoleServer::handleStatus() {
             static_cast<unsigned long>(repSt.advertsSent),
             static_cast<unsigned long>(repSt.remoteLogins),
             static_cast<unsigned long>(repSt.remoteRequests), static_cast<unsigned>(repSt.dutyPct));
+
+  char bgHex[8]{}, surfHex[8]{}, accHex[8]{};
+  core::formatHexColor(themeCfg_.bgColor, bgHex);
+  core::formatHexColor(themeCfg_.surfaceColor, surfHex);
+  core::formatHexColor(themeCfg_.accentColor, accHex);
+  const bool hasWebWp = bsp_->storage().littlefsMounted() && LittleFS.exists(kWebWallpaperPath);
+  bool hasDevWp = bsp_->storage().littlefsMounted() && LittleFS.exists(kLfsTdeckWallpaperPath);
+  if (!hasDevWp && core::kHasTouchUi && bsp_->storage().sdMounted() &&
+      themeCfg_.wallpaperName[0] != '\0') {
+    char sdp[64];
+    snprintf(sdp, sizeof(sdp), "/wallpapers/%s.rgb565", themeCfg_.wallpaperName);
+    bsp::SpiGuard guard(bsp_->spi(), 150);
+    if (guard.acquired()) {
+      hasDevWp = SD.exists(sdp);
+    }
+  }
+  j.appendf("\"preset\":%u,\"presetName\":", static_cast<unsigned>(themeCfg_.preset));
+  j.appendQuoted(core::themePresetName(themeCfg_.preset));
+  j.appendf(",\"lightMode\":%s,\"bgColor\":", themeCfg_.lightMode ? "true" : "false");
+  j.appendQuoted(bgHex);
+  j.append(",\"surfaceColor\":");
+  j.appendQuoted(surfHex);
+  j.append(",\"accentColor\":");
+  j.appendQuoted(accHex);
+  j.appendf(",\"wallpaperEnabled\":%s,\"wallpaperDimPct\":%u,\"wallpaperBlurPx\":%u,"
+            "\"cardOpacityPct\":%u,\"hasWebWallpaper\":%s,\"hasDeviceWallpaper\":%s,"
+            "\"revision\":%lu,\"wallpaperName\":",
+            themeCfg_.wallpaperEnabled ? "true" : "false",
+            static_cast<unsigned>(themeCfg_.wallpaperDimPct),
+            static_cast<unsigned>(themeCfg_.wallpaperBlurPx),
+            static_cast<unsigned>(themeCfg_.cardOpacityPct), hasWebWp ? "true" : "false",
+            hasDevWp ? "true" : "false", static_cast<unsigned long>(themeRev_));
+  j.appendQuoted(themeCfg_.wallpaperName);
+  j.append("}}");
 
   sendJson(200, jsonBuf_);
 }
@@ -1496,6 +1570,348 @@ void WebConsoleServer::handleGpsSettings() {
   }
   sendOkJson();
 #endif
+}
+
+// ============================================================================
+// Appearance, Custom Color Themes & Background Wallpapers (T-Deck + Web/Chat)
+// ============================================================================
+
+void WebConsoleServer::handleThemeConfig() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const String body = server_.arg("plain");
+  const char* s = body.c_str();
+  const size_t n = body.length();
+
+  auto next = themeCfg_;
+  bool bv = false;
+  int64_t iv = 0;
+  char strBuf[40]{};
+
+  if (core::web::jsonGetBool(s, n, "reset", bv) && bv) {
+    const bool keepWp = next.wallpaperEnabled;
+    char keepName[core::kWallpaperNameMaxLen]{};
+    std::memcpy(keepName, next.wallpaperName, sizeof(keepName));
+    next = core::defaultThemeConfig();
+    next.wallpaperEnabled = keepWp;
+    std::memcpy(next.wallpaperName, keepName, sizeof(keepName));
+  }
+
+  if (core::web::jsonGetInt(s, n, "preset", iv) && iv >= 0 &&
+      iv <= static_cast<int64_t>(core::ThemePresetId::Custom)) {
+    const auto pid = static_cast<core::ThemePresetId>(iv);
+    if (pid != core::ThemePresetId::Custom) {
+      const auto p = core::themeConfigFromPreset(pid);
+      next.preset = p.preset;
+      next.lightMode = p.lightMode;
+      next.bgColor = p.bgColor;
+      next.surfaceColor = p.surfaceColor;
+      next.accentColor = p.accentColor;
+    } else {
+      next.preset = core::ThemePresetId::Custom;
+    }
+  }
+
+  bool customColorSet = false;
+  if (core::web::jsonGetString(s, n, "bgColor", strBuf, sizeof(strBuf))) {
+    uint32_t rgb = 0;
+    if (core::parseHexColor(strBuf, rgb)) {
+      next.bgColor = rgb;
+      customColorSet = true;
+    }
+  }
+  if (core::web::jsonGetString(s, n, "surfaceColor", strBuf, sizeof(strBuf))) {
+    uint32_t rgb = 0;
+    if (core::parseHexColor(strBuf, rgb)) {
+      next.surfaceColor = rgb;
+      customColorSet = true;
+    }
+  }
+  if (core::web::jsonGetString(s, n, "accentColor", strBuf, sizeof(strBuf))) {
+    uint32_t rgb = 0;
+    if (core::parseHexColor(strBuf, rgb)) {
+      next.accentColor = rgb;
+      customColorSet = true;
+    }
+  }
+  if (core::web::jsonGetBool(s, n, "lightMode", bv)) {
+    next.lightMode = bv;
+    customColorSet = true;
+  }
+  if (customColorSet) {
+    next.preset = core::ThemePresetId::Custom;
+  }
+
+  if (core::web::jsonGetBool(s, n, "wallpaperEnabled", bv)) next.wallpaperEnabled = bv;
+  if (core::web::jsonGetInt(s, n, "wallpaperDimPct", iv)) {
+    next.wallpaperDimPct = static_cast<uint8_t>(iv < 0 ? 0 : (iv > 90 ? 90 : iv));
+  }
+  if (core::web::jsonGetInt(s, n, "wallpaperBlurPx", iv)) {
+    next.wallpaperBlurPx = static_cast<uint8_t>(iv < 0 ? 0 : (iv > 20 ? 20 : iv));
+  }
+  if (core::web::jsonGetInt(s, n, "cardOpacityPct", iv)) {
+    next.cardOpacityPct = static_cast<uint8_t>(iv < 55 ? 55 : (iv > 100 ? 100 : iv));
+  }
+  if (core::web::jsonGetString(s, n, "wallpaperName", strBuf, sizeof(strBuf))) {
+    snprintf(next.wallpaperName, sizeof(next.wallpaperName), "%s", strBuf);
+  }
+
+  if (core::web::jsonGetString(s, n, "deleteWallpaper", strBuf, sizeof(strBuf)) &&
+      strBuf[0] != '\0') {
+    char slug[core::kWallpaperNameMaxLen]{};
+    core::theme_detail::sanitizeWallpaperName(slug, strBuf);
+    if (std::strcmp(slug, "custom") == 0) {
+      if (bsp_->storage().littlefsMounted() && LittleFS.exists(kLfsTdeckWallpaperPath)) {
+        LittleFS.remove(kLfsTdeckWallpaperPath);
+      }
+      if (bsp_->storage().sdMounted()) {
+        bsp::SpiGuard guard(bsp_->spi(), 300);
+        if (guard.acquired() && SD.exists("/wallpapers/custom.rgb565")) {
+          SD.remove("/wallpapers/custom.rgb565");
+        }
+      }
+    } else if (slug[0] != '\0' && bsp_->storage().sdMounted()) {
+      char sdp[64];
+      snprintf(sdp, sizeof(sdp), "/wallpapers/%s.rgb565", slug);
+      bsp::SpiGuard guard(bsp_->spi(), 300);
+      if (guard.acquired() && SD.exists(sdp)) SD.remove(sdp);
+    }
+    if (std::strcmp(next.wallpaperName, slug) == 0) {
+      next.wallpaperName[0] = '\0';
+      next.wallpaperEnabled = false;
+    }
+  }
+
+  if (core::web::jsonGetBool(s, n, "clearWallpaper", bv) && bv) {
+    if (bsp_->storage().littlefsMounted()) {
+      if (LittleFS.exists(kWebWallpaperPath)) LittleFS.remove(kWebWallpaperPath);
+      if (LittleFS.exists(kLfsTdeckWallpaperPath)) LittleFS.remove(kLfsTdeckWallpaperPath);
+    }
+    next.wallpaperEnabled = false;
+    next.wallpaperName[0] = '\0';
+  }
+
+  themeCfg_ = core::sanitizeThemeConfig(next);
+  saveThemeToNvs();
+  ++themeRev_;
+  if (hooks_.onThemeUpdated != nullptr) {
+    hooks_.onThemeUpdated(hooks_.ctx);
+  }
+
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"ok\":true,\"revision\":%lu}", static_cast<unsigned long>(themeRev_));
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleThemeWallpaperGet() {
+  ++reqCount_;
+  if (!bsp_->storage().littlefsMounted() || !LittleFS.exists(kWebWallpaperPath)) {
+    server_.send(404, "text/plain", "No wallpaper");
+    return;
+  }
+  File f = LittleFS.open(kWebWallpaperPath, "r");
+  if (!f || f.isDirectory()) {
+    if (f) f.close();
+    server_.send(404, "text/plain", "No wallpaper");
+    return;
+  }
+  server_.sendHeader("Cache-Control", "public, max-age=300");
+  server_.streamFile(f, "image/jpeg");
+  f.close();
+}
+
+void WebConsoleServer::handleThemeWallpapersList() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  const bool hasWeb = bsp_->storage().littlefsMounted() && LittleFS.exists(kWebWallpaperPath);
+  const bool hasLfsDev =
+      bsp_->storage().littlefsMounted() && LittleFS.exists(kLfsTdeckWallpaperPath);
+  j.appendf("{\"hasWebWallpaper\":%s,\"hasLfsDeviceWallpaper\":%s,\"sdMounted\":%s,\"items\":[",
+            hasWeb ? "true" : "false", hasLfsDev ? "true" : "false",
+            bsp_->storage().sdMounted() ? "true" : "false");
+
+  size_t emitted = 0;
+  bool sawCustom = false;
+  if (core::kHasTouchUi && bsp_->storage().sdMounted()) {
+    bsp::SpiGuard guard(bsp_->spi(), 350);
+    if (guard.acquired() && SD.exists("/wallpapers")) {
+      File dir = SD.open("/wallpapers");
+      if (dir && dir.isDirectory()) {
+        File entry = dir.openNextFile();
+        int lim = 24;
+        while (entry && lim-- > 0) {
+          if (!entry.isDirectory() && entry.size() == kTdeckWallpaperBytes) {
+            const char* rawNm = entry.name();
+            const char* sl = std::strrchr(rawNm, '/');
+            const char* nm = (sl != nullptr) ? (sl + 1) : rawNm;
+            const size_t nlen = std::strlen(nm);
+            if (nlen > 7 && std::strcmp(nm + nlen - 7, ".rgb565") == 0) {
+              char slug[32]{};
+              const size_t copy = (nlen - 7 < 31) ? (nlen - 7) : 31;
+              std::memcpy(slug, nm, copy);
+              slug[copy] = '\0';
+              if (std::strcmp(slug, "custom") == 0) sawCustom = true;
+              j.appendf("%s{\"name\":", emitted++ ? "," : "");
+              j.appendQuoted(slug);
+              j.append(",\"storage\":\"sd\"}");
+            }
+          }
+          entry.close();
+          entry = dir.openNextFile();
+        }
+      }
+      if (dir) dir.close();
+    }
+  }
+  if (hasLfsDev && !sawCustom) {
+    j.appendf("%s{\"name\":\"custom\",\"storage\":\"lfs\"}", emitted++ ? "," : "");
+  }
+  j.append("]}");
+  sendJson(200, jsonBuf_);
+}
+
+void WebConsoleServer::handleThemeWallpaperUploadData() {
+  HTTPUpload& up = server_.upload();
+  if (up.status == UPLOAD_FILE_START) {
+    if (wifi_ != nullptr) wifi_->setPowerSave(false);
+    wpUploadOk_ = false;
+    wpUploadToSd_ = false;
+    wpUploadIsTdeck_ = false;
+    wpUploadBytes_ = 0;
+    wpUploadPath_[0] = '\0';
+    wpUploadSlug_[0] = '\0';
+    wpUploadErr_[0] = '\0';
+
+    if (!isAuthenticated()) {
+      snprintf(wpUploadErr_, sizeof(wpUploadErr_), "PIN required");
+      return;
+    }
+
+    const String kindArg = server_.hasArg("kind") ? server_.arg("kind") : "web";
+    wpUploadIsTdeck_ = (kindArg == "tdeck");
+    if (wpUploadIsTdeck_) {
+      if (!core::kHasTouchUi) {
+        snprintf(wpUploadErr_, sizeof(wpUploadErr_), "Device screen wallpaper is T-Deck Plus only");
+        return;
+      }
+      const String nameArg = server_.hasArg("name") ? server_.arg("name") : "custom";
+      core::theme_detail::sanitizeWallpaperName(wpUploadSlug_, nameArg.c_str());
+      if (wpUploadSlug_[0] == '\0') snprintf(wpUploadSlug_, sizeof(wpUploadSlug_), "custom");
+
+      if (bsp_->storage().sdMounted()) {
+        wpUploadToSd_ = true;
+        snprintf(wpUploadPath_, sizeof(wpUploadPath_), "/wallpapers/%s.rgb565", wpUploadSlug_);
+        bsp::SpiGuard guard(bsp_->spi(), 350);
+        if (guard.acquired()) {
+          if (!SD.exists("/wallpapers")) SD.mkdir("/wallpapers");
+          File f = SD.open(wpUploadPath_, FILE_WRITE);
+          if (f) {
+            f.close();
+            wpUploadOk_ = true;
+          } else {
+            snprintf(wpUploadErr_, sizeof(wpUploadErr_), "Could not create SD wallpaper file");
+          }
+        } else {
+          snprintf(wpUploadErr_, sizeof(wpUploadErr_), "MicroSD busy");
+        }
+      } else if (bsp_->storage().littlefsMounted()) {
+        wpUploadToSd_ = false;
+        snprintf(wpUploadSlug_, sizeof(wpUploadSlug_), "custom");
+        snprintf(wpUploadPath_, sizeof(wpUploadPath_), "%s", kLfsTdeckWallpaperPath);
+        if (!LittleFS.exists("/ui")) LittleFS.mkdir("/ui");
+        File f = LittleFS.open(wpUploadPath_, FILE_WRITE);
+        if (f) {
+          f.close();
+          wpUploadOk_ = true;
+        } else {
+          snprintf(wpUploadErr_, sizeof(wpUploadErr_), "LittleFS write failed");
+        }
+      } else {
+        snprintf(wpUploadErr_, sizeof(wpUploadErr_), "No storage mounted");
+      }
+    } else {
+      // Web Console + /chat responsive background JPEG (stored in LittleFS on both Heltec & T-Deck)
+      if (!bsp_->storage().littlefsMounted()) {
+        snprintf(wpUploadErr_, sizeof(wpUploadErr_), "LittleFS not mounted");
+        return;
+      }
+      wpUploadToSd_ = false;
+      snprintf(wpUploadPath_, sizeof(wpUploadPath_), "%s", kWebWallpaperPath);
+      if (!LittleFS.exists("/ui")) LittleFS.mkdir("/ui");
+      File f = LittleFS.open(wpUploadPath_, FILE_WRITE);
+      if (f) {
+        f.close();
+        wpUploadOk_ = true;
+      } else {
+        snprintf(wpUploadErr_, sizeof(wpUploadErr_), "LittleFS write failed");
+      }
+    }
+  } else if (up.status == UPLOAD_FILE_WRITE) {
+    if (!wpUploadOk_ || up.currentSize == 0) return;
+    const size_t maxBytes = wpUploadIsTdeck_ ? kTdeckWallpaperBytes : kMaxWebWallpaperBytes;
+    if (wpUploadBytes_ + up.currentSize > maxBytes) {
+      wpUploadOk_ = false;
+      snprintf(wpUploadErr_, sizeof(wpUploadErr_),
+               wpUploadIsTdeck_ ? "T-Deck RGB565 must be exactly 153600 bytes"
+                                : "Web wallpaper exceeds 240 KB limit");
+      return;
+    }
+    bool wrote = false;
+    if (wpUploadToSd_) {
+      bsp::SpiGuard guard(bsp_->spi(), 350);
+      if (guard.acquired()) {
+        File f = SD.open(wpUploadPath_, FILE_APPEND);
+        if (f) {
+          wrote = (f.write(up.buf, up.currentSize) == up.currentSize);
+          f.close();
+        }
+      }
+    } else {
+      File f = LittleFS.open(wpUploadPath_, FILE_APPEND);
+      if (f) {
+        wrote = (f.write(up.buf, up.currentSize) == up.currentSize);
+        f.close();
+      }
+    }
+    if (wrote) {
+      wpUploadBytes_ += up.currentSize;
+    } else {
+      wpUploadOk_ = false;
+      snprintf(wpUploadErr_, sizeof(wpUploadErr_), "Storage write error");
+    }
+  } else if (up.status == UPLOAD_FILE_END) {
+    if (wpUploadOk_ && wpUploadIsTdeck_ && wpUploadBytes_ != kTdeckWallpaperBytes) {
+      wpUploadOk_ = false;
+      snprintf(wpUploadErr_, sizeof(wpUploadErr_), "Invalid RGB565 size (%u != 153600)",
+               static_cast<unsigned>(wpUploadBytes_));
+    }
+  }
+}
+
+void WebConsoleServer::handleThemeWallpaperUploadDone() {
+  ++reqCount_;
+  if (!wpUploadOk_) {
+    sendErrJson(422, "UPLOAD_FAILED", wpUploadErr_[0] ? wpUploadErr_ : "Wallpaper upload failed");
+    return;
+  }
+  themeCfg_.wallpaperEnabled = true;
+  if (wpUploadIsTdeck_ && wpUploadSlug_[0] != '\0') {
+    snprintf(themeCfg_.wallpaperName, sizeof(themeCfg_.wallpaperName), "%s", wpUploadSlug_);
+  }
+  themeCfg_ = core::sanitizeThemeConfig(themeCfg_);
+  saveThemeToNvs();
+  ++themeRev_;
+  if (hooks_.onThemeUpdated != nullptr) {
+    hooks_.onThemeUpdated(hooks_.ctx);
+  }
+  JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
+  j.appendf("{\"ok\":true,\"kind\":\"%s\",\"bytes\":%u,\"revision\":%lu,\"name\":",
+            wpUploadIsTdeck_ ? "tdeck" : "web", static_cast<unsigned>(wpUploadBytes_),
+            static_cast<unsigned long>(themeRev_));
+  j.appendQuoted(wpUploadSlug_);
+  j.append("}");
+  sendJson(200, jsonBuf_);
 }
 
 // ============================================================================

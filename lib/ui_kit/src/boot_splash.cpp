@@ -216,8 +216,8 @@ void BootSplash::tick(uint32_t nowMs) {
   // Cycle the Google-inspired bar tint subtly across Cyan -> Mint -> Amber -> Sky
   if (barIndicator_ != nullptr && (nowMs - lastColorStepMs_) >= 620U) {
     lastColorStepMs_ = nowMs;
-    static constexpr uint32_t kBarColors[4] = {
-        colors::kPrimary,  // Signal Cyan
+    const uint32_t kBarColors[4] = {
+        colors::kPrimary,  // Active Theme Accent
         colors::kGpsFix,   // Mesh Mint
         colors::kTx,       // Beacon Amber
         0x4C9EFFU,         // Electric Sky

@@ -30,6 +30,7 @@ class StatusBar {
   void setSignalBars(uint8_t bars0to4);
   void setGpsState(bool enabled, bool hasFix);
   void setLivePill(LivePillMode mode, const char* text);
+  void applyTheme(bool wallpaperActive);
   lv_obj_t* root() const { return root_; }
 
  private:

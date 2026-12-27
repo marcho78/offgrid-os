@@ -64,10 +64,27 @@ core::Error ScreenManager::init(bsp::Bsp& bsp, LvglBridge& bridge) {
   bsp_ = &bsp;
   bridge_ = &bridge;
 
+  Theme::loadFromNvs();
+  Theme::reloadWallpaper(bsp);
+
   screenRoot_ = lv_screen_active();
   lv_obj_add_style(screenRoot_, Theme::screenStyle(), 0);
   lv_obj_set_scrollable(screenRoot_, false);
   lv_obj_set_style_pad_all(screenRoot_, 0, 0);
+
+  // Full-bleed 320x240 wallpaper & configurable dim layer behind StatusBar + content
+  wallpaperImg_ = lv_image_create(screenRoot_);
+  lv_obj_set_size(wallpaperImg_, layout::kScreenW, layout::kScreenH);
+  lv_obj_set_pos(wallpaperImg_, 0, 0);
+  lv_obj_set_clickable(wallpaperImg_, false);
+
+  wallpaperDim_ = lv_obj_create(screenRoot_);
+  clearChrome(wallpaperDim_);
+  lv_obj_set_size(wallpaperDim_, layout::kScreenW, layout::kScreenH);
+  lv_obj_set_pos(wallpaperDim_, 0, 0);
+  lv_obj_set_clickable(wallpaperDim_, false);
+
+  syncWallpaperLayer();
 
   statusBar_.create(screenRoot_, onStatusBarTap, this);
 
@@ -425,10 +442,46 @@ void ScreenManager::persistSettings() {
   }
 }
 
+void ScreenManager::syncWallpaperLayer() {
+  if (wallpaperImg_ == nullptr || wallpaperDim_ == nullptr) return;
+  const auto& cfg = Theme::config();
+  const bool show = cfg.wallpaperEnabled && Theme::hasWallpaperLoaded();
+  if (show) {
+    lv_image_set_src(wallpaperImg_, Theme::wallpaperDsc());
+    lv_obj_set_hidden(wallpaperImg_, false);
+    const lv_opa_t dimOpa =
+        static_cast<lv_opa_t>((static_cast<uint32_t>(cfg.wallpaperDimPct) * 255U) / 100U);
+    lv_obj_set_style_bg_color(wallpaperDim_, lv_color_hex(colors::kGround), 0);
+    lv_obj_set_style_bg_opa(wallpaperDim_, dimOpa, 0);
+    lv_obj_set_hidden(wallpaperDim_, dimOpa == 0);
+  } else {
+    lv_obj_set_hidden(wallpaperImg_, true);
+    lv_obj_set_hidden(wallpaperDim_, true);
+  }
+}
+
+void ScreenManager::applyThemeReload() {
+  if (!pendingThemeReload_ || !initialized_ || bsp_ == nullptr) return;
+  pendingThemeReload_ = false;
+
+  Theme::loadFromNvs();
+  Theme::reloadWallpaper(*bsp_);
+  syncWallpaperLayer();
+  statusBar_.applyTheme(Theme::hasWallpaperLoaded());
+  lv_obj_report_style_change(nullptr);
+  refreshStatusBar();
+
+  // Remount active screen cleanly so all inline colors update immediately
+  const core::ScreenId cur = stack_.current();
+  const uint16_t focusIdx = captureCurrentFocusIndex();
+  mountScreen(cur, focusIdx, true);
+}
+
 void ScreenManager::tick(uint32_t nowMs) {
   if (!initialized_) {
     return;
   }
+  applyThemeReload();
   applyPendingNav();
   toast_.tick();
   if (transientPillMode_ != LivePillMode::Hidden &&

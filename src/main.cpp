@@ -864,6 +864,7 @@ void setup() {
       if (gGps != nullptr) gShell.state().gpsOn = gGps->config().enabled;
       gShell.refreshStatusBar();
     };
+    wh.onThemeUpdated = [](void*) { gShell.requestThemeReload(); };
     wh.onReplayBoot = [](void*) { gBootSplash.start(millis(), 2400U); };
     wh.onGoHome = [](void*) { gShell.goHome(); };
     wh.lvgl = &gBridge;
@@ -1264,6 +1265,11 @@ void loop() {
   gBootSplash.tick(now);
   gBridge.tick(now);
   gShell.tick(now);
+  static uint32_t sLastSyncedThemeRev = 0;
+  if (gWebConsole != nullptr && lily::ui::Theme::revision() != sLastSyncedThemeRev) {
+    sLastSyncedThemeRev = lily::ui::Theme::revision();
+    gWebConsole->syncThemeFromNvs();
+  }
 
   if (gWifi != nullptr) {
     const bool wantWifiPs =

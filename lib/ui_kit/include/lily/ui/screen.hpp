@@ -147,6 +147,7 @@ class ScreenManager : public IInputInterceptor {
   void clearTransientLivePill();
   void refreshStatusBar();
   void persistSettings();
+  void requestThemeReload() { pendingThemeReload_ = true; }
   void setHooks(const ShellHooks& hooks) { hooks_ = hooks; }
   const ShellHooks& hooks() const { return hooks_; }
 
@@ -179,6 +180,8 @@ class ScreenManager : public IInputInterceptor {
   };
 
   void applyPendingNav();
+  void applyThemeReload();
+  void syncWallpaperLayer();
   void mountScreen(core::ScreenId id, uint16_t restoreFocusIndex, bool restoring);
   void unmountActiveScreen();
   uint16_t captureCurrentFocusIndex() const;
@@ -197,6 +200,8 @@ class ScreenManager : public IInputInterceptor {
   size_t factoryCount_ = 0;
 
   lv_obj_t* screenRoot_ = nullptr;
+  lv_obj_t* wallpaperImg_ = nullptr;
+  lv_obj_t* wallpaperDim_ = nullptr;
   lv_obj_t* contentRoot_ = nullptr;
   StatusBar statusBar_{};
   ToastBanner toast_{};
@@ -217,6 +222,7 @@ class ScreenManager : public IInputInterceptor {
 
   PendingNavKind pendingNav_ = PendingNavKind::None;
   core::ScreenId pendingTarget_ = core::ScreenId::Home;
+  bool pendingThemeReload_ = false;
 
   bool initialized_ = false;
 };

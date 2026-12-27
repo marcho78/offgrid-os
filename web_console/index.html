@@ -44,7 +44,21 @@ button,input,select{font-family:inherit;color:inherit}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
 
 /* App Shell */
-.shell{display:flex;min-height:100dvh}
+.bg-wall{position:fixed;inset:0;z-index:0;pointer-events:none;background-position:center;background-size:cover;background-repeat:no-repeat;transform:scale(1.04);display:none}
+.bg-wall-dim{position:fixed;inset:0;z-index:0;pointer-events:none;display:none}
+body.has-wall .bg-wall,body.has-wall .bg-wall-dim{display:block}
+body.has-wall .shell,body.has-wall .main{background:transparent}
+body.has-wall .card,body.has-wall .group,body.has-wall .card-hero,body.has-wall .sidebar,body.has-wall .chat-side,body.has-wall .chat-main,body.has-wall .trace-card{backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+body.has-wall .chat-msgs{background:transparent}
+.shell{position:relative;z-index:1;display:flex;min-height:100dvh}
+.theme-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:9px;padding:12px}
+.theme-swatch{display:flex;flex-direction:column;gap:8px;padding:11px;border-radius:13px;border:1.5px solid var(--border);background:var(--card-2);cursor:pointer;text-align:left;transition:transform .12s,border-color .15s}
+.theme-swatch:hover{transform:translateY(-1px);border-color:var(--border-strong)}
+.theme-swatch.active{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-bg)}
+.theme-dots{display:flex;align-items:center;gap:6px}
+.theme-dot{width:18px;height:18px;border-radius:50%;border:1px solid rgba(148,163,184,.35)}
+.color-pick{width:42px;height:32px;padding:2px;border-radius:9px;border:1px solid var(--border-strong);background:var(--card-2);cursor:pointer}
+.wp-thumb{width:100%;max-height:140px;object-fit:cover;border-radius:11px;border:1px solid var(--border);display:none;margin-top:8px}
 .sidebar{width:256px;flex:0 0 256px;background:var(--bg-elev);border-right:1px solid var(--border);display:flex;flex-direction:column;position:sticky;top:0;height:100dvh;padding:18px 14px 16px}
 .brand{display:flex;align-items:center;gap:11px;padding:4px 8px 16px;border-bottom:1px solid var(--border);margin-bottom:14px}
 .brand svg{width:34px;height:34px;flex:0 0 34px;border-radius:9px}
@@ -370,6 +384,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 </style>
 </head>
 <body>
+<div class="bg-wall" id="bgWall"></div>
+<div class="bg-wall-dim" id="bgWallDim"></div>
 <div class="shell">
   <!-- Desktop Sidebar -->
   <aside class="sidebar" aria-label="Main navigation">
@@ -1224,6 +1240,66 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           <div class="row">
             <div class="row-info"><div class="row-title">MeshCore Ed25519 Public Key</div><div class="row-sub mono" id="idEdHex" style="word-break:break-all">--</div></div>
             <button class="btn btn-sm" onclick="copyText($('idEdHex').textContent)">Copy</button>
+          </div>
+        </div>
+
+        <div class="sec-label">Appearance, Themes &amp; Wallpaper</div>
+        <div class="group">
+          <div class="theme-grid" id="themePresetGrid"></div>
+          <div class="row" style="border-top:1px solid var(--border)">
+            <div class="row-info"><div class="row-title">Custom Colors</div><div class="row-sub">Background · Card Surface · Accent (synced to device, Web Console &amp; /chat)</div></div>
+            <div class="row-ctrl">
+              <input type="color" class="color-pick" id="thBg" value="#0a0e10" title="Background color">
+              <input type="color" class="color-pick" id="thSurf" value="#151b1e" title="Card surface color">
+              <input type="color" class="color-pick" id="thAcc" value="#5ad7f0" title="Accent color">
+              <button class="btn btn-sm btn-primary" onclick="saveCustomColors()">Apply</button>
+              <button class="btn btn-sm" onclick="saveThemePatch({reset:true},'Theme reset to default')">Reset</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Light Text &amp; Surface Mode</div><div class="row-sub">Use dark text for bright daylight backgrounds</div></div>
+            <label class="switch"><input type="checkbox" id="thLight" onchange="saveThemePatch({lightMode:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Background Wallpaper</div><div class="row-sub" id="wpStatusSub">Off · Upload any photo to customize your device &amp; console</div></div>
+            <label class="switch"><input type="checkbox" id="thWpEn" onchange="saveThemePatch({wallpaperEnabled:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row row-col">
+            <div class="row-col-top">
+              <div class="row-info"><div class="row-title">Upload Custom Background Image</div><div class="row-sub" id="wpUploadHint">Auto-scales JPG/PNG/WebP for Web Console + /chat (and 320×240 RGB565 for T-Deck screen)</div></div>
+              <div class="row-ctrl">
+                <input class="input input-sm" id="wpNameIn" maxlength="20" placeholder="Name (optional)" style="width:128px">
+                <button class="btn btn-sm btn-primary" onclick="$('wpFileIn').click()">Choose Photo</button>
+                <button class="btn btn-sm btn-danger" id="wpClearBtn" style="display:none" onclick="clearDeviceWallpaper()">Remove</button>
+              </div>
+            </div>
+            <input type="file" id="wpFileIn" accept="image/*" style="display:none" onchange="handleWallpaperFile(this.files[0]);this.value=''">
+            <img class="wp-thumb" id="wpPreviewImg" alt="Wallpaper preview">
+          </div>
+          <div class="row row-col">
+            <div class="row-col-top">
+              <div class="row-info"><div class="row-title">Wallpaper Dim Overlay</div><div class="row-sub">Darken/tint wallpaper so labels &amp; icons stay sharp</div></div>
+              <span class="range-val num" id="thDimVal">45%</span>
+            </div>
+            <div class="range-wrap"><input type="range" id="thDim" min="0" max="90" value="45" oninput="$('thDimVal').textContent=this.value+'%';previewThemeLocal()" onchange="saveThemePatch({wallpaperDimPct:+this.value})"></div>
+          </div>
+          <div class="row row-col">
+            <div class="row-col-top">
+              <div class="row-info"><div class="row-title">Web Background Blur</div><div class="row-sub">Soften wallpaper behind Web Console &amp; /chat</div></div>
+              <span class="range-val num" id="thBlurVal">0 px</span>
+            </div>
+            <div class="range-wrap"><input type="range" id="thBlur" min="0" max="20" value="0" oninput="$('thBlurVal').textContent=this.value+' px';previewThemeLocal()" onchange="saveThemePatch({wallpaperBlurPx:+this.value})"></div>
+          </div>
+          <div class="row row-col">
+            <div class="row-col-top">
+              <div class="row-info"><div class="row-title">Card Glass Opacity</div><div class="row-sub">How translucent cards appear over wallpaper</div></div>
+              <span class="range-val num" id="thOpaVal">86%</span>
+            </div>
+            <div class="range-wrap"><input type="range" id="thOpa" min="55" max="100" value="86" oninput="$('thOpaVal').textContent=this.value+'%';previewThemeLocal()" onchange="saveThemePatch({cardOpacityPct:+this.value})"></div>
+          </div>
+          <div class="row row-col" id="wpGalleryRow" style="display:none">
+            <div class="row-col-top"><div class="row-info"><div class="row-title">Saved Device Wallpapers</div><div class="row-sub">Switch T-Deck screen wallpapers saved on MicroSD / LittleFS</div></div></div>
+            <div class="chip-row" id="wpGalleryChips"></div>
           </div>
         </div>
 
@@ -2143,14 +2219,217 @@ function copyText(v){
   else toast(v);
 }
 
-// Theme
+// Theme & Appearance Engine (Synced with Device NVS + T-Deck Screen + /chat)
+const THEME_PRESETS=[
+  {id:0,name:'Off Grid Cyan',light:false,bg:'#0a0e10',surf:'#151b1e',acc:'#5ad7f0'},
+  {id:1,name:'Tactical Amber',light:false,bg:'#0e0c08',surf:'#1c1810',acc:'#f5a623'},
+  {id:2,name:'Night Red',light:false,bg:'#0a0506',surf:'#190c0e',acc:'#ff453a'},
+  {id:3,name:'Phosphor Green',light:false,bg:'#060f09',surf:'#102016',acc:'#34d399'},
+  {id:4,name:'Stealth Obsidian',light:false,bg:'#050608',surf:'#13161c',acc:'#e2e8f0'},
+  {id:5,name:'Alpine Light',light:true,bg:'#eef2f7',surf:'#ffffff',acc:'#0284c7'}
+];
+let curTheme=null, lastThemeRev=0;
+function hexToRgb(h){
+  const m=/^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(h||'');
+  return m?[parseInt(m[1],16),parseInt(m[2],16),parseInt(m[3],16)]:[10,14,16];
+}
+function rgbMix(a,b,t){return [Math.round(a[0]+(b[0]-a[0])*t),Math.round(a[1]+(b[1]-a[1])*t),Math.round(a[2]+(b[2]-a[2])*t)];}
+function rgbCss(c,a){return a===undefined?`rgb(${c[0]},${c[1]},${c[2]})`:`rgba(${c[0]},${c[1]},${c[2]},${a.toFixed(2)})`;}
+function rgbLuma(c){return (c[0]*299+c[1]*587+c[2]*114)/1000;}
 function applyTheme(th){
   document.documentElement.setAttribute('data-theme',th);
   localStorage.setItem('og_theme',th);
   $('themeBtn').textContent=th==='dark'?'Light Mode':'Dark Mode';
   document.querySelector('meta[name=theme-color]').content=th==='dark'?'#090D16':'#F2F4F8';
 }
-function toggleTheme(){applyTheme(document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark')}
+function applyDeviceTheme(t){
+  if(!t)return;
+  curTheme=t;
+  const light=!!t.lightMode;
+  applyTheme(light?'light':'dark');
+  const root=document.documentElement.style;
+  const bg=hexToRgb(t.bgColor||(light?'#eef2f7':'#0a0e10'));
+  const surf=hexToRgb(t.surfaceColor||(light?'#ffffff':'#151b1e'));
+  const acc=hexToRgb(t.accentColor||'#5ad7f0');
+  const hasWall=!!(t.wallpaperEnabled&&t.hasWebWallpaper);
+  const cardA=hasWall?Math.max(.55,Math.min(1,(t.cardOpacityPct||86)/100)):1;
+  const elevA=hasWall?Math.max(.68,Math.min(.96,cardA+.06)):1;
+  const card2=light?rgbMix(surf,bg,.35):rgbMix(surf,[255,255,255],.07);
+  const elev=light?surf:rgbMix(bg,surf,.65);
+  const accInk=rgbLuma(acc)>=145?'#041524':'#FFFFFF';
+  root.setProperty('--bg',rgbCss(bg));
+  root.setProperty('--bg-elev',rgbCss(elev,elevA));
+  root.setProperty('--card',rgbCss(surf,cardA));
+  root.setProperty('--card-2',rgbCss(card2,hasWall?Math.min(.92,cardA):1));
+  root.setProperty('--glass',rgbCss(elev,light?.82:.78));
+  root.setProperty('--accent',rgbCss(acc));
+  root.setProperty('--accent-bg',rgbCss(acc,light?.13:.16));
+  root.setProperty('--accent-ink',accInk);
+  document.querySelector('meta[name=theme-color]').content=t.bgColor||'#0a0e10';
+  document.body.classList.toggle('has-wall',hasWall);
+  const bw=$('bgWall'), bd=$('bgWallDim');
+  if(bw&&bd){
+    if(hasWall){
+      const rev=t.revision||1;
+      const wantUrl=`url("/api/v1/theme/wallpaper?v=${rev}")`;
+      if(bw.dataset.rev!==String(rev)){bw.style.backgroundImage=wantUrl;bw.dataset.rev=String(rev);}
+      bw.style.filter=(t.wallpaperBlurPx>0)?`blur(${t.wallpaperBlurPx}px)`:'none';
+      bd.style.background=rgbCss(bg,(t.wallpaperDimPct||45)/100);
+    }else{
+      bw.style.backgroundImage='none';bw.dataset.rev='';
+    }
+  }
+}
+function syncThemeControls(t){
+  if(!t)return;
+  const g=$('themePresetGrid');
+  if(g){
+    g.innerHTML=THEME_PRESETS.map(p=>`
+      <button class="theme-swatch ${t.preset===p.id?'active':''}" onclick="saveThemePatch({preset:${p.id}},'Theme: ${p.name}')">
+        <div class="theme-dots">
+          <span class="theme-dot" style="background:${p.bg}"></span>
+          <span class="theme-dot" style="background:${p.surf}"></span>
+          <span class="theme-dot" style="background:${p.acc}"></span>
+        </div>
+        <div style="font-size:13px;font-weight:600">${esc(p.name)}</div>
+      </button>`).join('');
+  }
+  if(document.activeElement!==$('thBg'))$('thBg').value=t.bgColor||'#0a0e10';
+  if(document.activeElement!==$('thSurf'))$('thSurf').value=t.surfaceColor||'#151b1e';
+  if(document.activeElement!==$('thAcc'))$('thAcc').value=t.accentColor||'#5ad7f0';
+  if($('thLight'))$('thLight').checked=!!t.lightMode;
+  if($('thWpEn'))$('thWpEn').checked=!!t.wallpaperEnabled;
+  if($('thDim')&&document.activeElement!==$('thDim')){$('thDim').value=t.wallpaperDimPct!=null?t.wallpaperDimPct:45;$('thDimVal').textContent=$('thDim').value+'%';}
+  if($('thBlur')&&document.activeElement!==$('thBlur')){$('thBlur').value=t.wallpaperBlurPx||0;$('thBlurVal').textContent=$('thBlur').value+' px';}
+  if($('thOpa')&&document.activeElement!==$('thOpa')){$('thOpa').value=t.cardOpacityPct||86;$('thOpaVal').textContent=$('thOpa').value+'%';}
+  const hasAny=!!(t.hasWebWallpaper||t.hasDeviceWallpaper);
+  if($('wpClearBtn'))$('wpClearBtn').style.display=hasAny?'inline-flex':'none';
+  if($('wpStatusSub')){
+    $('wpStatusSub').textContent=t.wallpaperEnabled
+      ?(hasAny?`Active${t.wallpaperName?' · '+t.wallpaperName:''} · Dim ${t.wallpaperDimPct}%`:'Enabled · upload a photo below')
+      :(hasAny?'Saved on device · toggle On to show':'Off · upload any photo to customize your background');
+  }
+  const img=$('wpPreviewImg');
+  if(img){
+    if(t.hasWebWallpaper){
+      const src=`/api/v1/theme/wallpaper?v=${t.revision||1}`;
+      if(img.dataset.src!==src){img.src=src;img.dataset.src=src;}
+      img.style.display='block';
+    }else{img.style.display='none';img.dataset.src='';}
+  }
+}
+function previewThemeLocal(){
+  if(!curTheme)return;
+  applyDeviceTheme(Object.assign({},curTheme,{
+    wallpaperDimPct:+$('thDim').value,
+    wallpaperBlurPx:+$('thBlur').value,
+    cardOpacityPct:+$('thOpa').value
+  }));
+}
+async function saveThemePatch(patch,msg){
+  try{
+    await api('/api/v1/theme/config',patch);
+    toast(msg||'Appearance updated','ok');
+    await pollStatus();
+    if(activeTab==='settings')loadWallpaperGallery();
+  }catch(e){toast(e.message,'err');}
+}
+async function saveCustomColors(){
+  await saveThemePatch({
+    bgColor:$('thBg').value,
+    surfaceColor:$('thSurf').value,
+    accentColor:$('thAcc').value,
+    lightMode:$('thLight').checked
+  },'Custom theme applied');
+}
+async function clearDeviceWallpaper(){
+  if(!confirm('Remove saved background wallpaper from device?'))return;
+  await saveThemePatch({clearWallpaper:true},'Wallpaper removed');
+}
+async function loadWallpaperGallery(){
+  if(!S||!S.device||!S.device.capabilities||!S.device.capabilities.touchUi)return;
+  try{
+    const g=await api('/api/v1/theme/wallpapers');
+    const items=g.items||[];
+    const row=$('wpGalleryRow'), box=$('wpGalleryChips');
+    if(!row||!box)return;
+    row.style.display=items.length?'flex':'none';
+    const curNm=(curTheme&&curTheme.wallpaperName)||'';
+    box.innerHTML=items.map(it=>{
+      const act=(curNm===it.name)||(curNm===''&&it.name==='custom');
+      return `<span class="tag ${act?'accent':''}" style="display:inline-flex;align-items:center;gap:6px;padding:4px 8px">
+        <span style="cursor:pointer" onclick="saveThemePatch({wallpaperName:'${esc(it.name)}',wallpaperEnabled:true},'Wallpaper: ${esc(it.name)}')">${esc(it.name)} (${it.storage})</span>
+        <span style="cursor:pointer;opacity:.75" title="Delete" onclick="saveThemePatch({deleteWallpaper:'${esc(it.name)}'},'Deleted ${esc(it.name)}')">✕</span>
+      </span>`;
+    }).join('');
+  }catch(_){}
+}
+async function uploadWallpaperBlob(blob,kind,name){
+  const fd=new FormData();
+  fd.append('file',blob,kind==='tdeck'?(name+'.rgb565'):'wallpaper.jpg');
+  const qs=`?kind=${encodeURIComponent(kind)}`+(name?`&name=${encodeURIComponent(name)}`:'');
+  const hdrs={};
+  if(authTok)hdrs['X-OffGrid-Token']=authTok;
+  const r=await fetch('/api/v1/theme/wallpaper'+qs,{method:'POST',headers:hdrs,body:fd,credentials:'same-origin'});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error((j.error&&j.error.message)||('Upload failed HTTP '+r.status));
+  return j;
+}
+async function handleWallpaperFile(file){
+  if(!file)return;
+  const slugRaw=(($('wpNameIn').value||file.name.replace(/\.[^.]+$/,'')||'custom').toLowerCase().replace(/[^a-z0-9_-]+/g,'').slice(0,20))||'custom';
+  toast('Processing wallpaper image...');
+  try{
+    const bmp=await new Promise((res,rej)=>{
+      const img=new Image();
+      img.onload=()=>res(img);
+      img.onerror=()=>rej(new Error('Could not decode image'));
+      img.src=URL.createObjectURL(file);
+    });
+    // 1. Encode responsive Web JPEG (max 1280px, <= 185 KB for LittleFS)
+    const maxDim=1280;
+    const sc=Math.min(1,maxDim/Math.max(bmp.naturalWidth||1,bmp.naturalHeight||1));
+    const ww=Math.max(16,Math.round(bmp.naturalWidth*sc)), wh=Math.max(16,Math.round(bmp.naturalHeight*sc));
+    const wc=document.createElement('canvas');wc.width=ww;wc.height=wh;
+    wc.getContext('2d').drawImage(bmp,0,0,ww,wh);
+    let webBlob=null;
+    for(const q of [0.80,0.68,0.55,0.42]){
+      webBlob=await new Promise(r=>wc.toBlob(r,'image/jpeg',q));
+      if(webBlob&&webBlob.size<=195000)break;
+    }
+    if(!webBlob||webBlob.size>240000)throw new Error('Image too large after compression');
+    await uploadWallpaperBlob(webBlob,'web',slugRaw);
+
+    // 2. On T-Deck Plus, also center-crop 320x240 RGB565 (153,600 bytes) for physical IPS screen!
+    if(S&&S.device&&S.device.capabilities&&S.device.capabilities.touchUi){
+      const tc=document.createElement('canvas');tc.width=320;tc.height=240;
+      const tctx=tc.getContext('2d');
+      const srcR=bmp.naturalWidth/bmp.naturalHeight, dstR=320/240;
+      let sx=0,sy=0,sw=bmp.naturalWidth,sh=bmp.naturalHeight;
+      if(srcR>dstR){sw=sh*dstR;sx=(bmp.naturalWidth-sw)/2;}
+      else{sh=sw/dstR;sy=(bmp.naturalHeight-sh)/2;}
+      tctx.drawImage(bmp,sx,sy,sw,sh,0,0,320,240);
+      const rgba=tctx.getImageData(0,0,320,240).data;
+      const rgb565=new Uint8Array(320*240*2);
+      for(let i=0,o=0;i<rgba.length;i+=4,o+=2){
+        const v=((rgba[i]&0xF8)<<8)|((rgba[i+1]&0xFC)<<3)|(rgba[i+2]>>3);
+        rgb565[o]=v&0xFF;
+        rgb565[o+1]=(v>>8)&0xFF;
+      }
+      await uploadWallpaperBlob(new Blob([rgb565],{type:'application/octet-stream'}),'tdeck',slugRaw);
+    }
+    URL.revokeObjectURL(bmp.src);
+    $('wpNameIn').value='';
+    toast('Wallpaper uploaded & applied!','ok');
+    await pollStatus();
+    await loadWallpaperGallery();
+  }catch(e){toast(e.message,'err');}
+}
+function toggleTheme(){
+  const nextLight=document.documentElement.getAttribute('data-theme')==='dark';
+  applyTheme(nextLight?'light':'dark');
+  saveThemePatch({preset:nextLight?5:0},nextLight?'Alpine Light':'Off Grid Cyan');
+}
 applyTheme(localStorage.getItem('og_theme')||'dark');
 
 // Navigation
@@ -2173,6 +2452,7 @@ function setTab(tab){
   if(tab==='studio')loadLuaApps();
   if(tab==='files'){loadSecNotes(true);if(filesSub==='fs')loadFsDir(fsPath);}
   if(tab==='radio')loadPackets();
+  if(tab==='settings')loadWallpaperGallery();
   if(tab==='network')loadWifiScan();
   if(tab==='settings')loadOtaStatus();
   if(tab==='mirror'){startMirrorLoop(true);}else{stopMirrorLoop();setKbArmed(false);}
@@ -2367,6 +2647,11 @@ function render(s){
   // Radio form (only overwrite when not editing)
   if(!radioDirty)syncRadioFormFromState(r);
   if(s.repeater)syncRepeaterUi(s.repeater);
+  if(s.theme&&s.theme.revision!==lastThemeRev){
+    lastThemeRev=s.theme.revision;
+    applyDeviceTheme(s.theme);
+    syncThemeControls(s.theme);
+  }
 
   // Connectivity Tab
   $('wifiStatusTitle').textContent=c.wifi.connected?`Connected · ${c.wifi.ssid}`:'Wi-Fi Station';

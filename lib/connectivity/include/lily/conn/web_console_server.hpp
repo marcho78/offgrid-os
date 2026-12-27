@@ -27,6 +27,7 @@ class LvglBridge;
 #include "lily/conn/wifi_service.hpp"
 #include "lily/core/crypto_primitives.hpp"
 #include "lily/core/result.hpp"
+#include "lily/core/theme_model.hpp"
 #include "lily/core/web_console_types.hpp"
 #include "lily/mesh/mesh_service.hpp"
 #include "lily/mesh/secure_note_service.hpp"
@@ -38,6 +39,7 @@ struct WebConsoleHooks {
   void (*onRadioProfileSwitched)(uint8_t profileIdx, void* ctx) = nullptr;
   void (*onRadioConfigUpdated)(void* ctx) = nullptr;
   void (*onDeviceSettingsUpdated)(void* ctx) = nullptr;
+  void (*onThemeUpdated)(void* ctx) = nullptr;
   void (*onReplayBoot)(void* ctx) = nullptr;
   void (*onGoHome)(void* ctx) = nullptr;
   void (*onWifiBeforeEnable)(void* ctx) = nullptr;
@@ -98,12 +100,15 @@ class WebConsoleServer {
   bool isOtaActive() const { return otaBegun_; }
   void formatUrl(char* out, size_t outCap) const;
   void formatMdnsUrl(char* out, size_t outCap) const;
+  void syncThemeFromNvs();
   uint32_t requestCount() const { return reqCount_; }
   uint32_t revision() const { return revision_; }
 
  private:
   void loadConfigFromNvs();
   void saveConfigToNvs() const;
+  void loadThemeFromNvs();
+  void saveThemeToNvs() const;
   void rotateSessionToken();
   void startServer();
   void stopServer();
@@ -136,6 +141,11 @@ class WebConsoleServer {
   void handleDeviceSettings();
   void handleAudioSettings();
   void handleGpsSettings();
+  void handleThemeConfig();
+  void handleThemeWallpaperGet();
+  void handleThemeWallpaperUploadData();
+  void handleThemeWallpaperUploadDone();
+  void handleThemeWallpapersList();
   void handleWifiScan();
   void handleWifiAction();
   void handleBleAction();
@@ -211,6 +221,8 @@ class WebConsoleServer {
   WebConsoleHooks hooks_{};
 
   core::web::WebConsoleConfig config_{};
+  core::ThemeConfig themeCfg_ = core::defaultThemeConfig();
+  uint32_t themeRev_ = 1;
   WebServer server_{80};
   bool initialized_ = false;
   bool running_ = false;
@@ -253,6 +265,15 @@ class WebConsoleServer {
   char uploadPath_[160]{};
   char uploadErr_[64]{};
   size_t uploadBytes_ = 0;
+
+  // Streaming upload state for /api/v1/theme/wallpaper
+  bool wpUploadOk_ = false;
+  bool wpUploadToSd_ = false;
+  bool wpUploadIsTdeck_ = false;
+  char wpUploadPath_[64]{};
+  char wpUploadSlug_[32]{};
+  char wpUploadErr_[64]{};
+  size_t wpUploadBytes_ = 0;
 
   // Streaming OTA firmware update state (lives in PSRAM with WebConsoleServer)
   bool otaOk_ = false;
