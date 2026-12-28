@@ -1,0 +1,75 @@
+name: Deploy Site & Web Flasher (offgrid.devsecai.sh)
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-pages:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Assemble static site (_site)
+        run: |
+          rm -rf _site
+          mkdir -p _site/screenshots _site/flasher/firmware
+          cp -r site/* _site/
+          cp -r docs/screenshots/* _site/screenshots/
+          cp -r flasher/* _site/flasher/
+
+      - name: Bundle latest release firmware into Web Flasher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="$(gh release view --repo "${{ github.repository }}" --json tagName -q .tagName || true)"
+          if [[ -n "$TAG" ]]; then
+            echo "Bundling firmware from release ${TAG}..."
+            TMPD="$(mktemp -d)"
+            gh release download "$TAG" --repo "${{ github.repository }}" --pattern "*.bin" --dir "$TMPD"
+            cp "$TMPD/offgrid-os-${TAG}-tdeck-plus-factory.bin" _site/flasher/firmware/offgrid-os-tdeck-plus-factory.bin
+            cp "$TMPD/offgrid-os-${TAG}-tdeck-plus-ota.bin"     _site/flasher/firmware/offgrid-os-tdeck-plus-ota.bin
+            cp "$TMPD/offgrid-os-${TAG}-heltec-v3-factory.bin"  _site/flasher/firmware/offgrid-os-heltec-v3-factory.bin
+            cp "$TMPD/offgrid-os-${TAG}-heltec-v3-ota.bin"      _site/flasher/firmware/offgrid-os-heltec-v3-ota.bin
+            VER="${TAG#v}"
+            python3 - "$VER" <<'PY'
+          import json, sys
+          ver = sys.argv[1]
+          for p in ("_site/flasher/manifest-tdeck-plus.json", "_site/flasher/manifest-heltec-v3.json"):
+              d = json.load(open(p, encoding="utf-8"))
+              d["version"] = ver
+              json.dump(d, open(p, "w", encoding="utf-8"), indent=2)
+          PY
+          else
+            echo "No release found yet; deploying landing page without bundled .bin files."
+          fi
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy-pages:
+    needs: build-pages
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
