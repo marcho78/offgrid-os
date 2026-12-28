@@ -129,15 +129,19 @@
 
   <header class="nav">
     <div class="wrap nav-inner">
-      <a class="brand" href="#top" aria-label="Off-Grid OS Home">
-        <svg width="24" height="24" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-          <rect width="64" height="64" rx="15" fill="#11161b" stroke="#5ad7f0" stroke-opacity="0.45" stroke-width="2.5"/>
-          <path d="M16 40c0-8.8 7.2-16 16-16s16 7.2 16 16" stroke="#5ad7f0" stroke-width="3.8" stroke-linecap="round"/>
-          <path d="M23 40c0-5 4-9 9-9s9 4 9 9" stroke="#30d158" stroke-width="3.8" stroke-linecap="round"/>
-          <circle cx="32" cy="40" r="4" fill="#f5f7f8"/>
-        </svg>
-        <span>Off-Grid OS</span>
-      </a>
+      <div class="nav-brand-group">
+        <a class="brand" href="#top" aria-label="Off-Grid OS Home">
+          <svg width="24" height="24" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <rect width="64" height="64" rx="15" fill="#11161b" stroke="#5ad7f0" stroke-opacity="0.45" stroke-width="2.5"/>
+            <path d="M16 40c0-8.8 7.2-16 16-16s16 7.2 16 16" stroke="#5ad7f0" stroke-width="3.8" stroke-linecap="round"/>
+            <path d="M23 40c0-5 4-9 9-9s9 4 9 9" stroke="#30d158" stroke-width="3.8" stroke-linecap="round"/>
+            <circle cx="32" cy="40" r="4" fill="#f5f7f8"/>
+          </svg>
+          <span>Off-Grid OS</span>
+        </a>
+        <span class="nav-sep" aria-hidden="true">/</span>
+        <a class="home-crumb" href="https://devsecai.sh/" aria-label="Back to devsecai.sh main home page">← devsecai.sh</a>
+      </div>
 
       <nav aria-label="Primary">
         <ul class="nav-links">
@@ -165,6 +169,7 @@
     </div>
     <div class="mobile-nav" id="mobileNav">
       <ul>
+        <li><a class="mobile-home-link" href="https://devsecai.sh/">← Back to devsecai.sh</a></li>
         <li><a href="#hardware">Hardware</a></li>
         <li><a href="#features">Features</a></li>
         <li><a href="#install">Install</a></li>
@@ -177,9 +182,12 @@
     <!-- ==================== HERO ==================== -->
     <section class="hero" id="top">
       <div class="wrap">
-        <div class="eyebrow">
-          <span class="eyebrow-dot" aria-hidden="true"></span>
-          <span>v0.18.0 · Open Source · GPL-3.0</span>
+        <div class="hero-top-row">
+          <a class="mobile-crumb" href="https://devsecai.sh/">← devsecai.sh</a>
+          <div class="eyebrow">
+            <span class="eyebrow-dot" aria-hidden="true"></span>
+            <span>v0.18.0 · Open Source · GPL-3.0</span>
+          </div>
         </div>
 
         <h1>Off-Grid OS</h1>
@@ -513,8 +521,9 @@
 
   <footer class="footer">
     <div class="wrap footer-inner">
-      <div>Off-Grid OS · GNU GPL v3.0 · Built by Devsec AI (<span class="mono">@devsec_ai</span>)</div>
+      <div>Off-Grid OS · GNU GPL v3.0 · Built by <a href="https://devsecai.sh/">Devsec AI</a> (<span class="mono">@devsec_ai</span>)</div>
       <nav class="footer-links" aria-label="Footer">
+        <a href="https://devsecai.sh/">devsecai.sh</a>
         <a href="https://github.com/marcho78/offgrid-os" rel="noopener noreferrer">GitHub</a>
         <a href="https://github.com/marcho78/offgrid-os/releases" rel="noopener noreferrer">Releases</a>
         <a href="./flasher/">Web Flasher</a>

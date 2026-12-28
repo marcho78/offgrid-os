@@ -113,6 +113,14 @@ img { max-width: 100%; display: block; }
   gap: 1rem;
 }
 
+.nav-brand-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
 .brand {
   display: inline-flex;
   align-items: center;
@@ -125,6 +133,60 @@ img { max-width: 100%; display: block; }
   flex-shrink: 0;
 }
 .brand:hover { text-decoration: none; }
+
+.nav-sep {
+  display: none;
+  color: var(--text-3);
+  font-size: 0.875rem;
+  user-select: none;
+}
+
+.home-crumb {
+  display: none;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-2);
+  padding: 0.25rem 0.625rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  white-space: nowrap;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+.home-crumb:hover {
+  color: var(--text);
+  border-color: var(--border-hover);
+  background: var(--surface);
+  text-decoration: none;
+}
+
+.mobile-home-link {
+  color: var(--accent) !important;
+  font-family: var(--font-mono);
+  font-size: 0.9rem !important;
+}
+
+.hero-top-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.625rem;
+  margin-bottom: 1rem;
+}
+
+.mobile-crumb {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-2);
+  padding: 0.28rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.mobile-crumb:hover { color: var(--text); text-decoration: none; }
 
 .nav-links {
   display: none;
@@ -238,7 +300,6 @@ img { max-width: 100%; display: block; }
   font-weight: 600;
   color: var(--accent);
   letter-spacing: 0.02em;
-  margin-bottom: 1rem;
 }
 .eyebrow-dot {
   width: 6px;
@@ -971,6 +1032,9 @@ dialog.lightbox::backdrop {
 }
 
 @media (min-width: 640px) {
+  .nav-sep { display: inline; }
+  .home-crumb { display: inline-flex; }
+  .mobile-crumb { display: none; }
   .seg-bar { border-radius: 999px; padding: 0.3rem; }
   .agent-steps { flex-direction: row; align-items: stretch; }
   .agent-arrow { display: inline-block; }
