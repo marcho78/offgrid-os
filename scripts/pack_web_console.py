@@ -61,11 +61,19 @@ def fmt_c_array(name: str, data: bytes) -> str:
     return "\n".join(lines)
 
 
+def compress_deterministic(raw: bytes) -> bytes:
+    """Deterministic gzip across Python versions/OSes (mtime=0, OS byte=0xFF)."""
+    gz = bytearray(gzip.compress(raw, compresslevel=9, mtime=0))
+    if len(gz) >= 10:
+        gz[9] = 0xFF
+    return bytes(gz)
+
+
 def main() -> None:
     raw = HTML_PATH.read_bytes()
-    gz = gzip.compress(raw, compresslevel=9, mtime=0)
+    gz = compress_deterministic(raw)
     chat_raw = CHAT_HTML_PATH.read_bytes()
-    chat_gz = gzip.compress(chat_raw, compresslevel=9, mtime=0)
+    chat_gz = compress_deterministic(chat_raw)
 
     hpp = """#pragma once
 

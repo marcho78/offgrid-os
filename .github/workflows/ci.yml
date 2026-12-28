@@ -48,6 +48,16 @@ jobs:
               print(f"JS syntax OK: {path}")
           PY
           python3 scripts/pack_web_console.py
+          python3 - <<'PY'
+          import gzip, re
+          src = open("lib/connectivity/src/web_console_assets.c", encoding="utf-8").read()
+          for sym, html in (("kWebConsoleHtmlGz", "web_console/index.html"), ("kWebChatHtmlGz", "web_console/chat.html")):
+              m = re.search(rf"const uint8_t {sym}\[\] = \{{(.*?)\}};", src, re.S)
+              assert m, f"Missing {sym}"
+              gz_bytes = bytes(int(x, 16) for x in re.findall(r"0x[0-9A-Fa-f]{2}", m.group(1)))
+              assert gzip.decompress(gz_bytes) == open(html, "rb").read(), f"{sym} out of sync with {html}"
+              print(f"Decompressed asset match OK: {sym} == {html}")
+          PY
           git diff --exit-code lib/connectivity/src/web_console_assets.c
 
       - name: Cache PlatformIO
