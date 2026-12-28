@@ -2717,7 +2717,7 @@ function render(s){
   }
   if(window._lastShowChatHops!==showHops){
     window._lastShowChatHops=showHops;
-    if(typeof renderChat==='function'&&M)renderChat();
+    if(typeof renderActiveChat==='function'&&M)renderActiveChat();
   }
   $('setKbBri').value=st.kbBrightnessPct;$('setKbBriVal').textContent=st.kbBrightnessPct+'%';
   $('setKbTo').value=String(st.kbTimeoutSec);
@@ -3552,8 +3552,10 @@ function renderActiveChat(){
   const showHops=!(S&&S.settings&&S.settings.showChatHops===false);
   const fmtHops=m=>{
     const h=Number(m.hops||0);
-    let s=h===0?'Direct':(h===1?'1 hop':`${h} hops`);
-    if(h>0&&Array.isArray(m.hopPath)&&m.hopPath.length)s+=` (${m.hopPath.join(' → ')})`;
+    let s=h===0?'0 hops (Direct)':(h===1?'1 hop':`${h} hops`);
+    if(h>0&&Array.isArray(m.hopPath)&&m.hopPath.length){
+      s+=m.protocol===0?` (via ${m.hopPath[0]})`:` (${m.hopPath.join(' → ')})`;
+    }
     return s;
   };
   box.innerHTML=msgs.map(m=>{

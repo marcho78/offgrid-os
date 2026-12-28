@@ -818,8 +818,10 @@ function renderChat(forceScroll=false){
 
     const fmtHops=x=>{
       const h=Number(x.hops||0);
-      let s=h===0?'Direct':(h===1?'1 hop':`${h} hops`);
-      if(h>0&&Array.isArray(x.hopPath)&&x.hopPath.length)s+=` (${x.hopPath.join(' → ')})`;
+      let s=h===0?'0 hops (Direct)':(h===1?'1 hop':`${h} hops`);
+      if(h>0&&Array.isArray(x.hopPath)&&x.hopPath.length){
+        s+=x.protocol===0?` (via ${x.hopPath[0]})`:` (${x.hopPath.join(' → ')})`;
+      }
       return s;
     };
     const meta=[];

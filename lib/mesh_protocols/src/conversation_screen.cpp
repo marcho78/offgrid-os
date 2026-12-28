@@ -544,24 +544,28 @@ class ConversationScreen final : public IScreen {
       char hopBuf[52]{};
       if (showHops) {
         if (m.hops == 0U) {
-          snprintf(hopBuf, sizeof(hopBuf), " · Direct");
+          snprintf(hopBuf, sizeof(hopBuf), " · 0 hops (Direct)");
         } else {
           int w = snprintf(hopBuf, sizeof(hopBuf), " · %u hop%s", static_cast<unsigned>(m.hops),
                            m.hops == 1U ? "" : "s");
-          const MessageRoute* rt =
-              (m.protocol == core::MeshProtocol::MeshCore) ? mesh_.messageRouteBySeq(m.seqId) : nullptr;
-          if (rt != nullptr && rt->hopHashCount > 0U && w > 0 && static_cast<size_t>(w) + 6U < sizeof(hopBuf)) {
-            w += snprintf(hopBuf + w, sizeof(hopBuf) - static_cast<size_t>(w), " (");
-            const uint8_t showN = (rt->hopHashCount > 4U) ? 4U : rt->hopHashCount;
-            for (uint8_t hi = 0; hi < showN; ++hi) {
-              if (static_cast<size_t>(w) + 6U >= sizeof(hopBuf)) break;
-              w += snprintf(hopBuf + w, sizeof(hopBuf) - static_cast<size_t>(w), "%s%02X",
-                            hi > 0U ? ">" : "", static_cast<unsigned>(rt->hopHashes[hi]));
+          const MessageRoute* rt = mesh_.messageRouteBySeq(m.seqId);
+          if (rt != nullptr && rt->hopHashCount > 0U && w > 0 && static_cast<size_t>(w) + 8U < sizeof(hopBuf)) {
+            if (m.protocol == core::MeshProtocol::Meshtastic) {
+              snprintf(hopBuf + w, sizeof(hopBuf) - static_cast<size_t>(w), " (via %02X)",
+                       static_cast<unsigned>(rt->hopHashes[0]));
+            } else {
+              w += snprintf(hopBuf + w, sizeof(hopBuf) - static_cast<size_t>(w), " (");
+              const uint8_t showN = (rt->hopHashCount > 4U) ? 4U : rt->hopHashCount;
+              for (uint8_t hi = 0; hi < showN; ++hi) {
+                if (static_cast<size_t>(w) + 6U >= sizeof(hopBuf)) break;
+                w += snprintf(hopBuf + w, sizeof(hopBuf) - static_cast<size_t>(w), "%s%02X",
+                              hi > 0U ? ">" : "", static_cast<unsigned>(rt->hopHashes[hi]));
+              }
+              if (rt->hopHashCount > showN && static_cast<size_t>(w) + 4U < sizeof(hopBuf)) {
+                w += snprintf(hopBuf + w, sizeof(hopBuf) - static_cast<size_t>(w), "..");
+              }
+              snprintf(hopBuf + w, sizeof(hopBuf) - static_cast<size_t>(w), ")");
             }
-            if (rt->hopHashCount > showN && static_cast<size_t>(w) + 4U < sizeof(hopBuf)) {
-              w += snprintf(hopBuf + w, sizeof(hopBuf) - static_cast<size_t>(w), "..");
-            }
-            snprintf(hopBuf + w, sizeof(hopBuf) - static_cast<size_t>(w), ")");
           }
         }
       }

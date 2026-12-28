@@ -2195,7 +2195,12 @@ void MeshService::handleMeshtasticRx(const radio::RadioPacket& pkt) {
     msg.pkiEncrypted = meshDecScratch_.pkiEncrypted;
     copyStr(msg.senderName, peer->longName);
     copyStr(msg.text, meshDecScratch_.text);
-    appendMessage(msg);
+    MessageRoute mtRoute{};
+    if (hops > 0U && meshDecScratch_.header.relayNode != 0U) {
+      mtRoute.hopHashes[0] = meshDecScratch_.header.relayNode;
+      mtRoute.hopHashCount = 1U;
+    }
+    appendMessage(msg, &mtRoute);
 
     if (isChannel) {
       core::MeshChannel* ch = findChannelMut(msg.channelId);
@@ -2393,7 +2398,12 @@ bool MeshService::handleMeshtasticMqttRx(const core::mqtt::ServiceEnvelopeParsed
     msg.pkiEncrypted = meshDecScratch_.pkiEncrypted;
     copyStr(msg.senderName, peer->longName);
     copyStr(msg.text, meshDecScratch_.text);
-    appendMessage(msg);
+    MessageRoute mtRoute{};
+    if (hops > 0U && meshDecScratch_.header.relayNode != 0U) {
+      mtRoute.hopHashes[0] = meshDecScratch_.header.relayNode;
+      mtRoute.hopHashCount = 1U;
+    }
+    appendMessage(msg, &mtRoute);
 
     if (isChannel) {
       core::MeshChannel* ch = findChannelMut(msg.channelId);
