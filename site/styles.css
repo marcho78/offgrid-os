@@ -522,6 +522,7 @@ img { max-width: 100%; display: block; }
   text-transform: uppercase;
   color: var(--text-3);
 }
+.tile-kicker-green { color: var(--emerald); }
 
 .tile h3 {
   margin: 0.35rem 0 0.5rem;
@@ -617,6 +618,71 @@ img { max-width: 100%; display: block; }
   aspect-ratio: 16 / 10;
   object-fit: contain;
   display: block;
+}
+
+/* Agentic AI Flow Visual inside Bento */
+.agent-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.agent-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.agent-node {
+  flex: 1;
+  min-width: 0;
+  padding: 0.75rem 0.875rem;
+  border-radius: 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.agent-node.active {
+  flex: 1.35;
+  border-color: color-mix(in srgb, var(--emerald) 52%, transparent);
+  background: color-mix(in srgb, var(--emerald) 7%, var(--bg));
+}
+.agent-lbl {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+}
+.agent-node strong {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+}
+.agent-node.active strong { color: var(--emerald); }
+.agent-arrow {
+  display: none;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  align-self: center;
+  flex-shrink: 0;
+}
+.agent-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.agent-tags span {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-2);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
 }
 
 /* Theme Swatch Row Visual */
@@ -906,6 +972,8 @@ dialog.lightbox::backdrop {
 
 @media (min-width: 640px) {
   .seg-bar { border-radius: 999px; padding: 0.3rem; }
+  .agent-steps { flex-direction: row; align-items: stretch; }
+  .agent-arrow { display: inline-block; }
 }
 
 @media (min-width: 768px) {

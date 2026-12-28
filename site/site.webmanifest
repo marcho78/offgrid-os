@@ -1,0 +1,22 @@
+{
+  "name": "Off-Grid OS",
+  "short_name": "Off-Grid OS",
+  "description": "Unified dual-protocol MeshCore + Meshtastic firmware with autonomous Agentic AI Mode for LILYGO T-Deck Plus and Heltec V3.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

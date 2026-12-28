@@ -3,13 +3,122 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Off-Grid OS — MeshCore &amp; Meshtastic for ESP32-S3</title>
-  <meta name="description" content="Off-Grid OS by Devsec AI. MeshCore and Meshtastic in one open-source OS for LILYGO T-Deck Plus and Heltec WiFi LoRa 32 V3.">
-  <meta name="theme-color" content="#000000">
-  <meta property="og:title" content="Off-Grid OS — Both meshes. Zero grid.">
-  <meta property="og:description" content="MeshCore and Meshtastic in one native OS for LILYGO T-Deck Plus and Heltec V3.">
-  <meta property="og:image" content="https://offgrid.devsecai.sh/screenshots/tdeck-screen-showcase.png">
+  <title>Off-Grid OS — MeshCore, Meshtastic &amp; Agentic AI for ESP32-S3</title>
+  <meta name="description" content="Off-Grid OS by Devsec AI: open-source dual-protocol MeshCore and Meshtastic OS with autonomous Agentic AI Mode, dual repeater, /chat PWA, and 30-second Web Flasher for LILYGO T-Deck Plus and Heltec V3.">
+  <meta name="keywords" content="Off-Grid OS, MeshCore, Meshtastic, Agentic AI LoRa, LoRa mesh OS, LILYGO T-Deck Plus firmware, Heltec V3 firmware, ESP32-S3 LoRa repeater, SX1262, off-grid messaging, Devsec AI">
+  <meta name="author" content="Devsec AI (@devsec_ai)">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+  <meta name="application-name" content="Off-Grid OS">
+  <meta name="apple-mobile-web-app-title" content="Off-Grid OS">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <link rel="canonical" href="https://offgrid.devsecai.sh/">
+  <link rel="alternate" type="text/plain" href="https://offgrid.devsecai.sh/llms.txt" title="Off-Grid OS LLM Summary">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+  <link rel="manifest" href="./site.webmanifest">
+
+  <!-- Open Graph (iOS iMessage, Android Messages, WhatsApp, Facebook, TikTok, Discord, LinkedIn) -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Off-Grid OS">
+  <meta property="og:locale" content="en_US">
   <meta property="og:url" content="https://offgrid.devsecai.sh/">
+  <meta property="og:title" content="Off-Grid OS — Both meshes. Zero grid.">
+  <meta property="og:description" content="MeshCore, Meshtastic, and autonomous Agentic AI in one open-source OS for LILYGO T-Deck Plus and Heltec V3. Flash in 30 seconds from your browser.">
+  <meta property="og:image" content="https://offgrid.devsecai.sh/og-card.png">
+  <meta property="og:image:secure_url" content="https://offgrid.devsecai.sh/og-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Off-Grid OS — Both meshes. Zero grid. MeshCore, Meshtastic, and Agentic AI for LILYGO T-Deck Plus and Heltec V3.">
+
+  <!-- X / Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:site" content="@devsec_ai">
+  <meta name="twitter:creator" content="@devsec_ai">
+  <meta name="twitter:url" content="https://offgrid.devsecai.sh/">
+  <meta name="twitter:title" content="Off-Grid OS — Both meshes. Zero grid.">
+  <meta name="twitter:description" content="MeshCore, Meshtastic, and autonomous Agentic AI in one open-source OS for LILYGO T-Deck Plus and Heltec V3.">
+  <meta name="twitter:image" content="https://offgrid.devsecai.sh/og-card.png">
+  <meta name="twitter:image:alt" content="Off-Grid OS native handheld interface and dual-protocol MeshCore + Meshtastic overview.">
+
+  <!-- Structured Data (Search Engines & AI Retrieval) -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://offgrid.devsecai.sh/#website",
+        "url": "https://offgrid.devsecai.sh/",
+        "name": "Off-Grid OS",
+        "description": "Unified open-source dual-protocol MeshCore and Meshtastic operating system with Agentic AI Mode for ESP32-S3 LoRa radios.",
+        "publisher": { "@id": "https://offgrid.devsecai.sh/#organization" }
+      },
+      {
+        "@type": "Organization",
+        "@id": "https://offgrid.devsecai.sh/#organization",
+        "name": "Devsec AI",
+        "url": "https://offgrid.devsecai.sh/",
+        "logo": {
+          "@type": "ImageObject",
+          "url": "https://offgrid.devsecai.sh/icon-512.png",
+          "width": 512,
+          "height": 512
+        },
+        "sameAs": [
+          "https://github.com/marcho78/offgrid-os",
+          "https://x.com/devsec_ai"
+        ]
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://offgrid.devsecai.sh/#software",
+        "name": "Off-Grid OS",
+        "alternateName": ["Off Grid OS", "Off-Grid OS ESP32-S3"],
+        "url": "https://offgrid.devsecai.sh/",
+        "downloadUrl": "https://offgrid.devsecai.sh/flasher/",
+        "installUrl": "https://offgrid.devsecai.sh/flasher/",
+        "softwareVersion": "0.18.0",
+        "applicationCategory": "CommunicationApplication",
+        "applicationSubCategory": "LoRa Mesh Operating System",
+        "operatingSystem": "ESP32-S3 (LILYGO T-Deck Plus, Heltec WiFi LoRa 32 V3)",
+        "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "author": { "@id": "https://offgrid.devsecai.sh/#organization" },
+        "image": "https://offgrid.devsecai.sh/og-card.png",
+        "screenshot": [
+          "https://offgrid.devsecai.sh/screenshots/tdeck-screen-showcase.png",
+          "https://offgrid.devsecai.sh/screenshots/heltec-mobile-showcase.png",
+          "https://offgrid.devsecai.sh/screenshots/web-console-overview.png",
+          "https://offgrid.devsecai.sh/screenshots/web-chat-pwa.png",
+          "https://offgrid.devsecai.sh/screenshots/web-console-traceroute.png",
+          "https://offgrid.devsecai.sh/screenshots/web-appearance-studio.png"
+        ],
+        "description": "Free, open-source (GPL-3.0) dual-protocol LoRa mesh operating system uniting MeshCore (v1.19.0) and Meshtastic (v2.7.26) with built-in autonomous Agentic AI Mode (Grok, OpenAI, or local LAN LLMs with offline fallback), dual-protocol Repeater Mode, 1-click Traceroute, standalone /chat PWA, Appearance Studio, Lua 5.4 apps, offline GPS maps, and dual-slot A/B OTA rollback for LILYGO T-Deck Plus and Heltec WiFi LoRa 32 V3.",
+        "featureList": [
+          "1-tap dual-protocol switching between MeshCore (v1.19.0) and Meshtastic (v2.7.26) plus Raw LoRa",
+          "Autonomous Agentic AI Mode for LoRa DMs, mentions, and channel check-ins via Grok (xAI), OpenAI, or custom local LAN LLMs (Ollama/vLLM) with anti-loop guardrails, offline away-message fallback, and MicroSD JSONL catch-up history",
+          "Protocol-compliant dual-protocol Repeater Mode (OFF by default) with full-path loop detection, SNR backoff, and duty-cycle guardrails",
+          "Embedded mobile-first Web Console (/) and installable standalone /chat PWA with per-message hop counts and repeater paths",
+          "1-click Traceroute & Path Diagnostics for MeshCore and Meshtastic with per-hop SNR and latency",
+          "40+ curated channel catalog and 1-click Meshtastic channel URL import/export",
+          "Appearance Studio with 6 themes, custom hex pickers, and synced photo wallpapers",
+          "Native LVGL 9 handheld OS on LILYGO T-Deck Plus with 376 Noto Emoji, offline GPS maps, sandboxed Lua 5.4 MicroSD apps, and E2EE Secure Notes",
+          "Headless 128x64 OLED + 1-button PRG field controls (2x BLE, 3x MC/MT, 4x Hotspot AP) on Heltec WiFi LoRa 32 V3",
+          "Dual-slot A/B Wi-Fi & MicroSD OTA updates with SHA-256 verification and automatic boot rollback",
+          "30-second Browser WebSerial USB Flasher and 1-command CLI flasher"
+        ]
+      }
+    ]
+  }
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
@@ -78,7 +187,7 @@
         <p class="hero-lead">Both meshes. Zero grid.</p>
 
         <p class="hero-sub">
-          MeshCore and Meshtastic in one native operating system for LILYGO T-Deck Plus and Heltec V3.
+          MeshCore, Meshtastic, and autonomous Agentic AI in one native operating system for LILYGO T-Deck Plus and Heltec V3.
         </p>
 
         <div class="hero-actions">
@@ -225,12 +334,43 @@
             </button>
           </article>
 
-          <!-- Row 3: 3 Sculptural Pillars -->
-          <article class="tile span-4">
+          <!-- Row 3: Agentic AI Mode + Appearance Studio -->
+          <article class="tile span-7">
+            <div>
+              <div class="tile-kicker tile-kicker-green">Agentic AI Mode</div>
+              <h3>An AI agent on your radio.</h3>
+              <p>Autonomously answers LoRa DMs and <span class="mono">@mentions</span> using Grok, OpenAI, or your local LAN LLM — with offline fallback, anti-loop guardrails, and catch-up logs.</p>
+            </div>
+            <div class="agent-flow" aria-hidden="true">
+              <div class="agent-steps">
+                <div class="agent-node">
+                  <span class="agent-lbl">Trigger</span>
+                  <strong>DM · @mention</strong>
+                </div>
+                <span class="agent-arrow">→</span>
+                <div class="agent-node active">
+                  <span class="agent-lbl">Brain</span>
+                  <strong>Grok · OpenAI · Local</strong>
+                </div>
+                <span class="agent-arrow">→</span>
+                <div class="agent-node">
+                  <span class="agent-lbl">Over LoRa</span>
+                  <strong>≤154B · Anti-Loop</strong>
+                </div>
+              </div>
+              <div class="agent-tags">
+                <span>OFF by default</span>
+                <span>Offline Away Fallback</span>
+                <span>Thread Memory + SD Logs</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="tile span-5">
             <div>
               <div class="tile-kicker">Appearance Studio</div>
               <h3>Make it yours.</h3>
-              <p>6 themes, custom hex pickers, and photo wallpapers synced live across T-Deck LCD, Console, and /chat.</p>
+              <p>6 themes, custom hex pickers, and photo wallpapers synced live across T-Deck LCD, Web Console, and /chat.</p>
             </div>
             <div class="swatch-row" aria-hidden="true">
               <span class="swatch" style="background:#5ad7f0"></span>
@@ -242,7 +382,8 @@
             </div>
           </article>
 
-          <article class="tile span-4">
+          <!-- Row 4: Failsafe OTA + Field Toolkit -->
+          <article class="tile span-6">
             <div>
               <div class="tile-kicker">Failsafe Updates</div>
               <h3>A/B OTA + Rollback.</h3>
@@ -255,11 +396,11 @@
             </div>
           </article>
 
-          <article class="tile span-4">
+          <article class="tile span-6">
             <div>
               <div class="tile-kicker">Field Toolkit</div>
-              <h3>Maps, Lua &amp; E2EE.</h3>
-              <p>Offline GPS map tiles, sandboxed Lua 5.4 MicroSD apps, encrypted Secure Notes, and optional AI Agent.</p>
+              <h3>Maps, Lua 5.4 &amp; E2EE.</h3>
+              <p>Offline GPS map tiles, sandboxed Lua 5.4 MicroSD apps, encrypted Secure Notes, and 24 host-tested C++17 suites.</p>
             </div>
             <div class="big-metric">115+<span>tests</span></div>
           </article>
@@ -297,7 +438,8 @@
                 <li><strong>TCP Companion</strong><span>:5000 MC · :4403 MT</span></li>
                 <li><strong>Heltec Controls</strong><span>2×BLE · 3×RF · 4×AP</span></li>
                 <li><strong>MQTT Bridge</strong><span>Optional · OFF default</span></li>
-                <li><strong>AI Away Agent</strong><span>Grok · OpenAI · LAN</span></li>
+                <li><strong>Agentic AI Mode</strong><span>Grok · OpenAI · LAN</span></li>
+                <li><strong>Agent Guardrails</strong><span>Cooldown · Fallback</span></li>
               </ul>
             </div>
 
@@ -378,6 +520,7 @@
         <a href="./flasher/">Web Flasher</a>
         <a href="https://github.com/marcho78/offgrid-os/blob/main/CHANGELOG.md" rel="noopener noreferrer">Changelog</a>
         <a href="https://github.com/marcho78/offgrid-os/blob/main/SECURITY.md" rel="noopener noreferrer">Security</a>
+        <a href="./llms.txt">llms.txt</a>
       </nav>
     </div>
   </footer>
