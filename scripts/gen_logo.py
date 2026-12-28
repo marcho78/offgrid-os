@@ -294,10 +294,8 @@ extern const lv_image_dsc_t offgrid_logo_36;
 """
     pathlib.Path("lib/ui_kit/include/lily/ui/logo.hpp").write_text(hpp, encoding="utf-8")
 
-    # Save visual preview on #0A0E10 OLED background to scratch dir
-    preview_dir = pathlib.Path(
-        "/home/marcho/.gemini/antigravity-cli/brain/c5ef59e1-4a56-4438-a9b9-9cf2f1af2d8d/scratch"
-    )
+    # Save visual preview on #0A0E10 OLED background to local build dir
+    preview_dir = pathlib.Path("build/logo_previews")
     preview_dir.mkdir(parents=True, exist_ok=True)
     write_png(preview_dir / "offgrid_logo_256.png", 256, 256, p256, bg_rgb=(10, 14, 16))
     write_png(preview_dir / "offgrid_logo_60.png", 60, 60, p60, bg_rgb=(10, 14, 16))

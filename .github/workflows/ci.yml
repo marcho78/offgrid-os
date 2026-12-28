@@ -1,0 +1,123 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-tests-and-web-checks:
+    name: Native Unit Tests & Web Console Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Validate Web Console JS syntax & asset sync
+        run: |
+          python3 - <<'PY'
+          import re, subprocess, tempfile
+          for path in ("web_console/index.html", "web_console/chat.html"):
+              text = open(path, encoding="utf-8").read()
+              scripts = re.findall(r"<script[^>]*>(.*?)</script>", text, re.S)
+              for idx, code in enumerate(scripts):
+                  if not code.strip():
+                      continue
+                  with tempfile.NamedTemporaryFile("w", suffix=".js", delete=True) as f:
+                      f.write(code)
+                      f.flush()
+                      res = subprocess.run(["node", "--check", f.name], capture_output=True, text=True)
+                      if res.returncode != 0:
+                          print(f"JS syntax error in {path} script #{idx}:\n{res.stderr}")
+                          raise SystemExit(1)
+              print(f"JS syntax OK: {path}")
+          PY
+          python3 scripts/pack_web_console.py
+          git diff --exit-code lib/connectivity/src/web_console_assets.c
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/.cache
+          key: pio-native-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO Core
+        run: pip install --upgrade platformio
+
+      - name: Run all 24 native unit test suites
+        run: pio test -e native
+
+  build-firmware:
+    name: Build Firmware (${{ matrix.board }})
+    needs: native-tests-and-web-checks
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - env: tdeck_plus
+            board: LILYGO T-Deck Plus
+            slug: tdeck-plus
+          - env: heltec_v3
+            board: Heltec WiFi LoRa 32 V3
+            slug: heltec-v3
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/packages
+            ~/.platformio/platforms
+            ~/.platformio/.cache
+            .pio/libdeps
+          key: pio-esp32s3-${{ matrix.env }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            pio-esp32s3-${{ matrix.env }}-
+            pio-esp32s3-
+
+      - name: Install PlatformIO Core
+        run: pip install --upgrade platformio
+
+      - name: Compile ${{ matrix.board }} (${{ matrix.env }})
+        run: pio run -e ${{ matrix.env }}
+
+      - name: Stage build artifacts
+        run: |
+          mkdir -p dist
+          cp ".pio/build/${{ matrix.env }}/firmware.factory.bin" "dist/offgrid-os-${{ matrix.slug }}-factory.bin"
+          cp ".pio/build/${{ matrix.env }}/firmware.bin"         "dist/offgrid-os-${{ matrix.slug }}-ota.bin"
+          (cd dist && sha256sum *.bin > SHA256SUMS-${{ matrix.slug }}.txt)
+          cat dist/SHA256SUMS-${{ matrix.slug }}.txt
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.slug }}
+          path: dist/*
+          retention-days: 7

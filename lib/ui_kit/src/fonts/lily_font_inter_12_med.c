@@ -1,7 +1,7 @@
 /*******************************************************************************
  * Size: 12 px
  * Bpp: 4
- * Opts: --bpp 4 --size 12 --no-compress --font /home/marcho/.gemini/antigravity-cli/brain/c5ef59e1-4a56-4438-a9b9-9cf2f1af2d8d/scratch/ttf/Inter-Medium-500.ttf -r 0x20-0x7E,0xB0,0xB1,0xB7,0x2013,0x2026,0x2212 --format lvgl --lv-include lvgl.h -o lib/ui_kit/src/fonts/lily_font_inter_12_med.c
+ * Opts: --bpp 4 --size 12 --no-compress --font fonts/ttf/Inter-Medium-500.ttf -r 0x20-0x7E,0xB0,0xB1,0xB7,0x2013,0x2026,0x2212 --format lvgl --lv-include lvgl.h -o lib/ui_kit/src/fonts/lily_font_inter_12_med.c
  ******************************************************************************/
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE

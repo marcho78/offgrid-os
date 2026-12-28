@@ -9,7 +9,7 @@ Verified hardware profile for this project's target device (detected via `esptoo
 - **PSRAM:** 8 MB Embedded OPI PSRAM (`AP_3v3`)
 - **Crystal:** 40 MHz
 - **USB:** Native USB-Serial/JTAG (`303a:1001`)
-- **MAC:** `a4:cb:8f:cf:ed:20`
+- **MAC:** Per-unit factory eFuse MAC (unique per board)
 
 ## Shared Buses
 | Bus | Pins | Connected Devices |

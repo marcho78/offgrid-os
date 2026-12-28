@@ -1,0 +1,17 @@
+{
+  "name": "Off Grid OS (LILYGO T-Deck Plus)",
+  "version": "0.18.0",
+  "home_assistant_domain": "offgrid_os",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        {
+          "path": "firmware/offgrid-os-tdeck-plus-factory.bin",
+          "offset": 0
+        }
+      ]
+    }
+  ]
+}

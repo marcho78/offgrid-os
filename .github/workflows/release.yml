@@ -1,0 +1,99 @@
+name: Release Firmware
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.18.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Verify Native Tests & Web Assets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install PlatformIO Core
+        run: pip install --upgrade platformio
+      - name: Run all native unit tests
+        run: pio test -e native
+
+  build-and-publish:
+    name: Build T-Deck Plus & Heltec V3 Release
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/packages
+            ~/.platformio/platforms
+            ~/.platformio/.cache
+            .pio/libdeps
+          key: pio-release-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            pio-release-
+
+      - name: Install PlatformIO Core
+        run: pip install --upgrade platformio
+
+      - name: Build LILYGO T-Deck Plus (tdeck_plus)
+        run: pio run -e tdeck_plus
+
+      - name: Build Heltec WiFi LoRa 32 V3 (heltec_v3)
+        run: pio run -e heltec_v3
+
+      - name: Package release binaries & SHA-256 checksums
+        id: pkg
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          mkdir -p release_assets
+          cp .pio/build/tdeck_plus/firmware.factory.bin "release_assets/offgrid-os-${TAG}-tdeck-plus-factory.bin"
+          cp .pio/build/tdeck_plus/firmware.bin         "release_assets/offgrid-os-${TAG}-tdeck-plus-ota.bin"
+          cp .pio/build/heltec_v3/firmware.factory.bin  "release_assets/offgrid-os-${TAG}-heltec-v3-factory.bin"
+          cp .pio/build/heltec_v3/firmware.bin          "release_assets/offgrid-os-${TAG}-heltec-v3-ota.bin"
+          (cd release_assets && sha256sum *.bin > SHA256SUMS.txt)
+          cat release_assets/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.pkg.outputs.tag }}
+          name: Off Grid OS ${{ steps.pkg.outputs.tag }}
+          generate_release_notes: true
+          body: |
+            ## Ready-Made Firmware Downloads (${{ steps.pkg.outputs.tag }})
+
+            > **Antenna Safety:** Always attach a tuned LoRa antenna (915 MHz US / 868 MHz EU) before powering on or transmitting.
+
+            ### LILYGO T-Deck Plus (`tdeck_plus`)
+            - **First-Time USB Flash (`0x0`):** `offgrid-os-${{ steps.pkg.outputs.tag }}-tdeck-plus-factory.bin`
+            - **Web Console / MicroSD OTA Update:** `offgrid-os-${{ steps.pkg.outputs.tag }}-tdeck-plus-ota.bin`
+            - CLI quick flash: `./tools/flash.sh --board tdeck_plus --release ${{ steps.pkg.outputs.tag }}`
+
+            ### Heltec WiFi LoRa 32 V3 (`heltec_v3`)
+            - **First-Time USB Flash (`0x0`):** `offgrid-os-${{ steps.pkg.outputs.tag }}-heltec-v3-factory.bin`
+            - **Web Console OTA Update:** `offgrid-os-${{ steps.pkg.outputs.tag }}-heltec-v3-ota.bin`
+            - CLI quick flash: `./tools/flash.sh --board heltec_v3 --release ${{ steps.pkg.outputs.tag }}`
+
+            Verify integrity with `sha256sum -c SHA256SUMS.txt`. Full release history in [CHANGELOG.md](CHANGELOG.md).
+          files: |
+            release_assets/*

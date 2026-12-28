@@ -1,0 +1,17 @@
+{
+  "name": "Off Grid OS (Heltec WiFi LoRa 32 V3)",
+  "version": "0.18.0",
+  "home_assistant_domain": "offgrid_os",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        {
+          "path": "firmware/offgrid-os-heltec-v3-factory.bin",
+          "offset": 0
+        }
+      ]
+    }
+  ]
+}

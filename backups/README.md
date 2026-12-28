@@ -12,7 +12,7 @@ Full 16 MB raw flash image dumped from the LILYGO T-Deck Plus prior to any firmw
 - **Chip:** ESP32-S3 (QFN56) rev v0.2
 - **Flash:** 16 MB QIO, 3.3V (Mfr `0x46`, Dev `0x4018`)
 - **PSRAM:** 8 MB Embedded OPI PSRAM
-- **MAC:** `a4:cb:8f:cf:ed:20`
+- **MAC:** Per-unit factory eFuse MAC (unique per board)
 - **Stock App0 Header:** `arduino-lib-builder` (`esp-idf: v4.4.4`, built Apr 20 2023)
 
 ## Verified Partition Table (`0x8000`)

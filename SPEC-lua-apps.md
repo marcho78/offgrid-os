@@ -258,7 +258,7 @@ inline bool resolveAppDataPath(const char* slug,
   - Adding Wi-Fi HTTP/TCP socket bindings (`lily.net`) to Lua apps (currently omitted to keep Module 8 focused and safe; can be added later if wanted).
   - Adding background/daemon Lua scripts (currently single foreground app only).
 - **Never:**
-  - Touch or delete `/home/marcho/projects/lilyos/backups/tdeck-plus-stock-16mb.bin`.
+  - Touch or delete `backups/tdeck-plus-stock-16mb.bin`.
   - Allow a Lua script to read/write outside its `/apps/<slug>/` jail (except read-only `/memos/` WAV playback via `lily.audio.play_wav`).
   - Expose raw GPIO/SPI/I²C/NVS writes or `GPIO 10` power rail control to Lua.
   - Break existing `/maps/dark/` or `/maps/topo/` SD tiles, Wi-Fi/BLE companion bridges, or `GPIO 0` trackball click.
