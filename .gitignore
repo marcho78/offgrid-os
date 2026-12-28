@@ -3,6 +3,8 @@
 build/
 dist/
 out/
+_site/
+.vercel/
 flasher/firmware/*.bin
 *.o
 *.d
