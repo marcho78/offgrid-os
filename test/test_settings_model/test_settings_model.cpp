@@ -21,6 +21,8 @@ void test_defaults_match_design_spec() {
   TEST_ASSERT_EQUAL_UINT16(500, s.trackballHoldMs);
   TEST_ASSERT_EQUAL_UINT8(60, s.volumePct);
   TEST_ASSERT_EQUAL_STRING("TDK-NODE", s.nodeName);
+  TEST_ASSERT_TRUE(s.showChatHops);
+  TEST_ASSERT_EQUAL_UINT32(44, sizeof(SettingsModel));
 }
 
 void test_sanitize_clamps_out_of_range_values() {

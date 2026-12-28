@@ -24,7 +24,10 @@ struct SettingsModel {
   bool keyClicks = true;
   bool quietHours = false;
   char nodeName[kNodeNameMaxLen] = "TDK-NODE";
+  bool showChatHops = true;  // Fits into existing trailing padding byte (sizeof == 44)
 };
+
+static_assert(sizeof(SettingsModel) == 44, "Keep SettingsModel ABI size fixed for cfg_v1 NVS");
 
 inline SettingsModel defaultSettings() {
   return SettingsModel{};

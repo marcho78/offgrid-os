@@ -250,7 +250,12 @@ class ConversationScreen final : public IScreen {
 
   void onTick(uint32_t nowMs, ScreenManager& mgr) override {
     (void)nowMs;
-    (void)mgr;
+    const bool showHops = mgr.bsp().settings().showChatHops;
+    if (showHops != lastShowHops_) {
+      lastShowHops_ = showHops;
+      refreshHeaderAndMessages(false);
+      return;
+    }
     const uint32_t rev = mesh_.revision();
     if (rev != lastRev_) {
       lastRev_ = rev;
@@ -518,8 +523,10 @@ class ConversationScreen final : public IScreen {
         body, lv_color_hex(m.outgoing ? colors::kOnPrimary : colors::kTextPrimary), 0);
 
     // Metadata line below bubble
-    char meta[56];
+    char meta[112];
     uint32_t metaColor = colors::kTextSecondary;
+    const bool showHops = (mgr_ != nullptr) ? mgr_->bsp().settings().showChatHops : true;
+    lastShowHops_ = showHops;
     if (m.outgoing) {
       if (m.failed) {
         snprintf(meta, sizeof(meta), "TX failed");
@@ -534,20 +541,44 @@ class ConversationScreen final : public IScreen {
         metaColor = colors::kTxFg;
       }
     } else {
+      char hopBuf[52]{};
+      if (showHops) {
+        if (m.hops == 0U) {
+          snprintf(hopBuf, sizeof(hopBuf), " · Direct");
+        } else {
+          int w = snprintf(hopBuf, sizeof(hopBuf), " · %u hop%s", static_cast<unsigned>(m.hops),
+                           m.hops == 1U ? "" : "s");
+          const MessageRoute* rt =
+              (m.protocol == core::MeshProtocol::MeshCore) ? mesh_.messageRouteBySeq(m.seqId) : nullptr;
+          if (rt != nullptr && rt->hopHashCount > 0U && w > 0 && static_cast<size_t>(w) + 6U < sizeof(hopBuf)) {
+            w += snprintf(hopBuf + w, sizeof(hopBuf) - static_cast<size_t>(w), " (");
+            const uint8_t showN = (rt->hopHashCount > 4U) ? 4U : rt->hopHashCount;
+            for (uint8_t hi = 0; hi < showN; ++hi) {
+              if (static_cast<size_t>(w) + 6U >= sizeof(hopBuf)) break;
+              w += snprintf(hopBuf + w, sizeof(hopBuf) - static_cast<size_t>(w), "%s%02X",
+                            hi > 0U ? ">" : "", static_cast<unsigned>(rt->hopHashes[hi]));
+            }
+            if (rt->hopHashCount > showN && static_cast<size_t>(w) + 4U < sizeof(hopBuf)) {
+              w += snprintf(hopBuf + w, sizeof(hopBuf) - static_cast<size_t>(w), "..");
+            }
+            snprintf(hopBuf + w, sizeof(hopBuf) - static_cast<size_t>(w), ")");
+          }
+        }
+      }
       const int rssiInt = static_cast<int>(std::lround(m.rssiDbm));
       if (rssiInt < 0) {
-        snprintf(meta, sizeof(meta), "RSSI −%d dBm · SNR %.1f · %uh%s", -rssiInt,
-                 static_cast<double>(m.snrDb), static_cast<unsigned>(m.hops),
-                 m.pkiEncrypted ? " · PKI" : "");
+        snprintf(meta, sizeof(meta), "RSSI −%d dBm · SNR %.1f%s%s", -rssiInt,
+                 static_cast<double>(m.snrDb), hopBuf, m.pkiEncrypted ? " · PKI" : "");
       } else {
-        snprintf(meta, sizeof(meta), "RSSI %d dBm · SNR %.1f · %uh%s", rssiInt,
-                 static_cast<double>(m.snrDb), static_cast<unsigned>(m.hops),
-                 m.pkiEncrypted ? " · PKI" : "");
+        snprintf(meta, sizeof(meta), "RSSI %d dBm · SNR %.1f%s%s", rssiInt,
+                 static_cast<double>(m.snrDb), hopBuf, m.pkiEncrypted ? " · PKI" : "");
       }
     }
 
     lv_obj_t* metaLbl = lv_label_create(wrap);
     lv_label_set_text(metaLbl, meta);
+    lv_label_set_long_mode(metaLbl, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_max_width(metaLbl, 250, 0);
     lv_obj_set_style_text_font(metaLbl, Theme::fontKeycap9(), 0);
     lv_obj_set_style_text_color(metaLbl, lv_color_hex(metaColor), 0);
     lv_obj_set_style_pad_left(metaLbl, m.outgoing ? 0 : 4, 0);
@@ -572,6 +603,7 @@ class ConversationScreen final : public IScreen {
   uint32_t lastRev_ = 0;
   uint32_t lastThreadSig_ = 0;
   bool hasRenderedOnce_ = false;
+  bool lastShowHops_ = true;
 };
 
 }  // namespace

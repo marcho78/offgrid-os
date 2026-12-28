@@ -644,7 +644,10 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
                     <div class="row-sub num" id="chatSub">Choose a channel or node to begin messaging</div>
                   </div>
                 </div>
-                <span class="tag accent" id="chatProtoTag" style="display:none">MeshCore</span>
+                <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+                  <button class="btn btn-sm" id="chatHopsBtn" title="Show or hide hop count and MeshCore repeater path on incoming messages" onclick="toggleChatHops()">Hops: On</button>
+                  <span class="tag accent" id="chatProtoTag" style="display:none">MeshCore</span>
+                </div>
               </div>
               <div class="chat-msgs" id="chatMsgs">
                 <div class="chat-empty">Select a channel or peer on the left to read and send off-grid LoRa messages.</div>
@@ -1322,6 +1325,10 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           <div class="row">
             <div class="row-info"><div class="row-title">Screen Power</div><div class="row-sub" id="setScreenSub">Turn off LCD while LoRa, Wi-Fi &amp; OS stay live</div></div>
             <button class="btn btn-sm" id="setScreenBtn" onclick="toggleScreenSleep()">Screen Off</button>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Show Hop Info in Chat</div><div class="row-sub">Display Direct / hop count and MeshCore repeater route on incoming messages</div></div>
+            <label class="switch"><input type="checkbox" id="setChatHops" checked onchange="postDevice({showChatHops:this.checked})"><span class="slider"></span></label>
           </div>
         </div>
 
@@ -2702,6 +2709,16 @@ function render(s){
   $('idEdHex').textContent=s.mesh.ed25519PubHex;
   $('setBri').value=st.displayBrightnessPct;$('setBriVal').textContent=st.displayBrightnessPct+'%';
   $('setDispTo').value=String(st.displayTimeoutSec);
+  const showHops=(st.showChatHops!==false);
+  if($('setChatHops'))$('setChatHops').checked=showHops;
+  if($('chatHopsBtn')){
+    $('chatHopsBtn').textContent=showHops?'Hops: On':'Hops: Off';
+    $('chatHopsBtn').className='btn btn-sm'+(showHops?' btn-primary':'');
+  }
+  if(window._lastShowChatHops!==showHops){
+    window._lastShowChatHops=showHops;
+    if(typeof renderChat==='function'&&M)renderChat();
+  }
   $('setKbBri').value=st.kbBrightnessPct;$('setKbBriVal').textContent=st.kbBrightnessPct+'%';
   $('setKbTo').value=String(st.kbTimeoutSec);
   $('setAutoCap').checked=!!st.kbAutoCap;
@@ -2953,6 +2970,10 @@ async function sendMeshAction(kind){
 async function postDevice(patch){
   try{await api('/api/v1/settings/device',patch);toast('Saved','ok');await pollStatus();}
   catch(e){toast(e.message,'err');}
+}
+async function toggleChatHops(){
+  const cur=!(S&&S.settings&&S.settings.showChatHops===false);
+  await postDevice({showChatHops:!cur});
 }
 async function postAudio(patch){
   try{await api('/api/v1/settings/audio',patch);toast(patch.testTone?'Playing tone':'Audio updated','ok');await pollStatus();}
@@ -3528,15 +3549,25 @@ function renderActiveChat(){
     return;
   }
   const atBottom=(box.scrollHeight-box.scrollTop-box.clientHeight)<80;
+  const showHops=!(S&&S.settings&&S.settings.showChatHops===false);
+  const fmtHops=m=>{
+    const h=Number(m.hops||0);
+    let s=h===0?'Direct':(h===1?'1 hop':`${h} hops`);
+    if(h>0&&Array.isArray(m.hopPath)&&m.hopPath.length)s+=` (${m.hopPath.join(' → ')})`;
+    return s;
+  };
   box.innerHTML=msgs.map(m=>{
     const meta=[];
     if(m.ts)meta.push(fmtTs(m.ts));
     if(m.outgoing){
       meta.push(m.failed?'✕ Failed':(m.delivered?'✓ Delivered':'• Sent'));
+    }else if(m.viaMqtt){
+      meta.push('MQTT');
+      if(showHops)meta.push(fmtHops(m));
     }else{
       meta.push(`${m.rssi.toFixed(0)} dBm`);
       meta.push(`SNR ${m.snr.toFixed(1)}`);
-      if(m.hops)meta.push(`${m.hops}h`);
+      if(showHops)meta.push(fmtHops(m));
     }
     if(m.pki)meta.push('🔒');
     return `<div class="msg-row ${m.outgoing?'out':'in'}">

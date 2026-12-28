@@ -709,10 +709,11 @@ core::Error MeshService::removeChannel(uint8_t channelId) {
   return core::Error::NotFound;
 }
 
-void MeshService::appendMessage(const core::MeshMessage& msg) {
+void MeshService::appendMessage(const core::MeshMessage& msg, const MessageRoute* route) {
   core::MeshMessage stored = msg;
   stored.seqId = nextSeqId_++;
   messages_[msgHead_] = stored;
+  msgRoutes_[msgHead_] = (route != nullptr) ? *route : MessageRoute{};
   msgHead_ = (msgHead_ + 1U) % kMaxMessages;
   if (msgCount_ < kMaxMessages) ++msgCount_;
   dirtyMessages_ = true;
@@ -723,6 +724,24 @@ const core::MeshMessage* MeshService::messageAt(size_t chronoIdx) const {
   if (chronoIdx >= msgCount_) return nullptr;
   const size_t start = (msgHead_ + kMaxMessages - msgCount_) % kMaxMessages;
   return &messages_[(start + chronoIdx) % kMaxMessages];
+}
+
+const MessageRoute* MeshService::messageRouteAt(size_t chronoIdx) const {
+  if (chronoIdx >= msgCount_) return nullptr;
+  const size_t start = (msgHead_ + kMaxMessages - msgCount_) % kMaxMessages;
+  return &msgRoutes_[(start + chronoIdx) % kMaxMessages];
+}
+
+const MessageRoute* MeshService::messageRouteBySeq(uint32_t seqId) const {
+  if (seqId == 0U) return nullptr;
+  const size_t start = (msgHead_ + kMaxMessages - msgCount_) % kMaxMessages;
+  for (size_t i = 0; i < msgCount_; ++i) {
+    const size_t idx = (start + i) % kMaxMessages;
+    if (messages_[idx].seqId == seqId) {
+      return &msgRoutes_[idx];
+    }
+  }
+  return nullptr;
 }
 
 uint16_t MeshService::totalUnreadCount() const {
@@ -1759,7 +1778,16 @@ void MeshService::handleMeshCoreRx(const radio::RadioPacket& pkt) {
     msg.outgoing = false;
     copyStr(msg.senderName, mcDecScratch_.senderName);
     copyStr(msg.text, mcDecScratch_.text);
-    appendMessage(msg);
+    MessageRoute mcRoute{};
+    if (fv.path != nullptr && fv.hopCount > 0U && fv.pathHashSize > 0U) {
+      const size_t cnt = (fv.hopCount < 8U) ? fv.hopCount : 8U;
+      for (size_t i = 0; i < cnt; ++i) {
+        const size_t off = i * fv.pathHashSize;
+        if (off >= fv.pathByteLen) break;
+        mcRoute.hopHashes[mcRoute.hopHashCount++] = fv.path[off];
+      }
+    }
+    appendMessage(msg, &mcRoute);
 
     core::MeshChannel* ch = findChannelMut(msg.channelId);
     if (ch != nullptr) {
@@ -1812,7 +1840,16 @@ void MeshService::handleMeshCoreRx(const radio::RadioPacket& pkt) {
     msg.pkiEncrypted = true;
     copyStr(msg.senderName, peer->longName);
     copyStr(msg.text, mcDecScratch_.text);
-    appendMessage(msg);
+    MessageRoute mcRoute{};
+    if (fv.path != nullptr && fv.hopCount > 0U && fv.pathHashSize > 0U) {
+      const size_t cnt = (fv.hopCount < 8U) ? fv.hopCount : 8U;
+      for (size_t i = 0; i < cnt; ++i) {
+        const size_t off = i * fv.pathHashSize;
+        if (off >= fv.pathByteLen) break;
+        mcRoute.hopHashes[mcRoute.hopHashCount++] = fv.path[off];
+      }
+    }
+    appendMessage(msg, &mcRoute);
 
     if (!radio_->metrics().listenOnly && mcDecScratch_.expectedAckHash != 0) {
       pendingMcAck_.active = true;
@@ -2925,6 +2962,7 @@ void MeshService::loadMessagesFromFs() {
       core::MeshMessage m{};
       if (f.read(reinterpret_cast<uint8_t*>(&m), sizeof(m)) == sizeof(m)) {
         messages_[msgHead_] = m;
+        msgRoutes_[msgHead_] = MessageRoute{};
         msgHead_ = (msgHead_ + 1U) % kMaxMessages;
         ++msgCount_;
         if (m.seqId >= nextSeqId_) nextSeqId_ = m.seqId + 1U;

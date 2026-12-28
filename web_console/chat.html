@@ -293,6 +293,9 @@ body.has-wall .side,body.has-wall .chat-top,body.has-wall .compose{backdrop-filt
         </div>
       </div>
       <div class="icon-bar">
+        <button class="ibtn active" id="hopsBtn" title="Show/Hide Message Hops &amp; Route" onclick="toggleShowHops()" aria-label="Hop Info">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="5" cy="18" r="2.5"/><circle cx="12" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M6.8 16L10.4 8.2M13.6 8.2L17.2 16"/></svg>
+        </button>
         <button class="ibtn" id="infoBtn" style="display:none" title="Conversation Info" onclick="openInfoSheet()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
         </button>
@@ -420,7 +423,7 @@ body.has-wall .side,body.has-wall .chat-top,body.has-wall .compose{backdrop-filt
 const $=id=>document.getElementById(id);
 let S=null, M=null, meshRev=0, curFilter='chats', sel=null, pendingMsgs=[];
 let jProto=1, jHashtag=true, pinBuf='', authTok=sessionStorage.getItem('og_tok')||'';
-let soundOn=(localStorage.getItem('og_chat_snd')!=='0'), lastMaxSeq=0;
+let soundOn=(localStorage.getItem('og_chat_snd')!=='0'), lastMaxSeq=0, showChatHops=true;
 
 const AV_COLORS=['#0284C7','#059669','#D97706','#E11D48','#0D9488','#2563EB','#16A34A','#CA8A04','#DB2777','#0891B2'];
 function avColor(str){let h=0;for(let i=0;i<str.length;i++)h=((h<<5)-h+str.charCodeAt(i))|0;return AV_COLORS[Math.abs(h)%AV_COLORS.length];}
@@ -516,6 +519,16 @@ function toggleSound(){
   toast(soundOn?'Alerts & chime enabled':'Alerts muted','ok');
 }
 $('soundBtn').classList.toggle('active',soundOn);
+async function toggleShowHops(){
+  const next=!showChatHops;
+  showChatHops=next;
+  if($('hopsBtn'))$('hopsBtn').classList.toggle('active',showChatHops);
+  if(M)renderChat(false);
+  try{
+    await api('/api/v1/settings/device',{showChatHops:next});
+    toast(next?'Message hop & route info ON':'Message hop & route info OFF','ok');
+  }catch(e){toast(e.message,'err');}
+}
 
 function fmtTime(sec){
   if(!sec)return '';
@@ -610,6 +623,12 @@ function renderStatus(){
   $('rfDot').className='dot '+(r.enabled?(r.listenOnly?'warn':''):'err');
   $('rfText').textContent=`${(r.freqKhz/1000).toFixed(3)} MHz · SF${r.sf} · ${r.enabled?(r.listenOnly?'Listen-Only':r.instantRssiDbm.toFixed(0)+' dBm'):'Radio Off'}`;
   $('batText').textContent=d.battery.pct+'%'+(d.battery.charging?' ⚡':'');
+  if(S.settings&&typeof S.settings.showChatHops==='boolean'){
+    const changed=(showChatHops!==S.settings.showChatHops);
+    showChatHops=S.settings.showChatHops;
+    if($('hopsBtn'))$('hopsBtn').classList.toggle('active',showChatHops);
+    if(changed&&M)renderChat(false);
+  }
   if(S.theme&&S.theme.revision!==lastThemeRev){
     lastThemeRev=S.theme.revision;
     applyDeviceTheme(S.theme);
@@ -797,20 +816,27 @@ function renderChat(forceScroll=false){
     const isLastInGroup=(k!==nextKey);
     prevKey=k;
 
+    const fmtHops=x=>{
+      const h=Number(x.hops||0);
+      let s=h===0?'Direct':(h===1?'1 hop':`${h} hops`);
+      if(h>0&&Array.isArray(x.hopPath)&&x.hopPath.length)s+=` (${x.hopPath.join(' → ')})`;
+      return s;
+    };
     const meta=[];
     if(m.ts)meta.push(fmtTime(m.ts));
     if(m.pending)meta.push('Sending…');
     else if(m.outgoing)meta.push(m.failed?'✕ Failed':(m.delivered?'✓✓ Delivered':'✓ Sent'));
-    else if(m.viaMqtt){meta.push('MQTT');if(m.hops)meta.push(`${m.hops}h`);}
-    else{meta.push(`${m.rssi.toFixed(0)} dBm`);meta.push(`SNR ${m.snr.toFixed(1)}`);if(m.hops)meta.push(`${m.hops}h`);}
+    else if(m.viaMqtt){meta.push('MQTT');if(showChatHops)meta.push(fmtHops(m));}
+    else{meta.push(`${m.rssi.toFixed(0)} dBm`);meta.push(`SNR ${m.snr.toFixed(1)}`);if(showChatHops)meta.push(fmtHops(m));}
     if(m.pki)meta.push('🔒');
 
+    const showMeta=isLastInGroup||(!m.outgoing&&showChatHops);
     const senderHtml=(!m.outgoing&&sel.isChannel&&!cont)
       ?`<div class="msender" onclick="dmSenderByName('${esc(m.sender||'').replace(/'/g,"\\'")}',${m.protocol})">${esc(m.sender||'Unknown')}</div>`:'';
     html+=`<div class="mrow ${m.outgoing?'out':'in'} ${cont?'cont':''} ${m.pending?'pending':''}">
       ${senderHtml}
       <div class="mbub">${linkifyMsg(m.text)}</div>
-      ${isLastInGroup?`<div class="mmeta num">${esc(meta.join(' · '))}</div>`:''}
+      ${showMeta?`<div class="mmeta num">${esc(meta.join(' · '))}</div>`:''}
     </div>`;
   });
   feed.innerHTML=html;

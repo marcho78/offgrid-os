@@ -1286,6 +1286,24 @@ class DisplaySettingsScreen final : public IScreen {
     }
     timeoutSeg_.create(body, kOpts, 5, initIdx, false, onTimeoutSelect, this, group);
 
+    createSectionHeader(body, "CHAT DISPLAY");
+    lv_obj_t* chatCard = createGroupedList(body);
+    ListRowSpec hopsRow{};
+    hopsRow.title = "Show Hop Info in Chat";
+    hopsRow.subtitle = "Direct, hop count & repeater route";
+    hopsRow.rightKind = RowRightKind::Switch;
+    hopsRow.switchState = mgr.bsp().settings().showChatHops;
+    hopsRow.showTopDivider = false;
+    hopsRow.onToggle = [](bool on, void* ctx) {
+      auto* self = static_cast<DisplaySettingsScreen*>(ctx);
+      if (self != nullptr && self->mgr_ != nullptr) {
+        self->mgr_->bsp().settings().showChatHops = on;
+        self->mgr_->persistSettings();
+      }
+    };
+    hopsRow.ctx = this;
+    addListRow(chatCard, hopsRow, group);
+
     createSectionHeader(body, "DISPLAY POWER");
     lv_obj_t* pwrCard = createGroupedList(body);
     ListRowSpec sleepRow{};

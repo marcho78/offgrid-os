@@ -82,6 +82,12 @@ struct TraceResult {
   char error[64]{};
 };
 
+// Lightweight parallel route sidecar for MeshCore repeater hop IDs (keeps MeshMessage ABI intact)
+struct MessageRoute {
+  uint8_t hopHashCount = 0;
+  uint8_t hopHashes[8]{};
+};
+
 class MeshService {
  public:
 #if defined(LILYOS_COMPACT_RAM)
@@ -198,6 +204,8 @@ class MeshService {
 
   size_t messageCount() const { return msgCount_; }
   const core::MeshMessage* messageAt(size_t chronoIdx) const;
+  const MessageRoute* messageRouteAt(size_t chronoIdx) const;
+  const MessageRoute* messageRouteBySeq(uint32_t seqId) const;
 
   size_t heardHintCount() const { return hintCount_; }
   const core::HeardChannelHint* heardHintAt(size_t idx) const {
@@ -341,7 +349,7 @@ class MeshService {
   core::MeshPeer* upsertPeer(core::MeshProtocol proto, uint32_t nodeId);
   core::MeshChannel* findChannelMut(uint8_t id);
   uint8_t allocateChannelId() const;
-  void appendMessage(const core::MeshMessage& msg);
+  void appendMessage(const core::MeshMessage& msg, const MessageRoute* route = nullptr);
   uint32_t nextPacketId();
   uint32_t currentEpochSec() const;
 
@@ -356,6 +364,7 @@ class MeshService {
   size_t peerCount_ = 0;
 
   core::MeshMessage messages_[kMaxMessages]{};
+  MessageRoute msgRoutes_[kMaxMessages]{};
   size_t msgHead_ = 0;
   size_t msgCount_ = 0;
   uint32_t nextSeqId_ = 1;

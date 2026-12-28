@@ -960,14 +960,14 @@ void WebConsoleServer::handleStatus() {
   j.appendf("\"displayBrightnessPct\":%u,\"displayTimeoutSec\":%u,\"kbBrightnessPct\":%u,"
             "\"kbTimeoutSec\":%u,\"kbAutoCap\":%s,\"kbDoubleSpacePeriod\":%s,"
             "\"trackballSpeed\":%u,\"trackballAccel\":%s,\"trackballHoldMs\":%u,"
-            "\"volumePct\":%u,\"keyClicks\":%s,\"quietHours\":%s,\"nodeName\":",
+            "\"volumePct\":%u,\"keyClicks\":%s,\"quietHours\":%s,\"showChatHops\":%s,\"nodeName\":",
             static_cast<unsigned>(st.displayBrightnessPct),
             static_cast<unsigned>(st.displayTimeoutSec), static_cast<unsigned>(st.kbBrightnessPct),
             static_cast<unsigned>(st.kbTimeoutSec), st.kbAutoCap ? "true" : "false",
             st.kbDoubleSpacePeriod ? "true" : "false", static_cast<unsigned>(st.trackballSpeed),
             st.trackballAccel ? "true" : "false", static_cast<unsigned>(st.trackballHoldMs),
             static_cast<unsigned>(st.volumePct), st.keyClicks ? "true" : "false",
-            st.quietHours ? "true" : "false");
+            st.quietHours ? "true" : "false", st.showChatHops ? "true" : "false");
   j.appendQuoted(st.nodeName);
   j.append("},\"secNotes\":{");
   if (hooks_.secNotes != nullptr) {
@@ -1393,6 +1393,7 @@ void WebConsoleServer::handleDeviceSettings() {
   if (core::web::jsonGetInt(s, n, "trackballHoldMs", iv)) {
     cfg.trackballHoldMs = static_cast<uint16_t>(iv < 250 ? 250 : (iv > 1500 ? 1500 : iv));
   }
+  if (core::web::jsonGetBool(s, n, "showChatHops", bv)) cfg.showChatHops = bv;
 
   cfg = core::sanitizeSettings(cfg);
   bsp_->settings() = cfg;
@@ -2512,6 +2513,14 @@ void WebConsoleServer::handleMeshState() {
     j.appendQuoted(m->senderName);
     j.append(",\"text\":");
     j.appendQuoted(m->text);
+    const auto* rt = mesh_->messageRouteAt(i);
+    if (rt != nullptr && rt->hopHashCount > 0U) {
+      j.append(",\"hopPath\":[");
+      for (uint8_t hi = 0; hi < rt->hopHashCount; ++hi) {
+        j.appendf("%s\"0x%02X\"", (hi > 0U) ? "," : "", static_cast<unsigned>(rt->hopHashes[hi]));
+      }
+      j.append("]");
+    }
     j.append("}");
   }
   j.append("]}");
@@ -4185,14 +4194,16 @@ void WebConsoleServer::handleBackupExport() {
   j.appendf(",\"displayBrightnessPct\":%u,\"displayTimeoutSec\":%u,"
             "\"kbBrightnessPct\":%u,\"kbTimeoutSec\":%u,\"kbAutoCap\":%s,"
             "\"kbDoubleSpacePeriod\":%s,\"trackballSpeed\":%u,\"trackballAccel\":%s,"
-            "\"trackballHoldMs\":%u,\"volumePct\":%u,\"keyClicks\":%s,\"quietHours\":%s},",
+            "\"trackballHoldMs\":%u,\"volumePct\":%u,\"keyClicks\":%s,\"quietHours\":%s,"
+            "\"showChatHops\":%s},",
             static_cast<unsigned>(st.displayBrightnessPct),
             static_cast<unsigned>(st.displayTimeoutSec),
             static_cast<unsigned>(st.kbBrightnessPct), static_cast<unsigned>(st.kbTimeoutSec),
             st.kbAutoCap ? "true" : "false", st.kbDoubleSpacePeriod ? "true" : "false",
             static_cast<unsigned>(st.trackballSpeed), st.trackballAccel ? "true" : "false",
             static_cast<unsigned>(st.trackballHoldMs), static_cast<unsigned>(st.volumePct),
-            st.keyClicks ? "true" : "false", st.quietHours ? "true" : "false");
+            st.keyClicks ? "true" : "false", st.quietHours ? "true" : "false",
+            st.showChatHops ? "true" : "false");
 
   j.appendf("\"radioActiveProfile\":%u,\"radioEnabled\":%s,\"radioListenOnly\":%s,",
             static_cast<unsigned>(rcActive.profile),
@@ -4302,6 +4313,7 @@ void WebConsoleServer::handleBackupRestore() {
       st.volumePct = static_cast<uint8_t>(iv);
     if (core::web::jsonGetBool(sub, subLen, "keyClicks", bv)) st.keyClicks = bv;
     if (core::web::jsonGetBool(sub, subLen, "quietHours", bv)) st.quietHours = bv;
+    if (core::web::jsonGetBool(sub, subLen, "showChatHops", bv)) st.showChatHops = bv;
     st = core::sanitizeSettings(st);
     bsp_->settings() = st;
     bsp_->settingsStore().save(st);
