@@ -30,6 +30,25 @@ Both boards are built from this single unified codebase under **one shared versi
 
 ---
 
+## Screenshots
+
+### LILYGO T-Deck Plus — Native LVGL 9 Handheld OS (Lossless 320×240)
+![LILYGO T-Deck Plus Native UI Showcase](docs/screenshots/tdeck-screen-showcase.png)
+
+### Heltec WiFi LoRa 32 V3 — Adaptive Mobile Web Console & `/chat` PWA
+![Heltec V3 Adaptive Mobile Showcase](docs/screenshots/heltec-mobile-showcase.png)
+
+### Desktop Web Console, Standalone `/chat`, Traceroute & Appearance Studio
+| Web Console Overview | Standalone `/chat` PWA (Hop & Route Info) |
+|---|---|
+| ![Web Console Overview](docs/screenshots/web-console-overview.png) | ![Standalone Chat PWA](docs/screenshots/web-chat-pwa.png) |
+
+| 1-Click Traceroute & Path Diagnostics | Appearance Studio (Themes & Wallpapers) |
+|---|---|
+| ![Traceroute and Path Diagnostics](docs/screenshots/web-console-traceroute.png) | ![Appearance Studio](docs/screenshots/web-appearance-studio.png) |
+
+---
+
 ## Quick Install (No Compiler Required)
 
 > **Antenna Safety Warning:** Always attach a tuned LoRa antenna (e.g., 915 MHz US / 868 MHz EU) **before** powering on or transmitting on either board.

@@ -2,6 +2,8 @@
 
 Complete setup, controls, flashing, and hardware reference for running **Off Grid OS** on the **LILYGO T-Deck Plus** (`[env:tdeck_plus]`).
 
+![LILYGO T-Deck Plus Native UI Showcase](../../docs/screenshots/tdeck-screen-showcase.png)
+
 ---
 
 ## Hardware Profile

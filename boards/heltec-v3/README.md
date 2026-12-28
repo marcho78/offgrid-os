@@ -2,6 +2,8 @@
 
 Complete setup, button controls, pinout, and flashing reference for running **Off Grid OS** on the **Heltec WiFi LoRa 32 V3 / V3.1 / V3.2** (`[env:heltec_v3]`).
 
+![Heltec WiFi LoRa 32 V3 Adaptive Mobile Web Console](../../docs/screenshots/heltec-mobile-showcase.png)
+
 ---
 
 ## Hardware Profile
