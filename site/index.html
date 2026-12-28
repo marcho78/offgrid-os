@@ -3,69 +3,63 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Off Grid OS — Dual-Protocol MeshCore &amp; Meshtastic Firmware for ESP32-S3</title>
-  <meta name="description" content="Off Grid OS by Devsec AI: unified GPL-3.0 dual-protocol MeshCore and Meshtastic firmware for LILYGO T-Deck Plus and Heltec WiFi LoRa 32 V3 with native LVGL 9 UI, Web Console, /chat PWA, Repeater Mode, and A/B OTA.">
-  <meta name="theme-color" content="#080c0f">
-  <meta property="og:title" content="Off Grid OS — One Off-Grid OS. Both LoRa Mesh Worlds.">
-  <meta property="og:description" content="Unified dual-protocol MeshCore + Meshtastic firmware and handheld OS for LILYGO T-Deck Plus and Heltec V3.">
+  <title>Off-Grid OS — MeshCore &amp; Meshtastic for ESP32-S3</title>
+  <meta name="description" content="Off-Grid OS by Devsec AI. MeshCore and Meshtastic in one open-source OS for LILYGO T-Deck Plus and Heltec WiFi LoRa 32 V3.">
+  <meta name="theme-color" content="#000000">
+  <meta property="og:title" content="Off-Grid OS — Both meshes. Zero grid.">
+  <meta property="og:description" content="MeshCore and Meshtastic in one native OS for LILYGO T-Deck Plus and Heltec V3.">
   <meta property="og:image" content="https://offgrid.devsecai.sh/screenshots/tdeck-screen-showcase.png">
   <meta property="og:url" content="https://offgrid.devsecai.sh/">
-  <meta property="og:type" content="website">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <a class="skip-link" href="#main">Skip to main content</a>
+  <a class="skip-link" href="#main">Skip to content</a>
 
-  <header class="site-header">
-    <div class="container header-inner">
-      <a class="brand" href="#top" aria-label="Off Grid OS Home">
-        <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-          <rect width="64" height="64" rx="14" fill="#0d151b" stroke="#5ad7f0" stroke-opacity="0.45" stroke-width="2.5"/>
-          <path d="M16 40c0-8.8 7.2-16 16-16s16 7.2 16 16" stroke="#5ad7f0" stroke-width="3.6" stroke-linecap="round"/>
-          <path d="M23 40c0-5 4-9 9-9s9 4 9 9" stroke="#10b981" stroke-width="3.6" stroke-linecap="round"/>
-          <circle cx="32" cy="40" r="4" fill="#eef4f6"/>
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="#top" aria-label="Off-Grid OS Home">
+        <svg width="24" height="24" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <rect width="64" height="64" rx="15" fill="#11161b" stroke="#5ad7f0" stroke-opacity="0.45" stroke-width="2.5"/>
+          <path d="M16 40c0-8.8 7.2-16 16-16s16 7.2 16 16" stroke="#5ad7f0" stroke-width="3.8" stroke-linecap="round"/>
+          <path d="M23 40c0-5 4-9 9-9s9 4 9 9" stroke="#30d158" stroke-width="3.8" stroke-linecap="round"/>
+          <circle cx="32" cy="40" r="4" fill="#f5f7f8"/>
         </svg>
-        <span>Off Grid OS</span>
-        <span class="brand-ver">v0.18.0</span>
+        <span>Off-Grid OS</span>
       </a>
 
-      <nav aria-label="Primary navigation">
+      <nav aria-label="Primary">
         <ul class="nav-links">
           <li><a href="#hardware">Hardware</a></li>
-          <li><a href="#capabilities">Capabilities</a></li>
-          <li><a href="#screenshots">Screenshots</a></li>
+          <li><a href="#features">Features</a></li>
           <li><a href="#install">Install</a></li>
-          <li><a href="#architecture">Architecture</a></li>
           <li><a href="https://github.com/marcho78/offgrid-os" rel="noopener noreferrer">GitHub</a></li>
         </ul>
       </nav>
 
-      <div class="header-actions">
-        <button class="icon-btn" id="themeToggle" type="button" aria-label="Switch to light theme">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <div class="nav-right">
+        <button class="icon-btn" id="themeToggle" type="button" aria-label="Switch to light mode">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="4"/>
             <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
           </svg>
         </button>
-        <a class="btn btn-primary btn-sm header-cta" href="#install">Flash</a>
-        <button class="icon-btn mobile-menu-btn" id="mobileMenuBtn" type="button" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="mobileDrawer">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
-            <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+        <a class="pill-btn pill-primary pill-nav" href="#install">Flash</a>
+        <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="mobileNav">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/>
           </svg>
         </button>
       </div>
     </div>
-    <div class="mobile-drawer" id="mobileDrawer">
+    <div class="mobile-nav" id="mobileNav">
       <ul>
-        <li><a href="#hardware">Supported Hardware</a></li>
-        <li><a href="#capabilities">Full Capabilities</a></li>
-        <li><a href="#screenshots">Screenshots</a></li>
-        <li><a href="#install">Install &amp; Flash</a></li>
-        <li><a href="#architecture">Architecture</a></li>
-        <li><a href="https://github.com/marcho78/offgrid-os" rel="noopener noreferrer">GitHub Repository</a></li>
+        <li><a href="#hardware">Hardware</a></li>
+        <li><a href="#features">Features</a></li>
+        <li><a href="#install">Install</a></li>
+        <li><a href="https://github.com/marcho78/offgrid-os" rel="noopener noreferrer">GitHub</a></li>
       </ul>
     </div>
   </header>
@@ -73,573 +67,328 @@
   <main id="main">
     <!-- ==================== HERO ==================== -->
     <section class="hero" id="top">
-      <div class="container">
-        <div class="hero-top">
-          <div class="kicker">
-            <span class="kicker-dot" aria-hidden="true"></span>
-            <span>GNU GPL v3.0 · Dual-Protocol MeshCore + Meshtastic · ESP32-S3</span>
-          </div>
-          <h1>One Off-Grid OS.<br>Both LoRa Mesh Worlds.</h1>
-          <p class="hero-lead">
-            Unified open-source firmware and handheld operating system for the <strong>LILYGO T-Deck Plus</strong> and <strong>Heltec WiFi LoRa 32 V3</strong>. Switch between <strong>MeshCore</strong> and <strong>Meshtastic</strong> in one tap — complete with a native LVGL 9 touchscreen OS, mobile-first Web Console, standalone <code>/chat</code> PWA, dual-protocol Repeater Mode, and rollback-safe A/B OTA updates.
-          </p>
-          <div class="hero-ctas">
-            <a class="btn btn-primary" href="./flasher/">Browser Web Flasher (30s)</a>
-            <a class="btn" href="https://github.com/marcho78/offgrid-os/releases/latest" rel="noopener noreferrer">Download v0.18.0 Binaries</a>
-            <a class="btn" href="#capabilities">Explore All Capabilities</a>
-          </div>
+      <div class="wrap">
+        <div class="eyebrow">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          <span>v0.18.0 · Open Source · GPL-3.0</span>
         </div>
 
-        <div class="stat-strip" aria-label="Project specifications">
-          <div class="stat-cell">
-            <div class="stat-val">MeshCore + Meshtastic</div>
-            <div class="stat-lbl">1-tap switching · independent saved presets &amp; Raw LoRa</div>
-          </div>
-          <div class="stat-cell">
-            <div class="stat-val">T-Deck Plus + Heltec V3</div>
-            <div class="stat-lbl">Single unified codebase &amp; release version</div>
-          </div>
-          <div class="stat-cell">
-            <div class="stat-val">Zero Cloud Required</div>
-            <div class="stat-lbl">Web Console &amp; /chat served directly from ESP32 flash</div>
-          </div>
-          <div class="stat-cell">
-            <div class="stat-val">24 Test Suites · A/B OTA</div>
-            <div class="stat-lbl">115+ host C++17 unit tests &amp; automatic rollback</div>
-          </div>
+        <h1>Off-Grid OS</h1>
+
+        <p class="hero-lead">Both meshes. Zero grid.</p>
+
+        <p class="hero-sub">
+          MeshCore and Meshtastic in one native operating system for LILYGO T-Deck Plus and Heltec V3.
+        </p>
+
+        <div class="hero-actions">
+          <a class="pill-btn pill-primary" href="./flasher/">Flash in Browser</a>
+          <a class="text-link" href="https://github.com/marcho78/offgrid-os/releases/latest" rel="noopener noreferrer">Download v0.18.0 ›</a>
         </div>
 
-        <!-- Interactive Live Showcase -->
-        <div class="showcase-frame" aria-label="Interactive Off Grid OS screenshots">
-          <div class="showcase-tabs" role="tablist" aria-label="Select interface preview">
-            <button class="showcase-tab" role="tab" type="button" aria-selected="true" data-shot="tdeck">T-Deck Native LCD</button>
-            <button class="showcase-tab" role="tab" type="button" aria-selected="false" data-shot="overview">Web Console</button>
-            <button class="showcase-tab" role="tab" type="button" aria-selected="false" data-shot="chat">Standalone /chat</button>
-            <button class="showcase-tab" role="tab" type="button" aria-selected="false" data-shot="heltec">Heltec V3 Mobile</button>
-            <button class="showcase-tab" role="tab" type="button" aria-selected="false" data-shot="trace">1-Click Traceroute</button>
-            <button class="showcase-tab" role="tab" type="button" aria-selected="false" data-shot="themes">Appearance Studio</button>
-          </div>
-          <div class="showcase-stage">
-            <button class="zoom-trigger" id="showcaseZoomBtn" type="button"
+        <div class="stage-wrap">
+          <div class="stage-canvas">
+            <button id="stageZoom" type="button"
               data-lb-src="./screenshots/tdeck-screen-showcase.png"
-              data-lb-title="LILYGO T-Deck Plus — Native LVGL 9 Handheld OS"
-              data-lb-alt="LILYGO T-Deck Plus 4-screen lossless LVGL 9 showcase"
-              aria-label="Open screenshot full screen">
-              <img id="showcaseImg" src="./screenshots/tdeck-screen-showcase.png" alt="LILYGO T-Deck Plus 4-screen lossless LVGL 9 showcase: Home Launcher, LoRa Chat with Noto Emoji and 3 hops, Radio Live Telemetry, and Lua 5.4 MicroSD Apps" width="1420" height="1230">
+              data-lb-title="LILYGO T-Deck Plus — Native LVGL 9 OS"
+              aria-label="Zoom screenshot">
+              <img id="stageImg" src="./screenshots/tdeck-screen-showcase.png" alt="LILYGO T-Deck Plus native LVGL 9 OS showcase" width="1420" height="1230">
             </button>
           </div>
-          <div class="showcase-bar">
-            <div class="showcase-caption" id="showcaseCaption">
-              <strong>LILYGO T-Deck Plus — Native LVGL 9 Handheld OS:</strong> Pixel-exact lossless 320×240 RGB565 captures scaled 2×: Home Launcher, LoRa Chat w/ hop counts, Live SX1262 Telemetry, and Lua 5.4 MicroSD Apps.
-            </div>
-            <span class="tag tag-neutral">Click image to zoom</span>
+
+          <div class="seg-bar" role="tablist" aria-label="Interface views">
+            <button class="seg-btn" role="tab" type="button" aria-selected="true" data-shot="tdeck">T-Deck OS</button>
+            <button class="seg-btn" role="tab" type="button" aria-selected="false" data-shot="console">Web Console</button>
+            <button class="seg-btn" role="tab" type="button" aria-selected="false" data-shot="chat">/chat PWA</button>
+            <button class="seg-btn" role="tab" type="button" aria-selected="false" data-shot="heltec">Heltec Mobile</button>
+            <button class="seg-btn" role="tab" type="button" aria-selected="false" data-shot="trace">Traceroute</button>
+            <button class="seg-btn" role="tab" type="button" aria-selected="false" data-shot="themes">Themes</button>
           </div>
+          <div class="stage-cap" id="stageCap">Lossless 320×240 RGB565 capture scaled 2× · Home, Chat, Radio Live, Lua 5.4 Apps.</div>
         </div>
       </div>
     </section>
 
-    <!-- ==================== SUPPORTED HARDWARE ==================== -->
-    <section class="section section-alt" id="hardware">
-      <div class="container">
-        <div class="sec-eyebrow">Supported Hardware</div>
-        <h2>Two ESP32-S3 Boards. One Unified Firmware.</h2>
-        <p class="sec-lead">
-          Use a <strong>LILYGO T-Deck Plus</strong> as a self-contained pocket communicator with touchscreen, QWERTY keyboard, GPS, offline maps, and Lua apps — and pair it with $20 <strong>Heltec V3</strong> boards as 24/7 dual-protocol repeaters, BLE pocket nodes, or Wi-Fi mesh gateways.
-        </p>
-
-        <div class="boards-grid">
-          <article class="board-card">
-            <div class="board-head">
-              <div>
-                <h3>LILYGO T-Deck Plus</h3>
-                <div class="board-meta">env: tdeck_plus · ESP32-S3 · 16 MB Flash · 8 MB PSRAM</div>
-              </div>
-              <span class="tag">Handheld OS</span>
-            </div>
-            <ul class="spec-list">
-              <li><strong>Native 320×240 LVGL 9 OS:</strong> 25+ screens, 376 full-color Noto Emoji, optical trackball, touch, and backlit QWERTY keyboard.</li>
-              <li><strong>Ergonomic Navigation:</strong> <strong>Hold Trackball (500 ms)</strong> jumps straight to Home from any screen (opens Quick Controls on Home); Universal Search &amp; Shortcut Help built in.</li>
-              <li><strong>Full Field Peripherals:</strong> MIA-M10Q/L76K GNSS with 4-constellation Sky Plot &amp; offline map tiles, MAX98357A speaker, ES7210 mic, and MicroSD storage.</li>
-              <li><strong>Extensible Runtime:</strong> Sandboxed <strong>Lua 5.4</strong> apps on MicroSD, Live Web Screen Mirror, 48 channel slots, 160 peers, 96 messages, and dual 6 MB A/B OTA slots.</li>
-            </ul>
-            <div class="board-footer">
-              <a class="btn btn-primary btn-sm" href="#install" onclick="document.querySelector('[data-board=tdeck]').click()">Flash T-Deck Plus</a>
-              <a class="btn btn-sm" href="https://github.com/marcho78/offgrid-os/blob/main/boards/lilygo-tdeck-plus/README.md" rel="noopener noreferrer">Hardware Guide</a>
-            </div>
-          </article>
-
-          <article class="board-card">
-            <div class="board-head">
-              <div>
-                <h3>Heltec WiFi LoRa 32 V3</h3>
-                <div class="board-meta">env: heltec_v3 · ESP32-S3 · 8 MB Flash · 0 MB PSRAM</div>
-              </div>
-              <span class="tag tag-amber">Node / Repeater</span>
-            </div>
-            <ul class="spec-list">
-              <li><strong>Zero-PSRAM Engineered:</strong> Compact static RAM budgets (<code>LILYOS_COMPACT_RAM</code>), clean Wi-Fi/BLE mutual exclusion, and dual 3.375 MB A/B OTA slots.</li>
-              <li><strong>Full Field Control via 1 Button (PRG):</strong> <code>1×</code> cycle 4 OLED pages · <code>2×</code> Wi-Fi ↔ BLE · <code>3×</code> MeshCore ↔ Meshtastic · <code>4×</code> Field Hotspot AP (<code>192.168.4.1</code>).</li>
-              <li><strong>Adaptive Mobile Web Console:</strong> Automatically hides T-Deck-only tabs and promotes Radio &amp; Network into a clean 5-tab mobile bar (<code>Home · Mesh · Radio · Network · Device</code>).</li>
-              <li><strong>Built for 24/7 Relaying:</strong> External SMA antenna, ~0.5–1 W USB-C draw, 24 channel slots, 40 peers, 32 messages, and full Dual-Protocol Repeater Mode.</li>
-            </ul>
-            <div class="board-footer">
-              <a class="btn btn-primary btn-sm" href="#install" onclick="document.querySelector('[data-board=heltec]').click()">Flash Heltec V3</a>
-              <a class="btn btn-sm" href="https://github.com/marcho78/offgrid-os/blob/main/boards/heltec-v3/README.md" rel="noopener noreferrer">Hardware Guide</a>
-            </div>
-          </article>
+    <!-- ==================== HARDWARE ==================== -->
+    <section class="sec sec-soft" id="hardware">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2>Two boards. One OS.</h2>
+          <p>A pocket communicator for your hand. A $20 repeater for your ridge. Same firmware, same release.</p>
         </div>
 
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Specification</th>
-                <th>LILYGO T-Deck Plus (<code>tdeck_plus</code>)</th>
-                <th>Heltec WiFi LoRa 32 V3 (<code>heltec_v3</code>)</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>LoRa Protocols</td>
-                <td>MeshCore v1.19.0 · Meshtastic v2.7.26 · Raw LoRa</td>
-                <td>MeshCore v1.19.0 · Meshtastic v2.7.26 · Raw LoRa</td>
-              </tr>
-              <tr>
-                <td>Display &amp; Controls</td>
-                <td>320×240 IPS Touch · Backlit QWERTY · Trackball</td>
-                <td>128×64 SSD1306 OLED · Multi-Action PRG + USB Serial CLI</td>
-              </tr>
-              <tr>
-                <td>Web Console &amp; /chat</td>
-                <td>Full Console + Live Screen Mirror + Appearance Studio</td>
-                <td>Adaptive 5-Tab Mobile Console + 4×PRG Field Hotspot AP</td>
-              </tr>
-              <tr>
-                <td>BLE Companion Apps</td>
-                <td>Official MeshCore &amp; Meshtastic iOS/Android apps</td>
-                <td>Official MeshCore &amp; Meshtastic iOS/Android apps (2×PRG)</td>
-              </tr>
-              <tr>
-                <td>Repeater &amp; Traceroute</td>
-                <td>Dual-Protocol Repeater · 1-Click Traceroute &amp; Path Trace</td>
-                <td>Dual-Protocol Repeater · 1-Click Traceroute &amp; Path Trace</td>
-              </tr>
-              <tr>
-                <td>Mesh Capacity</td>
-                <td>48 channels · 160 peers · 96 messages</td>
-                <td>24 channels · 40 peers · 32 messages</td>
-              </tr>
-              <tr>
-                <td>GPS / Maps / Audio / Lua</td>
-                <td>GNSS Sky Plot · Offline Map Tiles · Speaker/Mic · Lua 5.4</td>
-                <td>Not on board (cleanly excluded at compile &amp; UI runtime)</td>
-              </tr>
-              <tr>
-                <td>Release Binaries</td>
-                <td><code>*-tdeck-plus-factory.bin</code> · <code>*-tdeck-plus-ota.bin</code></td>
-                <td><code>*-heltec-v3-factory.bin</code> · <code>*-heltec-v3-ota.bin</code></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- ==================== FULL CAPABILITIES ==================== -->
-    <section class="section" id="capabilities">
-      <div class="container">
-        <div class="sec-eyebrow">Full Capability Breakdown</div>
-        <h2>Everything Built Into Off Grid OS</h2>
-        <p class="sec-lead">
-          Every feature listed below is implemented, tested on real RF hardware, and shipping in <strong>v0.18.0</strong> — filter by hardware target to see exactly what runs on each board.
-        </p>
-
-        <div class="cap-filter-bar" role="group" aria-label="Filter capabilities by board">
-          <button class="filter-pill" type="button" aria-pressed="true" data-filter="all">All Capabilities (28)</button>
-          <button class="filter-pill" type="button" aria-pressed="false" data-filter="both">Shared (Both Boards)</button>
-          <button class="filter-pill" type="button" aria-pressed="false" data-filter="tdeck">LILYGO T-Deck Plus</button>
-          <button class="filter-pill" type="button" aria-pressed="false" data-filter="heltec">Heltec V3</button>
-        </div>
-
-        <div class="cap-domains">
-          <!-- Domain 1: Dual-Protocol Mesh & RF -->
-          <div class="cap-domain">
-            <div class="cap-domain-hdr">
-              <div>
-                <h3>1. Dual-Protocol LoRa Radio &amp; Mesh Engine</h3>
-                <p>Full over-the-air protocol compatibility with both major LoRa mesh ecosystems on one SX1262 transceiver.</p>
-              </div>
-              <span class="tag">SX1262 · 22 dBm</span>
+        <div class="hw-grid">
+          <article class="hw-card">
+            <div>
+              <div class="hw-kicker">tdeck_plus · Handheld</div>
+              <h3>LILYGO T-Deck Plus</h3>
+              <p class="hw-tagline">Standalone touchscreen OS with QWERTY, trackball, GPS, audio &amp; Lua apps.</p>
             </div>
-            <div class="cap-items">
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>1-Tap MeshCore ↔ Meshtastic Switching</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Stores independent frequency, spreading factor, bandwidth, coding rate, sync word, and TX power per protocol. Switch in one tap from Web Console, T-Deck, or <code>3× PRG</code> on Heltec.</p>
-              </div>
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>SX1262 Errata 15.1 &amp; RX Watchdog</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Applies Semtech's 500 kHz sensitivity patch, <code>0x8B5</code> RX gain boost, MeshCore <code>SF ≤ 8</code> 32-symbol preamble compatibility, periodic AGC reset, and stuck-RX watchdog.</p>
-              </div>
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>40+ Curated Channel Catalog</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Searchable one-click directory of WCMesh, SoCal, Tech, and Meshtastic presets across Web Console, <code>/chat</code>, and T-Deck touchscreen — up to 48 slots (T-Deck) / 24 (Heltec).</p>
-              </div>
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>Meshtastic Channel URL Import &amp; Export</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Paste standard <code>https://meshtastic.org/e/#...</code> URLs (including <code>?add=true</code>) to join regional/private channels immediately, or export your channel table to share.</p>
-              </div>
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>1-Click Traceroute &amp; Path Diagnostics</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Launch native Meshtastic <code>Port 70</code> Traceroute or MeshCore <code>0x09</code> Direct Trace straight from any node card to view outbound &amp; return repeater hops, per-hop SNR, and RTT.</p>
-              </div>
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>Toggleable Message Hops &amp; Relay Routes</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Displays <code>0 hops (Direct)</code>, MeshCore full repeater IDs (<code>0xEE → 0x4A</code>), and Meshtastic last-relay IDs (<code>via 0x7E</code>) — toggleable per preference across all UIs.</p>
-              </div>
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>CLIENT_MUTE / CLIENT Role &amp; TX Guardrail</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Defaults politely to <code>CLIENT_MUTE</code> with optional SNR-weighted Meshtastic <code>CLIENT</code> rebroadcast. Warns automatically if TX power drops below <code>17 dBm</code> with a 1-click boost to 22 dBm.</p>
-              </div>
+            <div class="hw-pills">
+              <span class="hw-pill">320×240 LVGL 9</span>
+              <span class="hw-pill">16 MB · 8 MB PSRAM</span>
+              <span class="hw-pill">48 Channels</span>
+              <span class="hw-pill">Hold Trackball = Home</span>
             </div>
-          </div>
-
-          <!-- Domain 2: Dual-Protocol Repeater -->
-          <div class="cap-domain">
-            <div class="cap-domain-hdr">
-              <div>
-                <h3>2. Protocol-Compliant Dual Repeater Engine</h3>
-                <p>Turn any Heltec V3 or T-Deck Plus into a disciplined, polite LoRa repeater for MeshCore and Meshtastic.</p>
-              </div>
-              <span class="tag tag-amber">OFF by Default</span>
-            </div>
-            <div class="cap-items">
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>MeshCore Flood &amp; Direct Relay</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Appends 1-byte or 2-byte path hashes per official MeshCore spec, enforces full-path loop detection, and responds to zero-hop discovery &amp; path traces.</p>
-              </div>
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>Meshtastic Smart Relay &amp; Duty-Cycle Guard</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Decrements <code>hopLimit</code>, stamps <code>relayNode</code>, applies SNR-weighted contention backoff, deduplicates seen frames, and enforces configurable airtime duty-cycle limits (default 10%).</p>
-              </div>
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>Periodic Adverts &amp; Remote Repeater Stats</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Configurable local &amp; flood advert intervals, neighbor tracking, live relayed/dropped counters in Web Console, and authenticated remote repeater admin/guest CLI support.</p>
-              </div>
-            </div>
-          </div>
-
-          <!-- Domain 3: Web Console, /chat PWA & Companion Bridges -->
-          <div class="cap-domain">
-            <div class="cap-domain-hdr">
-              <div>
-                <h3>3. Embedded Web Console, Standalone /chat PWA &amp; Companion Bridges</h3>
-                <p>Manage everything from any phone or laptop browser over Wi-Fi or Field Hotspot — or pair with official mobile apps over BLE/TCP.</p>
-              </div>
-              <span class="tag">Zero External Server</span>
-            </div>
-            <div class="cap-items">
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>Mobile-First Web Console (<code>/</code>)</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Gzip-packed into ESP32 flash with chunked HTTP streaming. Full control over radio tuning, channels, nodes, traceroute, repeater, Wi-Fi, BLE, MQTT, backups, and OTA.</p>
-              </div>
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>Standalone Off Grid Chat PWA (<code>/chat</code>)</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Installable messaging web app with live chimes, room/DM/relay filtering, 1-tap network switching, GPS location sharing, and synced device themes &amp; wallpapers.</p>
-              </div>
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>Appearance Studio &amp; Photo Wallpapers</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>6 curated themes (Cyan, Amber, Night Red, Phosphor Green, Obsidian, Alpine Light), custom hex pickers, and client-side photo compression (Web JPEG + T-Deck 320×240 RGB565).</p>
-              </div>
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>Official BLE &amp; TCP Companion Bridges</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Connect directly to the official MeshCore (v14) and Meshtastic mobile apps over Bluetooth LE (with per-profile BLE MACs for rock-solid switching) or LAN TCP (:5000 / :4403).</p>
-              </div>
-              <div class="cap-item" data-board="heltec">
-                <div class="cap-item-top"><h4>Heltec 4×PRG Field Hotspot &amp; 5-Tab Bar</h4><span class="tag tag-amber">Heltec V3</span></div>
-                <p>Quadruple-press <code>PRG</code> anywhere off-grid to spin up an instant local Wi-Fi AP (<code>192.168.4.1</code>) with a clean 5-tab mobile layout tailored to headless hardware.</p>
-              </div>
-              <div class="cap-item" data-board="tdeck">
-                <div class="cap-item-top"><h4>Live Lossless Screen Mirror</h4><span class="tag">T-Deck Plus</span></div>
-                <p>Stream T-Deck's 320×240 framebuffer over RLE-encoded RGB565 into your browser with full remote mouse, touch, trackball, and keyboard control.</p>
-              </div>
-            </div>
-          </div>
-
-          <!-- Domain 4: T-Deck Handheld OS -->
-          <div class="cap-domain">
-            <div class="cap-domain-hdr">
-              <div>
-                <h3>4. Native Handheld Operating System (LILYGO T-Deck Plus)</h3>
-                <p>Purpose-built 320×240 LVGL 9 interface designed from scratch for one-handed trackball and thumb-QWERTY field use.</p>
-              </div>
-              <span class="tag">T-Deck Plus Exclusive</span>
-            </div>
-            <div class="cap-items">
-              <div class="cap-item" data-board="tdeck">
-                <div class="cap-item-top"><h4>25+ Native Screens &amp; Full-Color Emoji</h4><span class="tag">T-Deck Plus</span></div>
-                <p>Home Launcher, Messages, Channel Catalog, Radio Live/Config, GPS Sky Plot, Offline Map, Sound, Lua Studio, Secure Notes, Quick Controls, Universal Search, and 376 Noto Emoji.</p>
-              </div>
-              <div class="cap-item" data-board="tdeck">
-                <div class="cap-item-top"><h4>On-Device Appearance &amp; Theme Switcher</h4><span class="tag">T-Deck Plus</span></div>
-                <p>Dedicated <strong>Settings → Appearance</strong> screen with 6 themes, 10 accent swatches, Dark/Light daylight mode, and wallpaper dim/glass sliders — synced live to Web Console.</p>
-              </div>
-              <div class="cap-item" data-board="tdeck">
-                <div class="cap-item-top"><h4>GNSS Sky Plot &amp; Offline Slippy Maps</h4><span class="tag">T-Deck Plus</span></div>
-                <p>Auto-detects MIA-M10Q or L76K GPS, plots 4-constellation satellites, syncs system clock from GPS, and renders MicroSD offline PNG map tiles with peer pins and distance/bearing.</p>
-              </div>
-              <div class="cap-item" data-board="tdeck">
-                <div class="cap-item-top"><h4>Sandboxed Lua 5.4 MicroSD App Studio</h4><span class="tag">T-Deck Plus</span></div>
-                <p>Write, upload, and run custom Lua 5.4 utilities directly from MicroSD <code>/apps/</code> with memory/instruction budgets and safe UI, canvas, GPS, audio, and LoRa APIs (includes Field Calc, Morse Keyer, Signal Meter, Snake).</p>
-              </div>
-              <div class="cap-item" data-board="tdeck">
-                <div class="cap-item-top"><h4>Real Display Sleep &amp; Smart Battery Gauge</h4><span class="tag">T-Deck Plus</span></div>
-                <p>Turns off LCD panel &amp; backlight while keeping LoRa, Wi-Fi modem sleep, and background services live, paired with an under-load calibrated LiPo fuel gauge.</p>
-              </div>
-            </div>
-          </div>
-
-          <!-- Domain 5: Security, Encryption & Automation -->
-          <div class="cap-domain">
-            <div class="cap-domain-hdr">
-              <div>
-                <h3>5. Cryptography, Secure Notes, MQTT &amp; AI Away Agent</h3>
-                <p>Strong end-to-end encryption where it counts, optional connectivity bridges kept strictly OFF by default.</p>
-              </div>
-              <span class="tag tag-emerald">Privacy First</span>
-            </div>
-            <div class="cap-items">
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>Standard Protocol Cryptography</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Ed25519 identity signatures, X25519 ECDH shared secrets, AES-128/256-CTR channels, HMAC-SHA256 authentication, and Meshtastic Curve25519 PKC encrypted DMs.</p>
-              </div>
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>End-to-End Encrypted Secure Notes</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Chunked, ACK-tracked encrypted notes sent over MeshCore, Meshtastic PrivateApp, or Raw LoRa with peer key verification.</p>
-              </div>
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>AI Away Agent &amp; Catch-Up Summaries</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Optional TLS-verified auto-responder (Grok, OpenAI, or local LAN Ollama) with anti-loop cooldowns, hourly caps, multi-packet LoRa splitting, and MicroSD JSONL Catch-Up summaries (T-Deck).</p>
-              </div>
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>Built-In Meshtastic MQTT Client</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Optional Wi-Fi/TLS Meshtastic ServiceEnvelope MQTT bridge (OFF by default) with independent subscribe, own-uplink, and gateway-uplink toggles.</p>
-              </div>
-            </div>
-          </div>
-
-          <!-- Domain 6: Reliability & OTA -->
-          <div class="cap-domain">
-            <div class="cap-domain-hdr">
-              <div>
-                <h3>6. OTA Safety, Backups &amp; Automated Verification</h3>
-                <p>Engineered so field updates never brick a roof-mounted repeater or wipe your keys and channels.</p>
-              </div>
-              <span class="tag tag-emerald">24/24 CI Suites</span>
-            </div>
-            <div class="cap-items">
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>A/B Dual-Slot OTA + Auto-Rollback</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Streams SHA-256 verified firmware into the inactive <code>app0</code>/<code>app1</code> partition over Wi-Fi (or MicroSD on T-Deck) and rolls back automatically if post-boot health checks fail.</p>
-              </div>
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>ABI-Safe NVS &amp; Secret-Redacted Backups</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>Fixed-ABI settings &amp; isolated NVS keys preserve node names, radio presets, channels, and messages across upgrades. JSON config exports automatically omit Wi-Fi, MQTT, and API secrets.</p>
-              </div>
-              <div class="cap-item" data-board="all">
-                <div class="cap-item-top"><h4>Host-Native Unit Tests &amp; Dual-Board CI</h4><span class="tag tag-neutral">All Boards</span></div>
-                <p>All wire codecs, crypto primitives, repeater routing, theme models, and parsers run under <code>pio test -e native</code> (115+ test cases with <code>-Werror</code>) plus automated GitHub Release builds for both boards.</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ==================== SCREENSHOT GALLERY ==================== -->
-    <section class="section section-alt" id="screenshots">
-      <div class="container">
-        <div class="sec-eyebrow">Visual Tour</div>
-        <h2>Real Screens. Zero Mockup Fluff.</h2>
-        <p class="sec-lead">
-          Every capture below is rendered directly from Off Grid OS — pixel-exact lossless RGB565 frames from T-Deck Plus hardware and 2× Retina renders of the embedded Web Console and <code>/chat</code> PWA. Click any screenshot to inspect full size.
-        </p>
-
-        <div class="gallery-grid">
-          <article class="gallery-card">
-            <button type="button" data-lb-src="./screenshots/tdeck-screen-showcase.png" data-lb-title="LILYGO T-Deck Plus — Native LVGL 9 Handheld OS" data-lb-alt="T-Deck Plus 4-screen lossless showcase">
-              <img src="./screenshots/tdeck-screen-showcase.png" alt="LILYGO T-Deck Plus 4-screen lossless showcase" loading="lazy" width="1420" height="1230">
+            <button class="hw-img-btn" type="button" data-lb-src="./screenshots/tdeck-screen-showcase.png" data-lb-title="LILYGO T-Deck Plus — Native LVGL 9 OS">
+              <img src="./screenshots/tdeck-screen-showcase.png" alt="LILYGO T-Deck Plus screens" loading="lazy">
             </button>
-            <div class="gallery-body">
-              <h3>T-Deck Plus Native 320×240 OS</h3>
-              <p>Lossless RGB565 captures of Home Launcher, Native Chat w/ 3 hops &amp; Noto Emoji, Radio Live Telemetry, and Lua 5.4 MicroSD Apps.</p>
+            <div class="hw-links">
+              <a class="text-link" href="#install" data-pick-board="tdeck">Flash T-Deck ›</a>
+              <a class="text-link" href="https://github.com/marcho78/offgrid-os/blob/main/boards/lilygo-tdeck-plus/README.md" rel="noopener noreferrer">Hardware Guide ›</a>
             </div>
           </article>
 
-          <article class="gallery-card">
-            <button type="button" data-lb-src="./screenshots/heltec-mobile-showcase.png" data-lb-title="Heltec WiFi LoRa 32 V3 — Adaptive Mobile Web Console" data-lb-alt="Heltec V3 3-phone mobile showcase">
-              <img src="./screenshots/heltec-mobile-showcase.png" alt="Heltec V3 3-phone mobile showcase" loading="lazy" width="1320" height="860">
-            </button>
-            <div class="gallery-body">
-              <h3>Heltec V3 Adaptive Mobile Experience</h3>
-              <p>5-tab headless mobile navigation, standalone <code>/chat</code> PWA with repeater routes, and live SX1262 Radio &amp; Repeater controls.</p>
+          <article class="hw-card">
+            <div>
+              <div class="hw-kicker hw-kicker-amber">heltec_v3 · Node &amp; Repeater</div>
+              <h3>Heltec WiFi LoRa 32 V3</h3>
+              <p class="hw-tagline">Compact zero-PSRAM node with OLED, external SMA &amp; 1-button field controls.</p>
             </div>
-          </article>
-
-          <article class="gallery-card">
-            <button type="button" data-lb-src="./screenshots/web-console-overview.png" data-lb-title="Desktop Web Console — Radio &amp; Telemetry Overview" data-lb-alt="Desktop Web Console Overview">
-              <img src="./screenshots/web-console-overview.png" alt="Desktop Web Console Overview" loading="lazy" width="2640" height="1680">
-            </button>
-            <div class="gallery-body">
-              <h3>Web Console Overview</h3>
-              <p>1-tap MeshCore ↔ Meshtastic profile cards, real-time RSSI sparkline, GNSS fix, memory health, and companion port status.</p>
+            <div class="hw-pills">
+              <span class="hw-pill">128×64 OLED</span>
+              <span class="hw-pill">8 MB Flash</span>
+              <span class="hw-pill">4×PRG Hotspot AP</span>
+              <span class="hw-pill">24/7 Repeater</span>
             </div>
-          </article>
-
-          <article class="gallery-card">
-            <button type="button" data-lb-src="./screenshots/web-chat-pwa.png" data-lb-title="Standalone /chat PWA — Direct &amp; Multi-Hop Routes" data-lb-alt="Standalone /chat PWA">
-              <img src="./screenshots/web-chat-pwa.png" alt="Standalone /chat PWA" loading="lazy" width="2560" height="1560">
+            <button class="hw-img-btn" type="button" data-lb-src="./screenshots/heltec-mobile-showcase.png" data-lb-title="Heltec WiFi LoRa 32 V3 — Adaptive Mobile Console">
+              <img src="./screenshots/heltec-mobile-showcase.png" alt="Heltec V3 mobile views" loading="lazy">
             </button>
-            <div class="gallery-body">
-              <h3>Standalone <code>/chat</code> PWA</h3>
-              <p>Direct and multi-hop messages showing RSSI, SNR, <code>0 hops (Direct)</code>, and MeshCore repeater path IDs (<code>0xEE → 0x4A</code>).</p>
-            </div>
-          </article>
-
-          <article class="gallery-card">
-            <button type="button" data-lb-src="./screenshots/web-console-traceroute.png" data-lb-title="1-Click Traceroute &amp; Path Diagnostics" data-lb-alt="Traceroute and Path Diagnostics UI">
-              <img src="./screenshots/web-console-traceroute.png" alt="Traceroute and Path Diagnostics UI" loading="lazy" width="2640" height="1680">
-            </button>
-            <div class="gallery-body">
-              <h3>1-Click Traceroute &amp; Path Diagnostics</h3>
-              <p>Live outbound and return repeater path visualization with per-hop SNR and round-trip latency for both MeshCore and Meshtastic.</p>
-            </div>
-          </article>
-
-          <article class="gallery-card">
-            <button type="button" data-lb-src="./screenshots/web-appearance-studio.png" data-lb-title="Appearance Studio — Themes, Color Pickers &amp; Photo Wallpapers" data-lb-alt="Appearance Studio">
-              <img src="./screenshots/web-appearance-studio.png" alt="Appearance Studio" loading="lazy" width="2640" height="1680">
-            </button>
-            <div class="gallery-body">
-              <h3>Appearance Studio &amp; Custom Wallpapers</h3>
-              <p>6 curated presets, custom background/surface/accent color pickers, and client-side photo conversion synced live to the device.</p>
+            <div class="hw-links">
+              <a class="text-link" href="#install" data-pick-board="heltec">Flash Heltec ›</a>
+              <a class="text-link" href="https://github.com/marcho78/offgrid-os/blob/main/boards/heltec-v3/README.md" rel="noopener noreferrer">Hardware Guide ›</a>
             </div>
           </article>
         </div>
       </div>
     </section>
 
-    <!-- ==================== INSTALL HUB ==================== -->
-    <section class="section" id="install">
-      <div class="container">
-        <div class="sec-eyebrow">Get Started in 30 Seconds</div>
-        <h2>Install Off Grid OS on Your Board</h2>
-        <p class="sec-lead">
-          Pick your exact hardware below to get the right binary, flashing command, and bootloader recovery tip. No compiler needed for ready-made releases.
-        </p>
-
-        <div class="install-shell">
-          <div class="board-switch" role="tablist" aria-label="Select target board for install instructions">
-            <button type="button" role="tab" aria-selected="true" data-board="tdeck">LILYGO T-Deck Plus</button>
-            <button type="button" role="tab" aria-selected="false" data-board="heltec">Heltec WiFi LoRa 32 V3</button>
-          </div>
-
-          <div class="install-warn">
-            <strong>Antenna Safety First:</strong> Always attach a tuned 915 MHz (US) or 868 MHz (EU) LoRa antenna <em>before</em> powering on or transmitting. <span id="instBootTip">Bootloader mode: Hold Trackball Center Click (GPIO 0) while tapping the left-side RST button.</span>
-          </div>
-
-          <div class="install-methods">
-            <div class="install-card">
-              <span class="install-step">Option 1 · Easiest (Browser)</span>
-              <h3>Chrome / Edge Web Flasher</h3>
-              <p style="margin:0;font-size:0.9rem;color:var(--text-2)">
-                Plug your board into USB with a data cable and flash <code id="instFactoryName">offgrid-os-v0.18.0-tdeck-plus-factory.bin</code> at <code>0x0</code> straight from your browser — zero installs.
-              </p>
-              <div style="margin-top:auto;display:flex;flex-wrap:wrap;gap:0.5rem">
-                <a class="btn btn-primary btn-sm" href="./flasher/">Open Web Flasher →</a>
-                <a class="btn btn-sm" href="https://github.com/marcho78/offgrid-os/releases/latest" rel="noopener noreferrer">GitHub Releases</a>
-              </div>
-            </div>
-
-            <div class="install-card">
-              <span class="install-step">Option 2 · Terminal (Linux / macOS)</span>
-              <h3>1-Command CLI Flasher</h3>
-              <p style="margin:0;font-size:0.9rem;color:var(--text-2)">
-                Automatically downloads the latest release, verifies <code>SHA256SUMS.txt</code>, detects your serial port, and flashes:
-              </p>
-              <div class="code-box"><code id="instCliCmd">./tools/flash.sh --board tdeck_plus --release v0.18.0</code><button class="copy-btn" type="button" data-copy-target="instCliCmd">Copy</button></div>
-              <div class="code-box"><code id="instEspCmd">esptool --chip esp32s3 --port /dev/ttyACM0 --baud 921600 \
-  write-flash 0x0 offgrid-os-v0.18.0-tdeck-plus-factory.bin</code><button class="copy-btn" type="button" data-copy-target="instEspCmd">Copy</button></div>
-            </div>
-
-            <div class="install-card">
-              <span class="install-step">Option 3 · OTA &amp; Source Build</span>
-              <h3>Wi-Fi OTA or PlatformIO</h3>
-              <p style="margin:0;font-size:0.9rem;color:var(--text-2)">
-                Already running Off Grid OS? Use the app-only <code id="instOtaName">offgrid-os-v0.18.0-tdeck-plus-ota.bin</code>. <span id="instOtaNote">Upload via Web Console (System / OTA) or copy to MicroSD /ota/ for offline on-device flashing.</span>
-              </p>
-              <div class="code-box"><code id="instPioCmd">pio run -e tdeck_plus -t upload</code><button class="copy-btn" type="button" data-copy-target="instPioCmd">Copy</button></div>
-              <div style="margin-top:auto">
-                <a id="instGuideLink" href="https://github.com/marcho78/offgrid-os/blob/main/boards/lilygo-tdeck-plus/README.md" rel="noopener noreferrer">Read LILYGO T-Deck Plus Guide →</a>
-              </div>
-            </div>
-          </div>
+    <!-- ==================== BENTO FEATURES ==================== -->
+    <section class="sec" id="features">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2>Built for zero bars.</h2>
+          <p>Every tool a field operator actually needs — engineered clean, fast, and completely offline.</p>
         </div>
+
+        <div class="bento">
+          <!-- Row 1: Dual Protocol + Dual Repeater -->
+          <article class="tile span-7">
+            <div>
+              <div class="tile-kicker">Dual-Protocol SX1262</div>
+              <h3>Switch meshes in one tap.</h3>
+              <p>Independent saved presets, keys, and BLE profiles for MeshCore, Meshtastic, and Raw LoRa — plus 40+ curated channels and Meshtastic URL import.</p>
+            </div>
+            <div class="proto-switch-visual" aria-hidden="true">
+              <div class="proto-chip active">
+                <div class="proto-name">MeshCore <span class="proto-dot"></span></div>
+                <div class="proto-freq">927.875 MHz</div>
+                <div class="proto-sub">SF7 · BW 62.5 · 22 dBm</div>
+              </div>
+              <div class="proto-chip">
+                <div class="proto-name">Meshtastic</div>
+                <div class="proto-freq">906.875 MHz</div>
+                <div class="proto-sub">SF11 · BW 250 · 22 dBm</div>
+              </div>
+            </div>
+          </article>
+
+          <article class="tile span-5">
+            <div>
+              <div class="tile-kicker">Polite by Default</div>
+              <h3>Dual-Protocol Repeater.</h3>
+              <p>Flood &amp; direct relay for both networks with full-path loop detection, SNR backoff, and duty-cycle guardrails.</p>
+            </div>
+            <div class="big-metric big-metric-amber">22<span>dBm</span></div>
+          </article>
+
+          <!-- Row 2: Visual Showcase Pair (/chat + Traceroute) -->
+          <article class="tile span-6">
+            <div>
+              <div class="tile-kicker">Standalone PWA · /chat</div>
+              <h3>Chat from any phone.</h3>
+              <p>Served straight from flash. Toggle per-message RSSI, SNR, Direct status, and repeater routes like <span class="mono">0xEE → 0x4A</span>.</p>
+            </div>
+            <button class="tile-media" type="button" data-lb-src="./screenshots/web-chat-pwa.png" data-lb-title="Standalone /chat PWA">
+              <img src="./screenshots/web-chat-pwa.png" alt="Standalone /chat PWA showing multi-hop routes" loading="lazy">
+            </button>
+          </article>
+
+          <article class="tile span-6">
+            <div>
+              <div class="tile-kicker">RF Diagnostics</div>
+              <h3>1-Click Traceroute.</h3>
+              <p>Trace exact outbound and return repeater hops with per-hop SNR and latency on both MeshCore and Meshtastic.</p>
+            </div>
+            <button class="tile-media" type="button" data-lb-src="./screenshots/web-console-traceroute.png" data-lb-title="1-Click Traceroute & Path Diagnostics">
+              <img src="./screenshots/web-console-traceroute.png" alt="1-Click Traceroute UI showing per-hop SNR" loading="lazy">
+            </button>
+          </article>
+
+          <!-- Row 3: 3 Sculptural Pillars -->
+          <article class="tile span-4">
+            <div>
+              <div class="tile-kicker">Appearance Studio</div>
+              <h3>Make it yours.</h3>
+              <p>6 themes, custom hex pickers, and photo wallpapers synced live across T-Deck LCD, Console, and /chat.</p>
+            </div>
+            <div class="swatch-row" aria-hidden="true">
+              <span class="swatch" style="background:#5ad7f0"></span>
+              <span class="swatch" style="background:#f5a524"></span>
+              <span class="swatch" style="background:#ef4444"></span>
+              <span class="swatch" style="background:#10b981"></span>
+              <span class="swatch" style="background:#e2e8f0"></span>
+              <span class="swatch" style="background:#0284c7"></span>
+            </div>
+          </article>
+
+          <article class="tile span-4">
+            <div>
+              <div class="tile-kicker">Failsafe Updates</div>
+              <h3>A/B OTA + Rollback.</h3>
+              <p>SHA-256 verified Wi-Fi or MicroSD flashing with automatic rollback if a new image fails boot checks.</p>
+            </div>
+            <div class="ota-visual" aria-hidden="true">
+              <span class="ota-slot live">app0 ✓</span>
+              <span style="color:var(--text-3)">↔</span>
+              <span class="ota-slot">app1</span>
+            </div>
+          </article>
+
+          <article class="tile span-4">
+            <div>
+              <div class="tile-kicker">Field Toolkit</div>
+              <h3>Maps, Lua &amp; E2EE.</h3>
+              <p>Offline GPS map tiles, sandboxed Lua 5.4 MicroSD apps, encrypted Secure Notes, and optional AI Agent.</p>
+            </div>
+            <div class="big-metric">115+<span>tests</span></div>
+          </article>
+        </div>
+
+        <!-- Progressive Disclosure: Full Technical Spec Sheet (Zero Visual Bloat!) -->
+        <details class="specs-disclosure">
+          <summary>View full technical specifications &amp; complete capability list</summary>
+          <div class="specs-body">
+            <div class="spec-group">
+              <h4>Radio &amp; Mesh Protocols</h4>
+              <ul>
+                <li><strong>MeshCore</strong><span>v1.19.0 · Comp v14</span></li>
+                <li><strong>Meshtastic</strong><span>v2.7.26 · PKC + PSK</span></li>
+                <li><strong>Raw LoRa</strong><span>Custom SF/BW/CR</span></li>
+                <li><strong>SX1262 Fixes</strong><span>Errata 15.1 · 0x8B5</span></li>
+                <li><strong>Channel Catalog</strong><span>40+ curated rooms</span></li>
+                <li><strong>MT Channel URL</strong><span>Import &amp; Export</span></li>
+                <li><strong>Path Diagnostics</strong><span>Traceroute + Trace</span></li>
+                <li><strong>Message Hops</strong><span>Toggleable + Route</span></li>
+                <li><strong>Client Role</strong><span>CLIENT_MUTE default</span></li>
+                <li><strong>TX Guardrail</strong><span>&lt;17 dBm warning</span></li>
+              </ul>
+            </div>
+
+            <div class="spec-group">
+              <h4>Repeater, Web &amp; Connectivity</h4>
+              <ul>
+                <li><strong>Dual Repeater</strong><span>Flood + Direct (OFF)</span></li>
+                <li><strong>Loop &amp; Duty Guard</strong><span>Full-path · 10% cap</span></li>
+                <li><strong>Web Console (/)</strong><span>Gzip · Chunked HTTP</span></li>
+                <li><strong>Chat PWA (/chat)</strong><span>Installable · Offline</span></li>
+                <li><strong>Appearance</strong><span>6 themes · Wallpapers</span></li>
+                <li><strong>BLE Companion</strong><span>Per-profile MACs</span></li>
+                <li><strong>TCP Companion</strong><span>:5000 MC · :4403 MT</span></li>
+                <li><strong>Heltec Controls</strong><span>2×BLE · 3×RF · 4×AP</span></li>
+                <li><strong>MQTT Bridge</strong><span>Optional · OFF default</span></li>
+                <li><strong>AI Away Agent</strong><span>Grok · OpenAI · LAN</span></li>
+              </ul>
+            </div>
+
+            <div class="spec-group">
+              <h4>T-Deck OS, Security &amp; Reliability</h4>
+              <ul>
+                <li><strong>Native UI</strong><span>LVGL 9 · 25+ screens</span></li>
+                <li><strong>Emoji &amp; Input</strong><span>376 Noto · Trackball</span></li>
+                <li><strong>GNSS &amp; Maps</strong><span>MIA-M10Q · SD Tiles</span></li>
+                <li><strong>Lua 5.4 Studio</strong><span>Sandboxed /apps/</span></li>
+                <li><strong>Screen Mirror</strong><span>Lossless RLE RGB565</span></li>
+                <li><strong>Secure Notes</strong><span>E2EE across 3 modes</span></li>
+                <li><strong>Cryptography</strong><span>Ed25519 · X25519 · AES</span></li>
+                <li><strong>OTA Safety</strong><span>Dual A/B + Rollback</span></li>
+                <li><strong>NVS Persistence</strong><span>ABI-safe keys</span></li>
+                <li><strong>CI Verification</strong><span>115+ host unit tests</span></li>
+              </ul>
+            </div>
+          </div>
+        </details>
       </div>
     </section>
 
-    <!-- ==================== ARCHITECTURE ==================== -->
-    <section class="section section-alt" id="architecture">
-      <div class="container">
-        <div class="sec-eyebrow">Clean Modular Engineering</div>
-        <h2>Built to Audit, Test, and Extend</h2>
-        <p class="sec-lead">
-          Core wire codecs, cryptography, and repeater routing are pure C++17 with zero Arduino dependencies — verified natively on every push before compiling both ESP32-S3 targets.
-        </p>
+    <!-- ==================== INSTALL ==================== -->
+    <section class="sec sec-soft" id="install">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2>Live in 30 seconds.</h2>
+          <p>No IDE required. Pick your board and flash straight from Chrome or a single terminal line.</p>
+        </div>
 
-        <div class="arch-grid">
-          <div class="arch-card">
-            <h3><code>lib/core/</code></h3>
-            <p>Pure C++17 Meshtastic &amp; MeshCore wire codecs, Ed25519/X25519/AES crypto, Repeater engine, Channel Catalog, URL parser, and Theme/Settings models — 100% host unit-tested.</p>
+        <div class="install-box">
+          <div class="install-top">
+            <div class="board-toggle" role="tablist" aria-label="Choose board">
+              <button type="button" role="tab" aria-selected="true" data-board="tdeck">LILYGO T-Deck Plus</button>
+              <button type="button" role="tab" aria-selected="false" data-board="heltec">Heltec V3</button>
+            </div>
+            <a class="text-link" id="boardGuideLink" href="https://github.com/marcho78/offgrid-os/blob/main/boards/lilygo-tdeck-plus/README.md" rel="noopener noreferrer">T-Deck Plus Guide ›</a>
           </div>
-          <div class="arch-card">
-            <h3><code>lib/bsp/</code> &amp; <code>lib/radio_core/</code></h3>
-            <p>Board-abstracted pinouts, power rails, battery curves, SPI mutex arbitration, SSD1306 OLED / ST7789 TFT drivers, and SX1262 RadioLib HAL with Errata 15.1 &amp; AGC recovery.</p>
+
+          <div class="install-grid">
+            <div class="install-col">
+              <h3>1. Browser Flasher</h3>
+              <p>Plug in via USB data cable and flash directly in Chrome, Edge, or Brave.</p>
+              <div class="install-cta">
+                <a class="pill-btn pill-primary" style="width:100%" href="./flasher/">Launch Web Flasher</a>
+              </div>
+            </div>
+
+            <div class="install-col">
+              <h3>2. One-Command CLI</h3>
+              <p>Downloads the verified factory binary, checks SHA-256, and flashes automatically.</p>
+              <div class="cmd-box"><code id="cmdCli">./tools/flash.sh --board tdeck_plus --release v0.18.0</code><button class="copy-btn" type="button" data-copy="cmdCli">Copy</button></div>
+            </div>
+
+            <div class="install-col">
+              <h3>3. Wi-Fi OTA or Source</h3>
+              <p>Already on Off-Grid OS? Upload <span class="mono" id="otaFile">offgrid-os-v0.18.0-tdeck-plus-ota.bin</span> in Web Console.</p>
+              <div class="cmd-box"><code id="cmdPio">pio run -e tdeck_plus -t upload</code><button class="copy-btn" type="button" data-copy="cmdPio">Copy</button></div>
+            </div>
           </div>
-          <div class="arch-card">
-            <h3><code>lib/mesh_protocols/</code> &amp; <code>connectivity/</code></h3>
-            <p>Unified MeshService, dual-protocol Repeater, Traceroute, BLE/TCP companion bridges, MQTT, AI Agent, Secure Notes, and embedded gzip-packed Web Console &amp; <code>/chat</code>.</p>
+
+          <div class="install-foot">
+            <span>Attach a tuned 915/868 MHz LoRa antenna before powering on.</span>
+            <span class="mono" id="bootTip">Bootloader: Hold Trackball Click (GPIO 0) + tap left RST.</span>
           </div>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="site-footer">
-    <div class="container footer-inner">
-      <div>
-        <strong>Off Grid OS</strong> · Built by <strong>Devsec AI</strong> (<span class="mono">@devsec_ai</span>)
-        <div class="footer-meta">Licensed under GNU GPL v3.0 · Hosted at <span class="mono">offgrid.devsecai.sh</span></div>
-      </div>
-      <nav class="footer-links" aria-label="Footer links">
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <div>Off-Grid OS · GNU GPL v3.0 · Built by Devsec AI (<span class="mono">@devsec_ai</span>)</div>
+      <nav class="footer-links" aria-label="Footer">
         <a href="https://github.com/marcho78/offgrid-os" rel="noopener noreferrer">GitHub</a>
         <a href="https://github.com/marcho78/offgrid-os/releases" rel="noopener noreferrer">Releases</a>
         <a href="./flasher/">Web Flasher</a>
-        <a href="https://github.com/marcho78/offgrid-os/blob/main/boards/lilygo-tdeck-plus/README.md" rel="noopener noreferrer">T-Deck Guide</a>
-        <a href="https://github.com/marcho78/offgrid-os/blob/main/boards/heltec-v3/README.md" rel="noopener noreferrer">Heltec Guide</a>
         <a href="https://github.com/marcho78/offgrid-os/blob/main/CHANGELOG.md" rel="noopener noreferrer">Changelog</a>
         <a href="https://github.com/marcho78/offgrid-os/blob/main/SECURITY.md" rel="noopener noreferrer">Security</a>
       </nav>
     </div>
   </footer>
 
-  <!-- Fullscreen Screenshot Lightbox -->
   <dialog class="lightbox" id="lightbox" aria-labelledby="lbTitle">
-    <div class="lb-hdr">
-      <div class="lb-title" id="lbTitle">Screenshot</div>
-      <button class="btn btn-sm" id="lbClose" type="button">Close (Esc)</button>
+    <div class="lb-top">
+      <div class="lb-title" id="lbTitle">Off-Grid OS</div>
+      <button class="pill-btn pill-ghost pill-nav" id="lbClose" type="button">Close</button>
     </div>
     <div class="lb-body">
-      <img id="lbImg" src="" alt="">
+      <img id="lbImg" alt="">
     </div>
   </dialog>
 

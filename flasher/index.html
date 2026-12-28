@@ -3,16 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Off Grid OS — Web Flasher</title>
+<title>Off-Grid OS — Web Flasher</title>
 <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
 <style>
   :root{
-    --bg:#0a0e10;--surf:#12181c;--card:#151d22;--border:#24323a;
-    --text:#eef4f6;--muted:#8fa3ad;--accent:#5ad7f0;--accent-fg:#041318;--warn:#f59e0b;
+    --bg:#000000;--surf:#090b0d;--card:#111417;--border:rgba(255,255,255,.10);
+    --text:#f5f7f8;--muted:#9ba7b0;--accent:#5ad7f0;--accent-fg:#00141a;--warn:#f5a524;
   }
   *{box-sizing:border-box}
-  body{margin:0;background:radial-gradient(circle at 20% 0%,#122730 0%,var(--bg) 55%);color:var(--text);font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.5;min-height:100vh}
-  .wrap{max-width:980px;margin:0 auto;padding:36px 20px 64px}
+  body{margin:0;background:radial-gradient(56rem 28rem at 50% -10%,rgba(90,215,240,.11),transparent 65%),var(--bg);color:var(--text);font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.5;min-height:100vh;-webkit-font-smoothing:antialiased}
+  .topbar{max-width:980px;margin:0 auto;padding:18px 20px 0;display:flex;align-items:center;justify-content:space-between;font-size:13.5px}
+  .back{color:var(--muted);font-weight:600}
+  .back:hover{color:var(--text);text-decoration:none}
+  .wrap{max-width:980px;margin:0 auto;padding:24px 20px 64px}
   .hero{text-align:center;margin-bottom:32px}
   .pill{display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;background:rgba(90,215,240,.12);border:1px solid rgba(90,215,240,.35);color:var(--accent);font-size:12.5px;font-weight:600;letter-spacing:.02em}
   h1{margin:14px 0 8px;font-size:clamp(28px,4.5vw,42px);letter-spacing:-.025em}
@@ -28,7 +31,9 @@
   .hint{font-size:12.5px;color:var(--muted);background:rgba(255,255,255,.03);border:1px solid var(--border);border-radius:10px;padding:10px 12px}
   .actions{margin-top:auto;padding-top:6px;display:flex;flex-direction:column;gap:10px}
   esp-web-install-button{display:block}
-  .btn{width:100%;padding:13px 18px;border:0;border-radius:12px;background:var(--accent);color:var(--accent-fg);font-weight:700;font-size:15px;cursor:pointer;transition:transform .12s,filter .12s}
+  esp-web-install-button:not(:defined) [slot="unsupported"],
+  esp-web-install-button:not(:defined) [slot="not-allowed"]{display:none}
+  .btn{width:100%;padding:13px 18px;border:0;border-radius:999px;background:var(--accent);color:var(--accent-fg);font-weight:700;font-size:15px;cursor:pointer;transition:transform .12s,filter .12s}
   .btn:hover{filter:brightness(1.08);transform:translateY(-1px)}
   .links{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px}
   a{color:var(--accent);text-decoration:none}
@@ -38,11 +43,15 @@
 </style>
 </head>
 <body>
+<div class="topbar">
+  <a class="back" href="../">← Back to Off-Grid OS</a>
+  <a class="back" href="https://github.com/marcho78/offgrid-os/releases/latest" rel="noopener noreferrer">v0.18.0 Releases ›</a>
+</div>
 <div class="wrap">
   <div class="hero">
-    <span class="pill">Off Grid OS · Dual-Protocol MeshCore + Meshtastic</span>
-    <h1>Browser USB Flasher</h1>
-    <p class="lead">Flash ready-made Off Grid OS firmware straight from Chrome or Edge in ~30 seconds — no PlatformIO or drivers required. Choose your exact board below.</p>
+    <span class="pill">Off-Grid OS · Browser USB Flasher</span>
+    <h1>Flash in 30 seconds.</h1>
+    <p class="lead">Install verified Off-Grid OS firmware straight from Chrome, Edge, or Brave — no IDE or drivers required.</p>
   </div>
 
   <div class="warn">
@@ -74,7 +83,7 @@
           <span slot="not-allowed">WebSerial requires HTTPS or localhost.</span>
         </esp-web-install-button>
         <div class="links">
-          <a href="../boards/lilygo-tdeck-plus/README.md">Board Guide</a>
+          <a href="https://github.com/marcho78/offgrid-os/blob/main/boards/lilygo-tdeck-plus/README.md" rel="noopener noreferrer">Board Guide ›</a>
           <a href="./firmware/offgrid-os-tdeck-plus-ota.bin">Download OTA .bin</a>
         </div>
       </div>
@@ -104,7 +113,7 @@
           <span slot="not-allowed">WebSerial requires HTTPS or localhost.</span>
         </esp-web-install-button>
         <div class="links">
-          <a href="../boards/heltec-v3/README.md">Board Guide</a>
+          <a href="https://github.com/marcho78/offgrid-os/blob/main/boards/heltec-v3/README.md" rel="noopener noreferrer">Board Guide ›</a>
           <a href="./firmware/offgrid-os-heltec-v3-ota.bin">Download OTA .bin</a>
         </div>
       </div>
@@ -112,8 +121,8 @@
   </div>
 
   <footer class="foot">
-    <span><strong>Off Grid OS</strong> by Devsec AI (<code>@devsec_ai</code>) · GPL-3.0</span>
-    <span>Already running Off Grid OS? Download the <code>-ota.bin</code> file and upload via Web Console → System / OTA.</span>
+    <span><strong>Off-Grid OS</strong> by Devsec AI (<code>@devsec_ai</code>) · GPL-3.0</span>
+    <span>Already running Off-Grid OS? Download the <code>-ota.bin</code> file and upload via Web Console → System / OTA.</span>
   </footer>
 </div>
 </body>
