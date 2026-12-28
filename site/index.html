@@ -200,6 +200,14 @@
 
         <div class="hero-actions">
           <a class="pill-btn pill-primary" href="./flasher/">Flash in Browser</a>
+          <a class="pill-btn pill-ghost film-link" id="watchFilm" href="./media/offgrid-os.mp4"
+             aria-haspopup="dialog" aria-controls="film" aria-label="Watch the Off-Grid OS overview, 42 seconds">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M3 2.4a1.2 1.2 0 0 1 1.8-1l9 5.6a1.2 1.2 0 0 1 0 2l-9 5.6A1.2 1.2 0 0 1 3 13.6z"/>
+            </svg>
+            <span>Watch<span class="film-label"> overview</span></span>
+            <span class="film-time mono">0:42</span>
+          </a>
           <a class="text-link" href="https://github.com/marcho78/offgrid-os/releases/latest" rel="noopener noreferrer">Download v0.18.0 ›</a>
         </div>
 
@@ -533,6 +541,19 @@
       </nav>
     </div>
   </footer>
+
+  <dialog class="lightbox film" id="film" aria-labelledby="filmTitle">
+    <div class="lb-top">
+      <span class="lb-title" id="filmTitle">Off-Grid OS overview</span>
+      <form method="dialog">
+        <button type="submit" class="pill-btn pill-ghost pill-nav" autofocus>Close</button>
+      </form>
+    </div>
+    <video controls playsinline preload="none" width="1920" height="1080" aria-labelledby="filmTitle">
+      <track kind="captions" srclang="en" label="English" src="./media/offgrid-os.en.vtt">
+    </video>
+    <p class="film-error" role="status" hidden>Playback unavailable. <a href="./media/offgrid-os.mp4" download>Download the video</a></p>
+  </dialog>
 
   <dialog class="lightbox" id="lightbox" aria-labelledby="lbTitle">
     <div class="lb-top">

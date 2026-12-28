@@ -359,6 +359,35 @@ img { max-width: 100%; display: block; }
 }
 .text-link:hover { text-decoration: underline; }
 
+/* Film and launch controls */
+.film-link {
+  gap: 0.55rem;
+  padding-inline: 1.1rem;
+  background: linear-gradient(115deg, var(--accent-soft), transparent);
+}
+.film-link svg { color: var(--accent); }
+.film-link:hover { border-color: var(--accent); }
+.film-time {
+  color: var(--text-2);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+@media (max-width: 640px) {
+  .hero-actions { gap: 0.75rem; margin-bottom: 2rem; }
+  .hero-actions .text-link { flex-basis: 100%; justify-content: center; font-size: 0.875rem; }
+  .hero-actions .pill-btn { padding-inline: 0.875rem; font-size: 0.875rem; }
+}
+@media (max-width: 470px) {
+  .film-label { display: none; }
+}
+@media (max-width: 355px) {
+  .hero .wrap { padding-inline: 1rem; }
+  .hero h1 { font-size: 2.75rem; }
+  .hero-actions { column-gap: 0.5rem; }
+  .hero-actions .pill-btn { padding-inline: 0.65rem; }
+  .film-link { gap: 0.375rem; }
+}
+
 /* Floating Hero Stage */
 .stage-wrap {
   max-width: 1040px;
@@ -1018,6 +1047,19 @@ dialog.lightbox::backdrop {
   background: var(--surface);
 }
 .lb-title { font-size: 0.875rem; font-weight: 600; }
+dialog.film {
+  width: min(94vw, 1152px, calc((92dvh - 4rem) * 16 / 9));
+  overflow: auto;
+}
+.film video {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+.film-error { margin: 0; padding: 1rem; background: var(--surface); }
+html:has(.film[open]) { overflow: hidden; }
 .lb-body { padding: 0.75rem; }
 .lb-body img {
   max-width: 100%;

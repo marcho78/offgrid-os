@@ -38,6 +38,32 @@
     });
   }
 
+  // Keep the direct MP4 link usable without JS. Load the film on demand.
+  const watch = document.getElementById("watchFilm");
+  const film = document.getElementById("film");
+  const player = film?.querySelector("video");
+  if (watch && player && film.showModal && player.canPlayType("video/mp4")) {
+    const error = film.querySelector(".film-error");
+    watch.addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+      event.preventDefault();
+      error.hidden = true;
+      film.showModal();
+      player.poster = "./media/offgrid-os.webp";
+      player.src = watch.href;
+      // Native controls remain available if the browser requires another tap.
+      player.play().catch(() => {});
+    });
+    player.addEventListener("error", () => { error.hidden = false; });
+    film.addEventListener("click", (event) => { if (event.target === film) film.close(); });
+    film.addEventListener("close", () => {
+      player.pause();
+      player.removeAttribute("src");
+      player.load();
+      watch.focus({ preventScroll: true });
+    });
+  }
+
   // Hero stage switcher
   const SHOTS = {
     tdeck: {
