@@ -387,6 +387,9 @@ bool MeshService::setPeerPinned(core::MeshProtocol proto, uint32_t nodeId, bool 
   ++revision_;
   savePeersToFs();
   dirtyPeers_ = false;
+  if (peerUpdatedCb_ != nullptr) {
+    peerUpdatedCb_(*p, peerUpdatedCtx_);
+  }
   return true;
 }
 
@@ -2069,10 +2072,10 @@ void MeshService::handleMeshtasticRx(const radio::RadioPacket& pkt) {
 
   if (meshDecScratch_.port == core::meshtastic::PortNum::NodeInfo) {
     if (meshDecScratch_.longName[0] != '\0') {
-      snprintf(peer->longName, sizeof(peer->longName), "%s", meshDecScratch_.longName);
+      core::sanitizeUtf8Copy(meshDecScratch_.longName, peer->longName, sizeof(peer->longName));
     }
     if (meshDecScratch_.shortName[0] != '\0') {
-      snprintf(peer->shortName, sizeof(peer->shortName), "%s", meshDecScratch_.shortName);
+      core::sanitizeUtf8Copy(meshDecScratch_.shortName, peer->shortName, sizeof(peer->shortName));
     }
     if (meshDecScratch_.hasPublicKey) {
       std::memcpy(peer->pubKey, meshDecScratch_.publicKey, 32);
@@ -2372,10 +2375,10 @@ bool MeshService::handleMeshtasticMqttRx(const core::mqtt::ServiceEnvelopeParsed
 
   if (meshDecScratch_.port == core::meshtastic::PortNum::NodeInfo) {
     if (meshDecScratch_.longName[0] != '\0') {
-      snprintf(peer->longName, sizeof(peer->longName), "%s", meshDecScratch_.longName);
+      core::sanitizeUtf8Copy(meshDecScratch_.longName, peer->longName, sizeof(peer->longName));
     }
     if (meshDecScratch_.shortName[0] != '\0') {
-      snprintf(peer->shortName, sizeof(peer->shortName), "%s", meshDecScratch_.shortName);
+      core::sanitizeUtf8Copy(meshDecScratch_.shortName, peer->shortName, sizeof(peer->shortName));
     }
     if (meshDecScratch_.hasPublicKey) {
       std::memcpy(peer->pubKey, meshDecScratch_.publicKey, 32);

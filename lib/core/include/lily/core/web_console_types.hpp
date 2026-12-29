@@ -158,9 +158,42 @@ inline size_t jsonEscape(const char* src, char* dst, size_t dstCap) {
       if (w + 6 >= dstCap) break;
       snprintf(dst + w, dstCap - w, "\\u%04x", static_cast<unsigned>(c));
       w += 6;
-    } else {
+    } else if (c < 0x80) {
       if (w + 1 >= dstCap) break;
       dst[w++] = static_cast<char>(c);
+    } else {
+      // Emit only complete, valid UTF-8 multi-byte sequences so JSON stays strictly UTF-8 valid.
+      size_t seqLen = 0;
+      if (c >= 0xC2 && c <= 0xDF) {
+        seqLen = 2;
+      } else if (c >= 0xE0 && c <= 0xEF) {
+        seqLen = 3;
+      } else if (c >= 0xF0 && c <= 0xF4) {
+        seqLen = 4;
+      } else {
+        continue;
+      }
+      bool valid = true;
+      for (size_t k = 1; k < seqLen; ++k) {
+        const unsigned char bk = static_cast<unsigned char>(src[i + k]);
+        if (bk == 0 || (bk & 0xC0) != 0x80) {
+          valid = false;
+          break;
+        }
+      }
+      if (valid && seqLen == 3) {
+        const unsigned char b1 = static_cast<unsigned char>(src[i + 1]);
+        if ((c == 0xE0 && b1 < 0xA0) || (c == 0xED && b1 >= 0xA0)) valid = false;
+      } else if (valid && seqLen == 4) {
+        const unsigned char b1 = static_cast<unsigned char>(src[i + 1]);
+        if ((c == 0xF0 && b1 < 0x90) || (c == 0xF4 && b1 >= 0x90)) valid = false;
+      }
+      if (!valid) continue;
+      if (w + seqLen >= dstCap) break;
+      for (size_t k = 0; k < seqLen; ++k) {
+        dst[w++] = src[i + k];
+      }
+      i += seqLen - 1;
     }
   }
   dst[w] = '\0';

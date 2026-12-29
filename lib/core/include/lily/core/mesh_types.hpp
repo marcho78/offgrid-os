@@ -52,6 +52,83 @@ inline bool isAnonymousPeerStub(const MeshPeer& p) {
          (p.longName[0] == '\0' || std::strncmp(p.longName, "Node ", 5) == 0);
 }
 
+// Shared display & companion-sync priority rank (lower = higher priority):
+//   0 = Pinned favorite
+//   1 = Unread direct messages
+//   2 = Active DM history
+//   3 = Named or PKI-verified node
+//   4 = Anonymous undecrypted "Node XXXX" stub
+inline uint8_t meshPeerDisplayRank(const MeshPeer& p) {
+  if (p.pinned) return 0U;
+  if (p.unread > 0U) return 1U;
+  if (p.lastPreview[0] != '\0') return 2U;
+  if (!isAnonymousPeerStub(p)) return 3U;
+  return 4U;
+}
+
+// Copy UTF-8 text into dst (up to dstCap - 1 bytes), never splitting a multi-byte code point
+// and dropping malformed/truncated trailing UTF-8 bytes so protobuf & JSON outputs stay valid.
+inline size_t sanitizeUtf8Copy(const char* src, char* dst, size_t dstCap) {
+  if (dst == nullptr || dstCap == 0U) return 0U;
+  if (src == nullptr) {
+    dst[0] = '\0';
+    return 0U;
+  }
+  const size_t srcLen = std::strlen(src);
+  size_t i = 0U;
+  size_t w = 0U;
+  while (i < srcLen && w + 1U < dstCap) {
+    const uint8_t b0 = static_cast<uint8_t>(src[i]);
+    if (b0 < 0x80U) {
+      dst[w++] = static_cast<char>(b0);
+      ++i;
+      continue;
+    }
+    size_t seqLen = 0U;
+    if (b0 >= 0xC2U && b0 <= 0xDFU) {
+      seqLen = 2U;
+    } else if (b0 >= 0xE0U && b0 <= 0xEFU) {
+      seqLen = 3U;
+    } else if (b0 >= 0xF0U && b0 <= 0xF4U) {
+      seqLen = 4U;
+    } else {
+      ++i;
+      continue;
+    }
+    if (i + seqLen > srcLen) {
+      break;
+    }
+    bool valid = true;
+    for (size_t k = 1U; k < seqLen; ++k) {
+      const uint8_t bk = static_cast<uint8_t>(src[i + k]);
+      if ((bk & 0xC0U) != 0x80U) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid && seqLen == 3U) {
+      const uint8_t b1 = static_cast<uint8_t>(src[i + 1U]);
+      if ((b0 == 0xE0U && b1 < 0xA0U) || (b0 == 0xEDU && b1 >= 0xA0U)) valid = false;
+    } else if (valid && seqLen == 4U) {
+      const uint8_t b1 = static_cast<uint8_t>(src[i + 1U]);
+      if ((b0 == 0xF0U && b1 < 0x90U) || (b0 == 0xF4U && b1 >= 0x90U)) valid = false;
+    }
+    if (!valid) {
+      ++i;
+      continue;
+    }
+    if (w + seqLen >= dstCap) {
+      break;
+    }
+    for (size_t k = 0U; k < seqLen; ++k) {
+      dst[w++] = src[i + k];
+    }
+    i += seqLen;
+  }
+  dst[w] = '\0';
+  return w;
+}
+
 struct MeshMessage {
   uint32_t seqId = 0;
   MeshProtocol protocol = MeshProtocol::Meshtastic;

@@ -445,10 +445,103 @@ void test_meshtastic_admin_qr_channel_and_lora_config() {
   TEST_ASSERT_FALSE(foundOff);
 }
 
+void test_companion_peer_ranking_favorite_sync_and_utf8_safety() {
+  namespace pbd = lily::core::meshtastic::detail;
+  using lily::core::MeshPeer;
+  using lily::core::meshPeerDisplayRank;
+  using lily::core::sanitizeUtf8Copy;
+
+  // 1. Verify peer display/sync priority ordering: Pinned < Unread < DM < Named/PKI < Anonymous
+  MeshPeer pinned{};
+  pinned.pinned = true;
+  snprintf(pinned.longName, sizeof(pinned.longName), "Secnet");
+
+  MeshPeer unread{};
+  unread.unread = 2;
+  snprintf(unread.longName, sizeof(unread.longName), "Node 1111");
+
+  MeshPeer dmHist{};
+  snprintf(dmHist.longName, sizeof(dmHist.longName), "Node 2222");
+  snprintf(dmHist.lastPreview, sizeof(dmHist.lastPreview), "Hey!");
+
+  MeshPeer named{};
+  snprintf(named.longName, sizeof(named.longName), "Flint-Solar");
+  named.hasPubKey = true;
+
+  MeshPeer anon{};
+  snprintf(anon.longName, sizeof(anon.longName), "Node 3668");
+
+  TEST_ASSERT_EQUAL_UINT8(0U, meshPeerDisplayRank(pinned));
+  TEST_ASSERT_EQUAL_UINT8(1U, meshPeerDisplayRank(unread));
+  TEST_ASSERT_EQUAL_UINT8(2U, meshPeerDisplayRank(dmHist));
+  TEST_ASSERT_EQUAL_UINT8(3U, meshPeerDisplayRank(named));
+  TEST_ASSERT_EQUAL_UINT8(4U, meshPeerDisplayRank(anon));
+
+  // 2. Verify UTF-8 truncation strips broken trailing bytes while preserving valid emojis
+  const char brokenEmoji[] = "cross purposes \xE2\x9C\x9D\xEF";  // valid 3B cross + truncated 0xEF
+  char clean[32]{};
+  sanitizeUtf8Copy(brokenEmoji, clean, sizeof(clean));
+  TEST_ASSERT_EQUAL_STRING("cross purposes \xE2\x9C\x9D", clean);
+
+  // Also ensure dstCap boundary never splits a 4-byte UTF-8 emoji
+  char tight[7]{};  // 6 usable bytes: "Hi " (3B) + 4B rocket won't fit -> should stop at "Hi "
+  sanitizeUtf8Copy("Hi \xF0\x9F\x9A\x80!", tight, sizeof(tight));
+  TEST_ASSERT_EQUAL_STRING("Hi ", tight);
+
+  // 3. Verify encodeFromRadioNodeInfo emits hops_away (field 9) even at 0 hops,
+  //    is_favorite (field 10 = 0x50 0x01) only when favorite, and strips broken UTF-8.
+  uint8_t favBuf[256]{};
+  const size_t nFav = mt::encodeFromRadioNodeInfo(
+      11, 0x2C910E98U, brokenEmoji, "SECN", nullptr, false, 0, 0, 0, 6.0f, 1798538788U, 0,
+      favBuf, sizeof(favBuf), true);
+  TEST_ASSERT_TRUE(nFav > 20U);
+
+  uint8_t regBuf[256]{};
+  const size_t nReg = mt::encodeFromRadioNodeInfo(
+      12, 0x2C910E98U, "Secnet", "SECN", nullptr, false, 0, 0, 0, 6.0f, 1798538788U, 0,
+      regBuf, sizeof(regBuf), false);
+  TEST_ASSERT_TRUE(nReg > 20U);
+
+  // Inspect NodeInfo inner fields (tag 0x48 0x00 = hops_away:0; tag 0x50 0x01 = is_favorite:true)
+  auto hasPair = [](const uint8_t* b, size_t n, uint8_t a, uint8_t c) {
+    for (size_t i = 0; i + 1 < n; ++i) {
+      if (b[i] == a && b[i + 1] == c) return true;
+    }
+    return false;
+  };
+  TEST_ASSERT_TRUE(hasPair(favBuf, nFav, 0x48U, 0x00U));  // hops_away = 0
+  TEST_ASSERT_TRUE(hasPair(favBuf, nFav, 0x50U, 0x01U));  // is_favorite = true
+  TEST_ASSERT_TRUE(hasPair(regBuf, nReg, 0x48U, 0x00U));  // hops_away = 0
+  TEST_ASSERT_FALSE(hasPair(regBuf, nReg, 0x50U, 0x01U)); // is_favorite omitted when false
+  // Ensure broken trailing 0xEF was stripped from serialized NodeInfo
+  for (size_t i = 0; i < nFav; ++i) {
+    TEST_ASSERT_NOT_EQUAL_UINT8(0xEFU, favBuf[i]);
+  }
+
+  // 4. Verify AdminMessage set_favorite_node (39) & remove_favorite_node (40) parsing
+  uint8_t admSet[16]{};
+  size_t sPos = 0;
+  pbd::pbWriteVarintField(admSet, sizeof(admSet), sPos, 39U, 0x2C910E98U);
+  mt::AdminParsed adm{};
+  TEST_ASSERT_TRUE(mt::parseAdminMessage(admSet, sPos, adm));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(mt::AdminKind::SetFavoriteNode),
+                          static_cast<uint8_t>(adm.kind));
+  TEST_ASSERT_EQUAL_UINT32(0x2C910E98U, adm.targetNodeNum);
+
+  uint8_t admRem[16]{};
+  size_t rPos = 0;
+  pbd::pbWriteVarintField(admRem, sizeof(admRem), rPos, 40U, 0x2C910E98U);
+  TEST_ASSERT_TRUE(mt::parseAdminMessage(admRem, rPos, adm));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(mt::AdminKind::RemoveFavoriteNode),
+                          static_cast<uint8_t>(adm.kind));
+  TEST_ASSERT_EQUAL_UINT32(0x2C910E98U, adm.targetNodeNum);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_meshcore_companion_frames_and_tcp_framer);
   RUN_TEST(test_meshtastic_companion_protobuf_and_tcp_framer);
   RUN_TEST(test_meshtastic_admin_qr_channel_and_lora_config);
+  RUN_TEST(test_companion_peer_ranking_favorite_sync_and_utf8_safety);
   return UNITY_END();
 }

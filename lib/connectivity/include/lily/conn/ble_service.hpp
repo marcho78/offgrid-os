@@ -50,7 +50,7 @@ class BleService {
   static constexpr size_t kTxQueueCap = 48;
 #else
   static constexpr size_t kRxQueueCap = 16;
-  static constexpr size_t kTxQueueCap = 64;
+  static constexpr size_t kTxQueueCap = 128;  // PSRAM-backed (~32 KB) so WantConfig fits 100 peers
 #endif
 
   core::Error init(bsp::Bsp& bsp, uint32_t meshtasticNodeId);
