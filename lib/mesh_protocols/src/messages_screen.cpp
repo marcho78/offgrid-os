@@ -41,6 +41,7 @@ void ensureRowStyles() {
   lv_style_set_margin_right(&gPeerRowStyle, 6);
   lv_style_set_width(&gPeerRowStyle, layout::kScreenW - 12);
   lv_style_set_height(&gPeerRowStyle, 44);
+  lv_style_set_layout(&gPeerRowStyle, LV_LAYOUT_FLEX);
   lv_style_set_flex_flow(&gPeerRowStyle, LV_FLEX_FLOW_ROW);
   lv_style_set_flex_main_place(&gPeerRowStyle, LV_FLEX_ALIGN_START);
   lv_style_set_flex_cross_place(&gPeerRowStyle, LV_FLEX_ALIGN_CENTER);
@@ -54,6 +55,7 @@ void ensureRowStyles() {
   lv_style_set_radius(&gPeerColStyle, 0);
   lv_style_set_flex_grow(&gPeerColStyle, 1);
   lv_style_set_height(&gPeerColStyle, LV_SIZE_CONTENT);
+  lv_style_set_layout(&gPeerColStyle, LV_LAYOUT_FLEX);
   lv_style_set_flex_flow(&gPeerColStyle, LV_FLEX_FLOW_COLUMN);
   lv_style_set_pad_row(&gPeerColStyle, 1);
 
@@ -64,6 +66,7 @@ void ensureRowStyles() {
   lv_style_set_radius(&gPeerLineStyle, 0);
   lv_style_set_width(&gPeerLineStyle, LV_PCT(100));
   lv_style_set_height(&gPeerLineStyle, LV_SIZE_CONTENT);
+  lv_style_set_layout(&gPeerLineStyle, LV_LAYOUT_FLEX);
   lv_style_set_flex_flow(&gPeerLineStyle, LV_FLEX_FLOW_ROW);
   lv_style_set_flex_main_place(&gPeerLineStyle, LV_FLEX_ALIGN_SPACE_BETWEEN);
   lv_style_set_flex_cross_place(&gPeerLineStyle, LV_FLEX_ALIGN_CENTER);
