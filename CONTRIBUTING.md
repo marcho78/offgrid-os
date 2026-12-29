@@ -38,6 +38,13 @@ pio run -e heltec_v3
 5. **Single Version Number:**
    - Both boards share `lib/core/include/lily/core/version.hpp`. Do not fork separate version numbers per board.
 
+## Branching & Release Channels
+
+- **`main`** — Protected production branch. Always deployable; PRs require green CI (`Native Unit Tests & Web Console Checks` + both board firmware builds).
+- **`develop`** — Integration branch for upcoming changes. Open short-lived `feat/*` and `fix/*` branches from `develop`, test on real hardware, then open a PR from `develop` → `main` when ready to release.
+- **Stable releases (`vX.Y.Z`)** — Tagged on `main`. Publishes a GitHub Release and updates `https://offgrid.devsecai.sh/flasher/latest.json` (default Web Console channel).
+- **Beta pre-releases (`vX.Y.Z-rc.N` / `vX.Y.Z-beta.N`)** — Tagged on `develop` (or a release candidate commit). Publishes a GitHub Pre-Release and updates `https://offgrid.devsecai.sh/flasher/beta.json` without affecting Stable users. Switch **Settings → Firmware Update → Update Channel** to **Beta** on test radios to receive 1-click beta OTA notifications.
+
 ## Pull Request Checklist
 - [ ] `python3 scripts/pack_web_console.py` run if any file in `web_console/` changed
 - [ ] `pio test -e native` passes with zero warnings (`-Wall -Wextra -Werror`)

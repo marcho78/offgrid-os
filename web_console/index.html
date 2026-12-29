@@ -1547,6 +1547,17 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <label class="switch"><input type="checkbox" id="otaAutoCheckSw" checked onchange="toggleOtaAutoCheck(this.checked)"><span></span></label>
           </div>
 
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">Update Channel</div>
+              <div class="row-sub" id="otaChanSub">Stable releases · Switch to Beta for pre-release testing</div>
+            </div>
+            <div class="seg-bar" id="otaChanSeg">
+              <button class="seg-opt active" data-ch="stable" onclick="setUpdateChannel('stable')">Stable</button>
+              <button class="seg-opt" data-ch="beta" onclick="setUpdateChannel('beta')">Beta</button>
+            </div>
+          </div>
+
           <div style="padding:14px 16px 10px">
             <input type="file" id="otaFileIn" accept=".bin,application/octet-stream" style="display:none" onchange="onOtaFilePicked(this.files&&this.files[0])">
             <div class="ota-drop" id="otaDrop" onclick="$('otaFileIn').click()">
@@ -4992,13 +5003,32 @@ async function handleBackupFile(inp){
 
 // Firmware OTA Update, Browser Release Check, MicroSD Flash & Dual-Slot Rollback
 const OFFGRID_LATEST_URL='https://offgrid.devsecai.sh/flasher/latest.json';
+const OFFGRID_BETA_URL='https://offgrid.devsecai.sh/flasher/beta.json';
 const OFFGRID_GH_LATEST_URL='https://api.github.com/repos/marcho78/offgrid-os/releases/latest';
+const OFFGRID_GH_RELEASES_URL='https://api.github.com/repos/marcho78/offgrid-os/releases?per_page=10';
 let OTA_INFO=null, otaFile=null, otaBusy=false, REMOTE_UPDATE=null, updateCheckDone=false;
 
+function parseSemver(v){
+  const m=String(v||'').trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/i);
+  if(!m)return{core:[0,0,0],pre:null};
+  return{core:[+m[1],+m[2],+m[3]],pre:m[4]?m[4].split('.'):null};
+}
 function cmpSemver(a,b){
-  const pa=String(a||'').replace(/^v/i,'').split('.').map(n=>parseInt(n,10)||0);
-  const pb=String(b||'').replace(/^v/i,'').split('.').map(n=>parseInt(n,10)||0);
-  for(let i=0;i<3;i++){if(pa[i]!==pb[i])return pa[i]-pb[i];}
+  const pa=parseSemver(a), pb=parseSemver(b);
+  for(let i=0;i<3;i++){if(pa.core[i]!==pb.core[i])return pa.core[i]-pb.core[i];}
+  if(!pa.pre&&!pb.pre)return 0;
+  if(!pa.pre)return 1;
+  if(!pb.pre)return -1;
+  const n=Math.max(pa.pre.length,pb.pre.length);
+  for(let i=0;i<n;i++){
+    if(i>=pa.pre.length)return -1;
+    if(i>=pb.pre.length)return 1;
+    const ia=pa.pre[i], ib=pb.pre[i];
+    const na=/^\d+$/.test(ia), nb=/^\d+$/.test(ib);
+    if(na&&nb){const d=(+ia)-(+ib);if(d!==0)return d;}
+    else if(na!==nb)return na?-1:1;
+    else if(ia.toLowerCase()!==ib.toLowerCase())return ia.toLowerCase()<ib.toLowerCase()?-1:1;
+  }
   return 0;
 }
 function isAutoUpdateCheckOn(){
@@ -5008,12 +5038,27 @@ function toggleOtaAutoCheck(on){
   try{localStorage.setItem('offgrid_auto_update_check',on?'1':'0');}catch(_){}
   if(on)checkForUpdates(true);
 }
+function getUpdateChannel(){
+  try{return localStorage.getItem('offgrid_update_channel')==='beta'?'beta':'stable';}catch(_){return 'stable';}
+}
+function setUpdateChannel(ch){
+  const next=ch==='beta'?'beta':'stable';
+  try{localStorage.setItem('offgrid_update_channel',next);}catch(_){}
+  REMOTE_UPDATE=null;
+  renderUpdateState('Checking '+(next==='beta'?'Beta':'Stable')+' channel...');
+  checkForUpdates(true);
+}
 function jumpToOtaUpdate(){
   setTab('settings');
   setTimeout(()=>{const el=$('otaCard');if(el)el.scrollIntoView({behavior:'smooth',block:'start'});},80);
 }
 function renderUpdateState(statusText){
+  const ch=getUpdateChannel();
   const sw=$('otaAutoCheckSw');if(sw)sw.checked=isAutoUpdateCheckOn();
+  const seg=$('otaChanSeg');
+  if(seg)seg.querySelectorAll('.seg-opt').forEach(b=>b.classList.toggle('active',b.dataset.ch===ch));
+  const chSub=$('otaChanSub');
+  if(chSub)chSub.textContent=ch==='beta'?'Beta channel · Receives pre-release builds (rc/beta) & stable releases':'Stable releases · Switch to Beta for pre-release testing';
   const curVer=(S&&S.device&&S.device.version)||(OTA_INFO&&OTA_INFO.running&&OTA_INFO.running.version)||'';
   const boardId=(S&&S.device&&S.device.boardId)||(OTA_INFO&&OTA_INFO.boardId)||'tdeck_plus';
   const topBtn=$('topUpdateBtn'), ovBan=$('ovUpdateBanner');
@@ -5025,18 +5070,19 @@ function renderUpdateState(statusText){
     if(instBtn)instBtn.style.display='none';
     if(dlLink)dlLink.style.display='none';
     if(titleEl)titleEl.textContent=REMOTE_UPDATE?`Up to Date (v${curVer})`:'Online Update Check';
-    if(subEl)subEl.textContent=statusText||(REMOTE_UPDATE?`Latest published release is v${REMOTE_UPDATE.version}`:'Checks offgrid.devsecai.sh in your browser · Radio stays 100% off-grid');
+    if(subEl)subEl.textContent=statusText||(REMOTE_UPDATE?`Latest ${ch==='beta'?'beta':'published'} release is v${REMOTE_UPDATE.version}`:'Checks offgrid.devsecai.sh in your browser · Radio stays 100% off-grid');
     return;
   }
   const b=(REMOTE_UPDATE.boards&&REMOTE_UPDATE.boards[boardId])||null;
   const tag='v'+REMOTE_UPDATE.version;
+  const isPre=!!(REMOTE_UPDATE.prerelease||tag.includes('-'));
   if(topBtn){topBtn.textContent='↑ '+tag;topBtn.style.display='inline-flex';}
   if(ovBan){
     ovBan.style.display='flex';
-    $('ovUpdateTitle').textContent=`Off Grid OS ${tag} is available`;
+    $('ovUpdateTitle').textContent=`Off Grid OS ${tag}${isPre?' (Beta)':''} is available`;
     $('ovUpdateSub').textContent=`Running v${curVer} · ${REMOTE_UPDATE.notes||'Tap Update to install wirelessly via OTA'}`;
   }
-  if(titleEl)titleEl.innerHTML=`Update Available: <span class="tag accent">${esc(tag)}</span>`;
+  if(titleEl)titleEl.innerHTML=`Update Available: <span class="tag accent">${esc(tag)}</span>`+(isPre?' <span class="tag warn">Beta</span>':'');
   if(subEl)subEl.textContent=REMOTE_UPDATE.notes||`New firmware ${tag} ready for ${(S&&S.device&&S.device.boardName)||boardId}`;
   if(instBtn){
     if(b&&b.otaUrl&&b.size>0){
@@ -5065,16 +5111,31 @@ async function fetchJsonWithTimeout(url,ms){
 }
 async function checkForUpdates(manual=false){
   if(!manual&&!isAutoUpdateCheckOn()){renderUpdateState('Auto-check disabled · Click Check Now to check manually');return;}
+  const ch=getUpdateChannel();
   const btn=$('otaCheckBtn');
   if(manual&&btn){btn.disabled=true;btn.textContent='Checking...';}
   let best=null;
-  const siteData=await fetchJsonWithTimeout(OFFGRID_LATEST_URL+(manual?('?_='+Date.now()):''),4000);
+  const manifestUrl=ch==='beta'?OFFGRID_BETA_URL:OFFGRID_LATEST_URL;
+  const siteData=await fetchJsonWithTimeout(manifestUrl+(manual?('?_='+Date.now()):''),4000);
   if(siteData&&siteData.version)best=siteData;
-  const ghData=await fetchJsonWithTimeout(OFFGRID_GH_LATEST_URL,4000);
-  if(ghData&&ghData.tag_name){
-    const gv=String(ghData.tag_name).replace(/^v/i,'');
-    if(!best||cmpSemver(gv,best.version)>0){
-      best={version:gv,tag:ghData.tag_name,releaseUrl:ghData.html_url,notes:ghData.name||('Off Grid OS '+ghData.tag_name),boards:{}};
+  if(ch==='beta'){
+    const ghList=await fetchJsonWithTimeout(OFFGRID_GH_RELEASES_URL,4000);
+    if(Array.isArray(ghList)){
+      for(const r of ghList){
+        if(!r||r.draft||!r.tag_name)continue;
+        const gv=String(r.tag_name).replace(/^v/i,'');
+        if(!best||cmpSemver(gv,best.version)>0){
+          best={version:gv,tag:r.tag_name,channel:'beta',prerelease:!!r.prerelease,releaseUrl:r.html_url,notes:r.name||('Off Grid OS '+r.tag_name),boards:{}};
+        }
+      }
+    }
+  }else{
+    const ghData=await fetchJsonWithTimeout(OFFGRID_GH_LATEST_URL,4000);
+    if(ghData&&ghData.tag_name){
+      const gv=String(ghData.tag_name).replace(/^v/i,'');
+      if(!best||cmpSemver(gv,best.version)>0){
+        best={version:gv,tag:ghData.tag_name,channel:'stable',prerelease:false,releaseUrl:ghData.html_url,notes:ghData.name||('Off Grid OS '+ghData.tag_name),boards:{}};
+      }
     }
   }
   if(btn){btn.disabled=false;btn.textContent='Check Now';}
@@ -5082,7 +5143,7 @@ async function checkForUpdates(manual=false){
     REMOTE_UPDATE=best;
     renderUpdateState();
     const curVer=(S&&S.device&&S.device.version)||'';
-    if(manual&&curVer&&cmpSemver(best.version,curVer)<=0)toast(`Already on latest v${curVer}`,'ok');
+    if(manual&&curVer&&cmpSemver(best.version,curVer)<=0)toast(`Already on latest ${ch==='beta'?'beta':'stable'} v${curVer}`,'ok');
   }else if(manual){
     renderUpdateState('Offline or unreachable — try again when your browser has internet');
     toast('Could not reach update server (offline?)','warn');

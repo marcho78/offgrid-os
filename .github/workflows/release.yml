@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.18.0)'
+        description: 'Release tag (e.g. v0.18.1 or v0.19.0-rc.1)'
         required: true
 
 permissions:
@@ -65,6 +65,13 @@ jobs:
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if [[ "${TAG}" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "channel=beta" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "channel=stable" >> "$GITHUB_OUTPUT"
+          fi
           mkdir -p release_assets
           cp .pio/build/tdeck_plus/firmware.factory.bin "release_assets/offgrid-os-${TAG}-tdeck-plus-factory.bin"
           cp .pio/build/tdeck_plus/firmware.bin         "release_assets/offgrid-os-${TAG}-tdeck-plus-ota.bin"
@@ -78,6 +85,7 @@ jobs:
         with:
           tag_name: ${{ steps.pkg.outputs.tag }}
           name: Off Grid OS ${{ steps.pkg.outputs.tag }}
+          prerelease: ${{ steps.pkg.outputs.prerelease == 'true' }}
           generate_release_notes: true
           body: |
             ## Ready-Made Firmware Downloads (${{ steps.pkg.outputs.tag }})

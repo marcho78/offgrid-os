@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Assemble the complete static site for offgrid.devsecai.sh into _site/
-# Automatically stamps the latest firmware version across the landing page,
-# Web Flasher manifests, llms-full.txt, and flasher/latest.json (for local
-# Web Console update notifications & 1-click browser OTA).
+# Automatically stamps the latest stable firmware version across the landing page,
+# Web Flasher manifests, llms-full.txt, flasher/latest.json (Stable channel), and
+# flasher/beta.json (Beta / pre-release channel for local Web Console 1-click OTA).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,26 +19,33 @@ cp -r "${ROOT_DIR}/docs/screenshots/." "${OUT_DIR}/screenshots/"
 cp -r "${ROOT_DIR}/flasher/." "${OUT_DIR}/flasher/"
 
 if command -v python3 >/dev/null 2>&1; then
-  RELEASE_JSON=""
+  RELEASES_JSON=""
   if command -v curl >/dev/null 2>&1; then
     AUTH_ARGS=()
     if [[ -n "${TOKEN}" ]]; then
       AUTH_ARGS=(-H "Authorization: Bearer ${TOKEN}")
     fi
-    RELEASE_JSON="$(curl -fsSL --max-time 15 \
+    RELEASES_JSON="$(curl -fsSL --max-time 15 \
       -H "Accept: application/vnd.github+json" \
       "${AUTH_ARGS[@]}" \
-      "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null || true)"
+      "https://api.github.com/repos/${REPO}/releases?per_page=20" 2>/dev/null || true)"
   fi
 
-  python3 - "${ROOT_DIR}" "${OUT_DIR}" "${REPO}" "${SITE_ORIGIN}" "${TOKEN}" "${RELEASE_JSON}" <<'PY'
+  python3 - "${ROOT_DIR}" "${OUT_DIR}" "${REPO}" "${SITE_ORIGIN}" "${TOKEN}" "${RELEASES_JSON}" <<'PY'
 import datetime, hashlib, json, os, re, shutil, sys, urllib.request
 
-root_dir, out_dir, repo, site_origin, token, release_raw = sys.argv[1:7]
+root_dir, out_dir, repo, site_origin, token, releases_raw = sys.argv[1:7]
 
 def parse_ver(s):
-    m = re.search(r"(\d+)\.(\d+)\.(\d+)", s or "")
-    return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
+    m = re.match(r"^\s*v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?", s or "")
+    if not m:
+        return ((0, 0, 0), 0, ())
+    core = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    pre = m.group(4)
+    if not pre:
+        return (core, 1, ())
+    parts = tuple((0, int(p)) if p.isdigit() else (1, p.lower()) for p in pre.split("."))
+    return (core, 0, parts)
 
 def read_source_version():
     vp = os.path.join(root_dir, "lib", "core", "include", "lily", "core", "version.hpp")
@@ -49,27 +56,108 @@ def read_source_version():
             return m.group(1).lstrip("v")
     except OSError:
         pass
-    return "0.18.0"
+    return "0.18.1"
 
+def extract_notes(rel, fallback_tag):
+    notes = (rel.get("name") or "").strip()
+    body_text = rel.get("body") or ""
+    whats_changed = re.search(r"##\s+What's Changed\s*\n+(.+)", body_text)
+    if whats_changed:
+        first_change = re.sub(r"^\*\s*", "", whats_changed.group(1).strip())
+        first_change = re.sub(r"\s+by\s+@\S+\s+in\s+\S+$", "", first_change).strip()
+        if first_change:
+            notes = first_change[:180]
+    return notes or f"Off-Grid OS {fallback_tag}"
+
+def download_release_assets(rel, dest_dir):
+    rel_tag = rel.get("tag_name", "")
+    if not rel_tag:
+        return
+    os.makedirs(dest_dir, exist_ok=True)
+    assets = {a["name"]: a for a in rel.get("assets", [])}
+    mapping = {
+        f"offgrid-os-{rel_tag}-tdeck-plus-factory.bin": "offgrid-os-tdeck-plus-factory.bin",
+        f"offgrid-os-{rel_tag}-tdeck-plus-ota.bin":     "offgrid-os-tdeck-plus-ota.bin",
+        f"offgrid-os-{rel_tag}-heltec-v3-factory.bin":  "offgrid-os-heltec-v3-factory.bin",
+        f"offgrid-os-{rel_tag}-heltec-v3-ota.bin":      "offgrid-os-heltec-v3-ota.bin",
+    }
+    for src_name, dst_name in mapping.items():
+        asset = assets.get(src_name)
+        if not asset:
+            continue
+        url = asset["url"] if token else asset["browser_download_url"]
+        headers = {"User-Agent": "offgrid-os-site-builder"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+            headers["Accept"] = "application/octet-stream"
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = resp.read()
+        with open(os.path.join(dest_dir, dst_name), "wb") as f:
+            f.write(data)
+        print(f"[build_site] Bundled {dst_name} ({len(data)} bytes) from {rel_tag}")
+
+def board_info(board_slug, active_tag, fw_dir_path, url_prefix):
+    ota_file = f"offgrid-os-{board_slug}-ota.bin"
+    fac_file = f"offgrid-os-{board_slug}-factory.bin"
+    ota_path = os.path.join(fw_dir_path, ota_file)
+    info = {
+        "filename": f"offgrid-os-{active_tag}-{board_slug}-ota.bin",
+        "otaUrl": f"{url_prefix}/{ota_file}",
+        "factoryUrl": f"{url_prefix}/{fac_file}",
+        "sha256": "",
+        "size": 0,
+    }
+    if os.path.isfile(ota_path):
+        data = open(ota_path, "rb").read()
+        info["sha256"] = hashlib.sha256(data).hexdigest()
+        info["size"] = len(data)
+    return info
+
+def write_manifest(path, ver, tag, channel, prerelease, published, rel_url, notes, fw_dir_path, url_prefix):
+    manifest = {
+        "version": ver,
+        "tag": tag,
+        "channel": channel,
+        "prerelease": bool(prerelease),
+        "publishedAt": published,
+        "releaseUrl": rel_url,
+        "notes": notes,
+        "boards": {
+            "tdeck_plus": board_info("tdeck-plus", tag, fw_dir_path, url_prefix),
+            "heltec_v3": board_info("heltec-v3", tag, fw_dir_path, url_prefix),
+        },
+    }
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
+        f.write("\n")
+
+now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 src_ver = read_source_version()
-rel = json.loads(release_raw) if release_raw.strip() else {}
-rel_tag = rel.get("tag_name", "")
+
+try:
+    parsed = json.loads(releases_raw) if releases_raw.strip() else []
+    releases = parsed if isinstance(parsed, list) else []
+except json.JSONDecodeError:
+    releases = []
+
+published_rels = [r for r in releases if isinstance(r, dict) and not r.get("draft")]
+stable_rels = [r for r in published_rels if not r.get("prerelease")]
+
+stable_rel = max(stable_rels, key=lambda r: parse_ver(r.get("tag_name", ""))) if stable_rels else {}
+beta_rel = max(published_rels, key=lambda r: parse_ver(r.get("tag_name", ""))) if published_rels else {}
+
+rel_tag = stable_rel.get("tag_name", "")
 rel_ver = rel_tag.lstrip("v")
-rel_url = rel.get("html_url") or f"https://github.com/{repo}/releases/latest"
-rel_published = rel.get("published_at") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-rel_notes = (rel.get("name") or "").strip()
-body_text = rel.get("body") or ""
-whats_changed = re.search(r"##\s+What's Changed\s*\n+(.+)", body_text)
-if whats_changed:
-    first_change = re.sub(r"^\*\s*", "", whats_changed.group(1).strip())
-    first_change = re.sub(r"\s+by\s+@\S+\s+in\s+\S+$", "", first_change).strip()
-    if first_change:
-        rel_notes = first_change[:180]
+rel_url = stable_rel.get("html_url") or f"https://github.com/{repo}/releases/latest"
+rel_published = stable_rel.get("published_at") or now_iso
+rel_notes = extract_notes(stable_rel, rel_tag or f"v{src_ver}")
 
 fw_dir = os.path.join(out_dir, "flasher", "firmware")
+stable_url_prefix = f"{site_origin}/flasher/firmware"
 
 # Prefer GitHub Release binaries when release >= source version; fall back to local .pio builds
-use_local = parse_ver(src_ver) > parse_ver(rel_ver) and os.path.isfile(
+use_local = ("-" not in src_ver) and parse_ver(src_ver) > parse_ver(rel_ver) and os.path.isfile(
     os.path.join(root_dir, ".pio", "build", "tdeck_plus", "firmware.bin")
 ) and os.path.isfile(
     os.path.join(root_dir, ".pio", "build", "heltec_v3", "firmware.bin")
@@ -90,33 +178,12 @@ if use_local:
             shutil.copy2(src_path, os.path.join(fw_dir, dst_name))
             print(f"[build_site] Bundled local {dst_name} ({os.path.getsize(src_path)} bytes) for {active_tag}")
     rel_url = f"https://github.com/{repo}/releases/tag/{active_tag}"
-    rel_published = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rel_published = now_iso
     rel_notes = f"Off-Grid OS {active_tag}"
 elif rel_tag:
-    assets = {a["name"]: a for a in rel.get("assets", [])}
-    mapping = {
-        f"offgrid-os-{rel_tag}-tdeck-plus-factory.bin": "offgrid-os-tdeck-plus-factory.bin",
-        f"offgrid-os-{rel_tag}-tdeck-plus-ota.bin":     "offgrid-os-tdeck-plus-ota.bin",
-        f"offgrid-os-{rel_tag}-heltec-v3-factory.bin":  "offgrid-os-heltec-v3-factory.bin",
-        f"offgrid-os-{rel_tag}-heltec-v3-ota.bin":      "offgrid-os-heltec-v3-ota.bin",
-    }
-    for src_name, dst_name in mapping.items():
-        asset = assets.get(src_name)
-        if not asset:
-            continue
-        url = asset["url"] if token else asset["browser_download_url"]
-        headers = {"User-Agent": "offgrid-os-site-builder"}
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-            headers["Accept"] = "application/octet-stream"
-        req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data = resp.read()
-        with open(os.path.join(fw_dir, dst_name), "wb") as f:
-            f.write(data)
-        print(f"[build_site] Bundled {dst_name} ({len(data)} bytes) from {rel_tag}")
+    download_release_assets(stable_rel, fw_dir)
 
-# Stamp active_ver across site files and Web Flasher manifests automatically
+# Stamp active stable version across site files and Web Flasher manifests automatically
 stamp_targets = [
     os.path.join(out_dir, "index.html"),
     os.path.join(out_dir, "app.js"),
@@ -139,41 +206,36 @@ for mf in ("manifest-tdeck-plus.json", "manifest-heltec-v3.json"):
         d["version"] = active_ver
         json.dump(d, open(p, "w", encoding="utf-8"), indent=2)
 
-# Build flasher/latest.json with exact SHA-256 checksums for browser OTA checks
-def board_info(board_slug):
-    ota_file = f"offgrid-os-{board_slug}-ota.bin"
-    fac_file = f"offgrid-os-{board_slug}-factory.bin"
-    ota_path = os.path.join(fw_dir, ota_file)
-    info = {
-        "filename": f"offgrid-os-{active_tag}-{board_slug}-ota.bin",
-        "otaUrl": f"{site_origin}/flasher/firmware/{ota_file}",
-        "factoryUrl": f"{site_origin}/flasher/firmware/{fac_file}",
-        "sha256": "",
-        "size": 0,
-    }
-    if os.path.isfile(ota_path):
-        data = open(ota_path, "rb").read()
-        info["sha256"] = hashlib.sha256(data).hexdigest()
-        info["size"] = len(data)
-    return info
+# Write Stable channel manifest (flasher/latest.json)
+write_manifest(
+    os.path.join(out_dir, "flasher", "latest.json"),
+    active_ver, active_tag, "stable", False,
+    rel_published, rel_url, rel_notes, fw_dir, stable_url_prefix,
+)
 
-latest_manifest = {
-    "version": active_ver,
-    "tag": active_tag,
-    "publishedAt": rel_published,
-    "releaseUrl": rel_url,
-    "notes": rel_notes or f"Off-Grid OS {active_tag}",
-    "boards": {
-        "tdeck_plus": board_info("tdeck-plus"),
-        "heltec_v3": board_info("heltec-v3"),
-    },
-}
-latest_path = os.path.join(out_dir, "flasher", "latest.json")
-with open(latest_path, "w", encoding="utf-8") as f:
-    json.dump(latest_manifest, f, indent=2)
-    f.write("\n")
-
-print(f"[build_site] Stamped site & flasher/latest.json to {active_tag}")
+# Write Beta channel manifest (flasher/beta.json):
+# Uses newest pre-release if newer than stable; otherwise mirrors stable cleanly (no 404s).
+beta_tag = beta_rel.get("tag_name", "")
+beta_ver = beta_tag.lstrip("v")
+if beta_tag and parse_ver(beta_ver) > parse_ver(active_ver):
+    beta_fw_dir = os.path.join(fw_dir, "beta")
+    download_release_assets(beta_rel, beta_fw_dir)
+    write_manifest(
+        os.path.join(out_dir, "flasher", "beta.json"),
+        beta_ver, beta_tag, "beta", bool(beta_rel.get("prerelease", True)),
+        beta_rel.get("published_at") or now_iso,
+        beta_rel.get("html_url") or f"https://github.com/{repo}/releases/tag/{beta_tag}",
+        extract_notes(beta_rel, beta_tag),
+        beta_fw_dir, f"{stable_url_prefix}/beta",
+    )
+    print(f"[build_site] Stamped site & flasher/latest.json to {active_tag}; flasher/beta.json to {beta_tag}")
+else:
+    write_manifest(
+        os.path.join(out_dir, "flasher", "beta.json"),
+        active_ver, active_tag, "beta", False,
+        rel_published, rel_url, rel_notes, fw_dir, stable_url_prefix,
+    )
+    print(f"[build_site] Stamped site, flasher/latest.json, & flasher/beta.json to {active_tag}")
 PY
 fi
 
