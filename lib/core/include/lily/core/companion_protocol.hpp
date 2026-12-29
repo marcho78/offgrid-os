@@ -1947,15 +1947,20 @@ inline size_t encodeFromRadioTextPacket(uint32_t seqId,
                                         int32_t rxRssiDbm,
                                         const char* text,
                                         uint8_t* out,
-                                        size_t cap) {
+                                        size_t cap,
+                                        bool pkiEncrypted = false,
+                                        const uint8_t* publicKey32 = nullptr) {
+  char safeText[184]{};
+  core::sanitizeUtf8Copy(text ? text : "", safeText, sizeof(safeText));
+
   uint8_t dataBuf[200]{};
   size_t dpos = 0;
   core::meshtastic::detail::pbWriteVarintField(
       dataBuf, sizeof(dataBuf), dpos, 1,
       static_cast<uint64_t>(core::meshtastic::PortNum::TextMessage));
-  core::meshtastic::detail::pbWriteStringField(dataBuf, sizeof(dataBuf), dpos, 2, text);
+  core::meshtastic::detail::pbWriteStringField(dataBuf, sizeof(dataBuf), dpos, 2, safeText);
 
-  uint8_t pktBuf[248]{};
+  uint8_t pktBuf[296]{};
   size_t ppos = 0;
   core::meshtastic::detail::pbWriteFixed32Field(pktBuf, sizeof(pktBuf), ppos, 1, fromNode);
   core::meshtastic::detail::pbWriteFixed32Field(pktBuf, sizeof(pktBuf), ppos, 2, toNode);
@@ -1968,6 +1973,14 @@ inline size_t encodeFromRadioTextPacket(uint32_t seqId,
   core::meshtastic::detail::pbWriteFixed32Field(pktBuf, sizeof(pktBuf), ppos, 11, rxTimeSec);
   core::meshtastic::detail::pbWriteVarintField(pktBuf, sizeof(pktBuf), ppos, 12,
                                                static_cast<uint64_t>(static_cast<int64_t>(rxRssiDbm)));
+  if (pkiEncrypted) {
+    // MeshPacket.public_key = 16 (32B X25519 key; include when it still fits within 256B BLE slot)
+    if (publicKey32 != nullptr && ppos + 38U <= 246U) {
+      core::meshtastic::detail::pbWriteBytesField(pktBuf, sizeof(pktBuf), ppos, 16, publicKey32, 32);
+    }
+    // MeshPacket.pki_encrypted = 17 (bool)
+    core::meshtastic::detail::pbWriteVarintField(pktBuf, sizeof(pktBuf), ppos, 17, 1U);
+  }
 
   size_t pos = 0;
   if (!core::meshtastic::detail::pbWriteVarintField(out, cap, pos, 1, seqId)) return 0;

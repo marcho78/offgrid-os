@@ -535,6 +535,37 @@ void test_companion_peer_ranking_favorite_sync_and_utf8_safety() {
   TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(mt::AdminKind::RemoveFavoriteNode),
                           static_cast<uint8_t>(adm.kind));
   TEST_ASSERT_EQUAL_UINT32(0x2C910E98U, adm.targetNodeNum);
+
+  // 5. Verify encodeFromRadioTextPacket emits pki_encrypted (17 = 0x88 0x01 0x01) +
+  //    public_key (16 = 0x82 0x01 0x20 + 32B) for PKI DMs and stays within 256B BLE slot
+  uint8_t pubKey[32]{};
+  for (uint8_t i = 0; i < 32; ++i) pubKey[i] = static_cast<uint8_t>(0xA0U + i);
+  uint8_t pkiDm[320]{};
+  const size_t nPki = mt::encodeFromRadioTextPacket(
+      20, 0x2C910E98U, 0x20EDCF8FU, 0, 0x55AA1234U, 1798540229U, 7.2f, -16,
+      "Omarchy devsecai-lenovo \xC2\xB7 ok \xEF", pkiDm, sizeof(pkiDm), true, pubKey);
+  TEST_ASSERT_TRUE(nPki > 60U);
+  TEST_ASSERT_TRUE(nPki <= 256U);
+  bool foundPkiFlag = false;
+  bool foundPubKey = false;
+  for (size_t i = 0; i + 2 < nPki; ++i) {
+    if (pkiDm[i] == 0x88U && pkiDm[i + 1] == 0x01U && pkiDm[i + 2] == 0x01U) foundPkiFlag = true;
+    if (pkiDm[i] == 0x82U && pkiDm[i + 1] == 0x01U && pkiDm[i + 2] == 0x20U) foundPubKey = true;
+    TEST_ASSERT_NOT_EQUAL_UINT8(0xEFU, pkiDm[i]);
+  }
+  TEST_ASSERT_TRUE(foundPkiFlag);
+  TEST_ASSERT_TRUE(foundPubKey);
+
+  // Non-PKI channel text must NOT emit pki_encrypted
+  uint8_t chTxt[256]{};
+  const size_t nChTxt = mt::encodeFromRadioTextPacket(
+      21, 0x2C910E98U, 0xFFFFFFFFU, 0, 0x55AA1235U, 1798540230U, 5.0f, -80, "Hello mesh",
+      chTxt, sizeof(chTxt), false, nullptr);
+  bool foundPkiOnChannel = false;
+  for (size_t i = 0; i + 1 < nChTxt; ++i) {
+    if (chTxt[i] == 0x88U && chTxt[i + 1] == 0x01U) foundPkiOnChannel = true;
+  }
+  TEST_ASSERT_FALSE(foundPkiOnChannel);
 }
 
 int main() {

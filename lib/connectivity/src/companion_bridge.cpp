@@ -276,10 +276,18 @@ void CompanionBridge::onIncomingMeshMessage(const core::MeshMessage& msg) {
     const uint32_t toNode =
         msg.isChannel ? core::meshtastic::kBroadcastAddr : mesh_->identity().meshtasticNodeId;
     const uint8_t chSlot = msg.isChannel ? findMeshtasticSlotByChannelId(msg.channelId) : 0;
+    const uint32_t pktId = (msg.packetId != 0U) ? msg.packetId : mesh_->nextExternalPacketId();
+    const core::MeshPeer* senderPeer =
+        (!msg.isChannel && msg.pkiEncrypted)
+            ? mesh_->findPeer(core::MeshProtocol::Meshtastic, msg.peerNodeId)
+            : nullptr;
+    const uint8_t* pubKey =
+        (senderPeer != nullptr && senderPeer->hasPubKey) ? senderPeer->pubKey : nullptr;
     const size_t n = mt::encodeFromRadioTextPacket(
-        nextMtSeq(), msg.peerNodeId, toNode, chSlot, msg.packetId,
+        nextMtSeq(), msg.peerNodeId, toNode, chSlot, pktId,
         validEpochOr(msg.timestampSec, currentEpochSec()), msg.snrDb,
-        static_cast<int32_t>(std::lround(msg.rssiDbm)), msg.text, txScratch_, sizeof(txScratch_));
+        static_cast<int32_t>(std::lround(msg.rssiDbm)), msg.text, txScratch_, sizeof(txScratch_),
+        msg.pkiEncrypted, pubKey);
     if (n > 0) {
       sendMeshtasticBroadcast(txScratch_, n);
     }
