@@ -58,12 +58,13 @@ rel_ver = rel_tag.lstrip("v")
 rel_url = rel.get("html_url") or f"https://github.com/{repo}/releases/latest"
 rel_published = rel.get("published_at") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 rel_notes = (rel.get("name") or "").strip()
-body_lines = [
-    ln.strip() for ln in (rel.get("body") or "").splitlines()
-    if ln.strip() and not ln.strip().startswith(("#", ">", "- **First-Time", "- **Web Console", "- CLI quick"))
-]
-if body_lines:
-    rel_notes = body_lines[0][:180]
+body_text = rel.get("body") or ""
+whats_changed = re.search(r"##\s+What's Changed\s*\n+(.+)", body_text)
+if whats_changed:
+    first_change = re.sub(r"^\*\s*", "", whats_changed.group(1).strip())
+    first_change = re.sub(r"\s+by\s+@\S+\s+in\s+\S+$", "", first_change).strip()
+    if first_change:
+        rel_notes = first_change[:180]
 
 fw_dir = os.path.join(out_dir, "flasher", "firmware")
 
