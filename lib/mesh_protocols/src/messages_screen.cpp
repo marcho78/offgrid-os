@@ -17,6 +17,71 @@ using namespace lily::ui;
 
 bool gShowChannelsTab = true;
 
+// Theme-independent geometry/flex styles shared across Direct/Channel rows to avoid
+// thousands of per-widget inline style allocations when switching tabs on ESP32-S3.
+bool gRowStylesInited = false;
+lv_style_t gPeerRowStyle;
+lv_style_t gPeerColStyle;
+lv_style_t gPeerLineStyle;
+lv_style_t gPeerAvStyle;
+
+void ensureRowStyles() {
+  if (gRowStylesInited) return;
+  gRowStylesInited = true;
+
+  lv_style_init(&gPeerRowStyle);
+  lv_style_set_bg_opa(&gPeerRowStyle, LV_OPA_TRANSP);
+  lv_style_set_border_width(&gPeerRowStyle, 0);
+  lv_style_set_radius(&gPeerRowStyle, 12);
+  lv_style_set_pad_top(&gPeerRowStyle, 0);
+  lv_style_set_pad_bottom(&gPeerRowStyle, 0);
+  lv_style_set_pad_left(&gPeerRowStyle, 6);
+  lv_style_set_pad_right(&gPeerRowStyle, 8);
+  lv_style_set_margin_left(&gPeerRowStyle, 6);
+  lv_style_set_margin_right(&gPeerRowStyle, 6);
+  lv_style_set_width(&gPeerRowStyle, layout::kScreenW - 12);
+  lv_style_set_height(&gPeerRowStyle, 44);
+  lv_style_set_layout(&gPeerRowStyle, LV_LAYOUT_FLEX);
+  lv_style_set_flex_flow(&gPeerRowStyle, LV_FLEX_FLOW_ROW);
+  lv_style_set_flex_main_place(&gPeerRowStyle, LV_FLEX_ALIGN_START);
+  lv_style_set_flex_cross_place(&gPeerRowStyle, LV_FLEX_ALIGN_CENTER);
+  lv_style_set_flex_track_place(&gPeerRowStyle, LV_FLEX_ALIGN_CENTER);
+  lv_style_set_pad_column(&gPeerRowStyle, 9);
+
+  lv_style_init(&gPeerColStyle);
+  lv_style_set_bg_opa(&gPeerColStyle, LV_OPA_TRANSP);
+  lv_style_set_border_width(&gPeerColStyle, 0);
+  lv_style_set_pad_all(&gPeerColStyle, 0);
+  lv_style_set_radius(&gPeerColStyle, 0);
+  lv_style_set_flex_grow(&gPeerColStyle, 1);
+  lv_style_set_height(&gPeerColStyle, LV_SIZE_CONTENT);
+  lv_style_set_layout(&gPeerColStyle, LV_LAYOUT_FLEX);
+  lv_style_set_flex_flow(&gPeerColStyle, LV_FLEX_FLOW_COLUMN);
+  lv_style_set_pad_row(&gPeerColStyle, 1);
+
+  lv_style_init(&gPeerLineStyle);
+  lv_style_set_bg_opa(&gPeerLineStyle, LV_OPA_TRANSP);
+  lv_style_set_border_width(&gPeerLineStyle, 0);
+  lv_style_set_pad_all(&gPeerLineStyle, 0);
+  lv_style_set_radius(&gPeerLineStyle, 0);
+  lv_style_set_width(&gPeerLineStyle, LV_PCT(100));
+  lv_style_set_height(&gPeerLineStyle, LV_SIZE_CONTENT);
+  lv_style_set_layout(&gPeerLineStyle, LV_LAYOUT_FLEX);
+  lv_style_set_flex_flow(&gPeerLineStyle, LV_FLEX_FLOW_ROW);
+  lv_style_set_flex_main_place(&gPeerLineStyle, LV_FLEX_ALIGN_SPACE_BETWEEN);
+  lv_style_set_flex_cross_place(&gPeerLineStyle, LV_FLEX_ALIGN_CENTER);
+  lv_style_set_flex_track_place(&gPeerLineStyle, LV_FLEX_ALIGN_CENTER);
+  lv_style_set_pad_column(&gPeerLineStyle, 6);
+
+  lv_style_init(&gPeerAvStyle);
+  lv_style_set_border_width(&gPeerAvStyle, 0);
+  lv_style_set_pad_all(&gPeerAvStyle, 0);
+  lv_style_set_width(&gPeerAvStyle, 30);
+  lv_style_set_height(&gPeerAvStyle, 30);
+  lv_style_set_radius(&gPeerAvStyle, 10);
+  lv_style_set_bg_opa(&gPeerAvStyle, LV_OPA_COVER);
+}
+
 void clearChrome(lv_obj_t* obj) {
   lv_obj_set_style_bg_opa(obj, LV_OPA_TRANSP, 0);
   lv_obj_set_style_border_width(obj, 0, 0);
@@ -143,24 +208,32 @@ class MessagesScreen final : public IScreen {
     lv_obj_set_floating(fab, true);
     lv_obj_align(fab, LV_ALIGN_BOTTOM_RIGHT, -10, -8);
 
+    ensureRowStyles();
+    directLimit_ = kInitialDirectRows;
     rebuild();
   }
 
   void onShow(ScreenManager& mgr) override {
     (void)mgr;
     mesh_.syncDefaultMeshtasticChannel();
-    lastRev_ = 0xFFFFFFFFU;
-    rebuild();
+    if (lastRev_ != mesh_.revision()) {
+      directLimit_ = kInitialDirectRows;
+      rebuild();
+    }
   }
 
   void onTick(uint32_t nowMs, ScreenManager& mgr) override {
     (void)mgr;
+    lastTickMs_ = nowMs;
     if (mesh_.revision() != lastRev_) {
+      if (listBox_ != nullptr && lv_obj_is_scrolling(listBox_)) {
+        return;
+      }
       const uint16_t curUnread = mesh_.totalUnreadCount();
-      const bool scrolledDown =
-          (!gShowChannelsTab && listBox_ != nullptr && lv_obj_get_scroll_y(listBox_) > 16);
-      // Avoid interrupting active scrolling in Direct tab on every incoming SoCalMesh header
-      if (!scrolledDown || curUnread != lastUnread_ || (nowMs - lastRebuildMs_) >= 6000U) {
+      const uint32_t minIntervalMs = gShowChannelsTab ? 3000U : 5000U;
+      // Always throttle background RF header churn (prevents CPU livelock on busy meshes)
+      // while refreshing immediately whenever an actual unread message arrives.
+      if (curUnread != lastUnread_ || (nowMs - lastRebuildMs_) >= minIntervalMs) {
         lastUnread_ = curUnread;
         lastRebuildMs_ = nowMs;
         rebuild();
@@ -254,9 +327,10 @@ class MessagesScreen final : public IScreen {
     }
   }
 
-  void rebuild() {
+  void rebuild(bool resetScroll = false) {
     lastRev_ = mesh_.revision();
     lastUnread_ = mesh_.totalUnreadCount();
+    lastRebuildMs_ = lastTickMs_;
     const core::MeshProtocol proto = mesh_.activeProtocol();
     const auto& rc = radio_.config();
 
@@ -268,9 +342,10 @@ class MessagesScreen final : public IScreen {
     lv_label_set_text(protoLbl_, subBuf);
 
     // Preserve scroll position and focused peer across live background updates
-    const int32_t savedScrollY = (listBox_ != nullptr) ? lv_obj_get_scroll_y(listBox_) : 0;
+    const int32_t savedScrollY =
+        (!resetScroll && listBox_ != nullptr) ? lv_obj_get_scroll_y(listBox_) : 0;
     uint32_t focusedPeerId = 0U;
-    if (!gShowChannelsTab && group_ != nullptr && listBox_ != nullptr) {
+    if (!resetScroll && !gShowChannelsTab && group_ != nullptr && listBox_ != nullptr) {
       lv_obj_t* foc = lv_group_get_focused(group_);
       if (foc != nullptr && lv_obj_get_parent(foc) == listBox_) {
         focusedPeerId =
@@ -281,11 +356,18 @@ class MessagesScreen final : public IScreen {
     lv_obj_clean(listBox_);
     if (gShowChannelsTab) {
       buildChannelsTab(proto);
+      if (resetScroll && listBox_ != nullptr) {
+        lv_obj_scroll_to_y(listBox_, 0, LV_ANIM_OFF);
+      }
     } else {
       buildDirectTab(proto, focusedPeerId);
-      if (savedScrollY > 0 && listBox_ != nullptr) {
-        lv_obj_update_layout(listBox_);
-        lv_obj_scroll_to_y(listBox_, savedScrollY, LV_ANIM_OFF);
+      if (listBox_ != nullptr) {
+        if (savedScrollY > 0) {
+          lv_obj_update_layout(listBox_);
+          lv_obj_scroll_to_y(listBox_, savedScrollY, LV_ANIM_OFF);
+        } else {
+          lv_obj_scroll_to_y(listBox_, 0, LV_ANIM_OFF);
+        }
       }
     }
   }
@@ -372,12 +454,8 @@ class MessagesScreen final : public IScreen {
       lv_obj_set_event_bubble(tagLbl, true);
 
       lv_obj_t* botLine = lv_obj_create(col);
-      clearChrome(botLine);
-      lv_obj_set_size(botLine, LV_PCT(100), LV_SIZE_CONTENT);
-      lv_obj_set_flex_flow(botLine, LV_FLEX_FLOW_ROW);
-      lv_obj_set_flex_align(botLine, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
-                            LV_FLEX_ALIGN_CENTER);
-      lv_obj_set_style_pad_column(botLine, 6, 0);
+      lv_obj_set_scrollable(botLine, false);
+      lv_obj_add_style(botLine, &gPeerLineStyle, 0);
       lv_obj_set_event_bubble(botLine, true);
 
       lv_obj_t* prevLbl = lv_label_create(botLine);
@@ -497,20 +575,16 @@ class MessagesScreen final : public IScreen {
     };
     auto peerRank = [&](const core::MeshPeer* p) -> uint8_t {
       if (p == nullptr) return 9U;
-      if (p->pinned) return 0U;
       if (isInfra(p)) return 5U;
-      if (p->unread > 0U) return 1U;
-      if (p->lastPreview[0] != '\0') return 2U;
-      if (!core::isAnonymousPeerStub(*p)) return 3U;
-      return 4U;
+      return core::meshPeerDisplayRank(*p);
     };
 
-    size_t idxs[MeshService::kMaxPeers]{};
+    uint16_t idxs[MeshService::kMaxPeers]{};
     size_t count = 0;
     for (size_t i = 0; i < mesh_.peerCount(); ++i) {
       const auto* p = mesh_.peerAt(i);
       if (p != nullptr && p->protocol == proto) {
-        idxs[count++] = i;
+        idxs[count++] = static_cast<uint16_t>(i);
       }
     }
     for (size_t i = 0; i < count; ++i) {
@@ -520,7 +594,7 @@ class MessagesScreen final : public IScreen {
         const uint8_t ra = peerRank(a);
         const uint8_t rb = peerRank(b);
         if (rb < ra || (rb == ra && b->lastHeardSec > a->lastHeardSec)) {
-          const size_t tmp = idxs[i];
+          const uint16_t tmp = idxs[i];
           idxs[i] = idxs[j];
           idxs[j] = tmp;
         }
@@ -558,8 +632,10 @@ class MessagesScreen final : public IScreen {
     bool showedAnonHdr = false;
     bool showedInfraHdr = false;
     size_t rowInGroup = 0;
+    size_t renderedTotal = 0;
     size_t infraShown = 0;
     size_t anonShown = 0;
+    size_t remainingCount = 0;
     static constexpr size_t kMaxInfraRows = 24;
     static constexpr size_t kMaxAnonRows = 20;
 
@@ -571,6 +647,14 @@ class MessagesScreen final : public IScreen {
       const bool anon = !p->pinned && !infra && core::isAnonymousPeerStub(*p);
       if (infra && infraShown >= kMaxInfraRows) continue;
       if (anon && anonShown >= kMaxAnonRows) continue;
+
+      // Always render all Pinned + Unread peers; paginate the rest so switching to Direct
+      // stays instant (<20ms) even with 160 active peers on busy regional meshes.
+      const bool mustShow = p->pinned || p->unread > 0U;
+      if (!mustShow && renderedTotal >= directLimit_) {
+        ++remainingCount;
+        continue;
+      }
 
       if (p->pinned && !showedPinnedHdr) {
         showedPinnedHdr = true;
@@ -598,18 +682,11 @@ class MessagesScreen final : public IScreen {
       }
       if (infra) ++infraShown;
       if (anon) ++anonShown;
+      ++renderedTotal;
 
       lv_obj_t* row = lv_button_create(listBox_);
-      clearChrome(row);
-      lv_obj_set_size(row, layout::kScreenW - 12, 44);
-      lv_obj_set_style_margin_left(row, 6, 0);
-      lv_obj_set_style_margin_right(row, 6, 0);
-      lv_obj_set_style_radius(row, 12, 0);
-      lv_obj_set_style_pad_left(row, 6, 0);
-      lv_obj_set_style_pad_right(row, 8, 0);
-      lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-      lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-      lv_obj_set_style_pad_column(row, 9, 0);
+      lv_obj_set_scrollable(row, false);
+      lv_obj_add_style(row, &gPeerRowStyle, 0);
       lv_obj_add_style(row, Theme::rowFocusStyle(), LV_STATE_FOCUS_KEY);
       lv_obj_add_style(row, Theme::pressedStyle(), LV_STATE_PRESSED);
       if (rowInGroup > 0) {
@@ -624,11 +701,9 @@ class MessagesScreen final : public IScreen {
       // Rounded-10 initials avatar
       const auto hue = peerHueForId(p->nodeId);
       lv_obj_t* av = lv_obj_create(row);
-      clearChrome(av);
-      lv_obj_set_size(av, 30, 30);
-      lv_obj_set_style_radius(av, 10, 0);
+      lv_obj_set_scrollable(av, false);
+      lv_obj_add_style(av, &gPeerAvStyle, 0);
       lv_obj_set_style_bg_color(av, lv_color_hex(hue.bg), 0);
-      lv_obj_set_style_bg_opa(av, LV_OPA_COVER, 0);
       lv_obj_set_event_bubble(av, true);
 
       char initBuf[5]{};
@@ -642,20 +717,13 @@ class MessagesScreen final : public IScreen {
 
       // Text column
       lv_obj_t* col = lv_obj_create(row);
-      clearChrome(col);
-      lv_obj_set_flex_grow(col, 1);
-      lv_obj_set_height(col, LV_SIZE_CONTENT);
-      lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-      lv_obj_set_style_pad_row(col, 1, 0);
+      lv_obj_set_scrollable(col, false);
+      lv_obj_add_style(col, &gPeerColStyle, 0);
       lv_obj_set_event_bubble(col, true);
 
       lv_obj_t* topLine = lv_obj_create(col);
-      clearChrome(topLine);
-      lv_obj_set_size(topLine, LV_PCT(100), LV_SIZE_CONTENT);
-      lv_obj_set_flex_flow(topLine, LV_FLEX_FLOW_ROW);
-      lv_obj_set_flex_align(topLine, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
-                            LV_FLEX_ALIGN_CENTER);
-      lv_obj_set_style_pad_column(topLine, 6, 0);
+      lv_obj_set_scrollable(topLine, false);
+      lv_obj_add_style(topLine, &gPeerLineStyle, 0);
       lv_obj_set_event_bubble(topLine, true);
 
       lv_obj_t* nameLbl = lv_label_create(topLine);
@@ -700,12 +768,8 @@ class MessagesScreen final : public IScreen {
       lv_obj_set_event_bubble(metaLbl, true);
 
       lv_obj_t* botLine = lv_obj_create(col);
-      clearChrome(botLine);
-      lv_obj_set_size(botLine, LV_PCT(100), LV_SIZE_CONTENT);
-      lv_obj_set_flex_flow(botLine, LV_FLEX_FLOW_ROW);
-      lv_obj_set_flex_align(botLine, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
-                            LV_FLEX_ALIGN_CENTER);
-      lv_obj_set_style_pad_column(botLine, 6, 0);
+      lv_obj_set_scrollable(botLine, false);
+      lv_obj_add_style(botLine, &gPeerLineStyle, 0);
       lv_obj_set_event_bubble(botLine, true);
 
       char fallbackPrev[40];
@@ -746,6 +810,52 @@ class MessagesScreen final : public IScreen {
         lv_group_focus_obj(row);
       }
     }
+
+    if (remainingCount > 0 && directLimit_ < kMaxDirectRows) {
+      lv_obj_t* moreBtn = lv_button_create(listBox_);
+      clearChrome(moreBtn);
+      lv_obj_set_size(moreBtn, layout::kScreenW - 20, 34);
+      lv_obj_set_style_margin_left(moreBtn, 10, 0);
+      lv_obj_set_style_margin_top(moreBtn, 6, 0);
+      lv_obj_set_style_radius(moreBtn, 10, 0);
+      lv_obj_set_style_bg_color(moreBtn, lv_color_hex(colors::kTile), 0);
+      lv_obj_set_style_bg_opa(moreBtn, LV_OPA_COVER, 0);
+      lv_obj_add_style(moreBtn, Theme::rowFocusStyle(), LV_STATE_FOCUS_KEY);
+      lv_obj_add_style(moreBtn, Theme::pressedStyle(), LV_STATE_PRESSED);
+      lv_obj_add_event_cb(
+          moreBtn,
+          [](lv_event_t* e) {
+            auto* self = static_cast<MessagesScreen*>(lv_event_get_user_data(e));
+            if (self == nullptr) return;
+            self->directLimit_ += kDirectPageStep;
+            if (self->directLimit_ > kMaxDirectRows) self->directLimit_ = kMaxDirectRows;
+            self->rebuild(false);
+          },
+          LV_EVENT_CLICKED, this);
+
+      char moreBuf[48];
+      snprintf(moreBuf, sizeof(moreBuf), "Show more nodes (%u more)",
+               static_cast<unsigned>(remainingCount));
+      lv_obj_t* lbl = lv_label_create(moreBtn);
+      lv_label_set_text(lbl, moreBuf);
+      lv_obj_set_style_text_font(lbl, Theme::fontBody12(), 0);
+      lv_obj_set_style_text_color(lbl, lv_color_hex(colors::kPrimary), 0);
+      lv_obj_center(lbl);
+      lv_obj_set_event_bubble(lbl, true);
+      lv_group_add_obj(group_, moreBtn);
+    } else if (remainingCount > 0) {
+      char capBuf[56];
+      snprintf(capBuf, sizeof(capBuf), "Showing top %u of %u nodes · Pin favorites with [F]",
+               static_cast<unsigned>(renderedTotal), static_cast<unsigned>(count));
+      lv_obj_t* capLbl = lv_label_create(listBox_);
+      lv_label_set_text(capLbl, capBuf);
+      lv_obj_set_width(capLbl, layout::kScreenW - 20);
+      lv_obj_set_style_margin_left(capLbl, 10, 0);
+      lv_obj_set_style_margin_top(capLbl, 6, 0);
+      lv_obj_set_style_text_align(capLbl, LV_TEXT_ALIGN_CENTER, 0);
+      lv_obj_set_style_text_font(capLbl, Theme::fontKeycap9(), 0);
+      lv_obj_set_style_text_color(capLbl, lv_color_hex(colors::kTextMuted), 0);
+    }
   }
 
   static void addUnreadBadge(lv_obj_t* parent, uint16_t unread) {
@@ -774,7 +884,8 @@ class MessagesScreen final : public IScreen {
     auto* self = static_cast<MessagesScreen*>(ctx);
     if (self == nullptr) return;
     gShowChannelsTab = (idx == 1);
-    self->rebuild();
+    self->directLimit_ = kInitialDirectRows;
+    self->rebuild(true);
   }
 
   static void onFabClick(void* ctx) {
@@ -803,6 +914,10 @@ class MessagesScreen final : public IScreen {
     self->mgr_->push(core::ScreenId::Conversation);
   }
 
+  static constexpr size_t kInitialDirectRows = 24;
+  static constexpr size_t kDirectPageStep = 24;
+  static constexpr size_t kMaxDirectRows = 96;
+
   MeshService& mesh_;
   radio::RadioService& radio_;
   ScreenManager* mgr_ = nullptr;
@@ -810,7 +925,9 @@ class MessagesScreen final : public IScreen {
   SegmentedControl tabs_{};
   lv_obj_t* protoLbl_ = nullptr;
   lv_obj_t* listBox_ = nullptr;
+  size_t directLimit_ = kInitialDirectRows;
   uint32_t lastRev_ = 0;
+  uint32_t lastTickMs_ = 0;
   uint32_t lastRebuildMs_ = 0;
   uint16_t lastUnread_ = 0;
 };

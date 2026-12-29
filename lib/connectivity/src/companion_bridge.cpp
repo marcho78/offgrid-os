@@ -276,10 +276,18 @@ void CompanionBridge::onIncomingMeshMessage(const core::MeshMessage& msg) {
     const uint32_t toNode =
         msg.isChannel ? core::meshtastic::kBroadcastAddr : mesh_->identity().meshtasticNodeId;
     const uint8_t chSlot = msg.isChannel ? findMeshtasticSlotByChannelId(msg.channelId) : 0;
+    const uint32_t pktId = (msg.packetId != 0U) ? msg.packetId : mesh_->nextExternalPacketId();
+    const core::MeshPeer* senderPeer =
+        (!msg.isChannel && msg.pkiEncrypted)
+            ? mesh_->findPeer(core::MeshProtocol::Meshtastic, msg.peerNodeId)
+            : nullptr;
+    const uint8_t* pubKey =
+        (senderPeer != nullptr && senderPeer->hasPubKey) ? senderPeer->pubKey : nullptr;
     const size_t n = mt::encodeFromRadioTextPacket(
-        nextMtSeq(), msg.peerNodeId, toNode, chSlot, msg.packetId,
+        nextMtSeq(), msg.peerNodeId, toNode, chSlot, pktId,
         validEpochOr(msg.timestampSec, currentEpochSec()), msg.snrDb,
-        static_cast<int32_t>(std::lround(msg.rssiDbm)), msg.text, txScratch_, sizeof(txScratch_));
+        static_cast<int32_t>(std::lround(msg.rssiDbm)), msg.text, txScratch_, sizeof(txScratch_),
+        msg.pkiEncrypted, pubKey);
     if (n > 0) {
       sendMeshtasticBroadcast(txScratch_, n);
     }
@@ -331,7 +339,7 @@ void CompanionBridge::onMeshtasticPeerUpdated(const core::MeshPeer& peer) {
       peer.hasPubKey ? peer.pubKey : nullptr, peer.hasPosition, peer.latE7, peer.lonE7,
       peer.altMeters, peer.lastSnrDb,
       validEpochOr(peer.lastHeardSec, currentEpochSec()), peer.lastHops, txScratch_,
-      sizeof(txScratch_));
+      sizeof(txScratch_), peer.pinned);
   sendMeshtasticBroadcast(txScratch_, n);
 }
 
@@ -1654,6 +1662,26 @@ void CompanionBridge::handleMeshtasticAdmin(const mt::ToRadioParsed& parsed, boo
       break;
     }
 
+    case mt::AdminKind::SetFavoriteNode: {
+      if (adm.targetNodeNum != 0U) {
+        mesh_->setPeerPinned(core::MeshProtocol::Meshtastic, adm.targetNodeNum, true);
+        Serial.printf("[COMPANION MT] Admin set_favorite_node !%08lx\n",
+                      static_cast<unsigned long>(adm.targetNodeNum));
+      }
+      sendRoutingAck(0U);
+      break;
+    }
+
+    case mt::AdminKind::RemoveFavoriteNode: {
+      if (adm.targetNodeNum != 0U) {
+        mesh_->setPeerPinned(core::MeshProtocol::Meshtastic, adm.targetNodeNum, false);
+        Serial.printf("[COMPANION MT] Admin remove_favorite_node !%08lx\n",
+                      static_cast<unsigned long>(adm.targetNodeNum));
+      }
+      sendRoutingAck(0U);
+      break;
+    }
+
     case mt::AdminKind::CommitEditSettings: {
       Serial.printf("[COMPANION MT] Admin commit_edit_settings (ch=%d lora=%d)\n",
                     mtEditHasChannels_ ? 1 : 0, mtEditHasLora_ ? 1 : 0);
@@ -1698,20 +1726,36 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
     const bool configOnly = (parsed.wantConfigId == mt::kSpecialNonceOnlyConfig);
     const bool nodesOnly = (parsed.wantConfigId == mt::kSpecialNonceOnlyNodes);
 #if defined(LILYOS_COMPACT_RAM)
-    const size_t maxPeers = viaTcp ? 64U : 24U;
+    const size_t maxPeers = viaTcp ? 40U : 24U;
 #else
-    const size_t maxPeers = viaTcp ? 64U : 40U;
+    const size_t maxPeers = viaTcp ? mesh::MeshService::kMaxPeers : 100U;
 #endif
 
-    // Count exact Meshtastic peers we will emit so MyNodeInfo.nodedb_count matches 100%
-    size_t mtPeerCount = 0;
+    // Rank Meshtastic peers so pinned favorites, active DMs, and named/PKI nodes ALWAYS sync first
+    // (instead of truncating on raw unsorted storage indices).
+    uint16_t rankedIdxs[mesh::MeshService::kMaxPeers]{};
+    size_t mtTotal = 0;
     const size_t totalPeers = mesh_->peerCount();
-    for (size_t i = 0; i < totalPeers && mtPeerCount < maxPeers; ++i) {
+    for (size_t i = 0; i < totalPeers && mtTotal < mesh::MeshService::kMaxPeers; ++i) {
       const auto* p = mesh_->peerAt(i);
       if (p != nullptr && p->protocol == core::MeshProtocol::Meshtastic) {
-        ++mtPeerCount;
+        rankedIdxs[mtTotal++] = static_cast<uint16_t>(i);
       }
     }
+    for (size_t i = 0; i < mtTotal; ++i) {
+      for (size_t j = i + 1; j < mtTotal; ++j) {
+        const auto* a = mesh_->peerAt(rankedIdxs[i]);
+        const auto* b = mesh_->peerAt(rankedIdxs[j]);
+        const uint8_t ra = core::meshPeerDisplayRank(*a);
+        const uint8_t rb = core::meshPeerDisplayRank(*b);
+        if (rb < ra || (rb == ra && b->lastHeardSec > a->lastHeardSec)) {
+          const uint16_t tmp = rankedIdxs[i];
+          rankedIdxs[i] = rankedIdxs[j];
+          rankedIdxs[j] = tmp;
+        }
+      }
+    }
+    const size_t mtPeerCount = (mtTotal < maxPeers) ? mtTotal : maxPeers;
 
     Serial.printf("[COMPANION MT] WantConfig id=%lu mode=%s peers=%u (%s)\n",
                   static_cast<unsigned long>(parsed.wantConfigId),
@@ -1777,19 +1821,17 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
       sendMeshtasticAllChannels(viaTcp);
     }
 
-    // Stage 2 (69421 NODES_ONLY or legacy FULL): Remote Meshtastic peer NodeInfos ONLY
+    // Stage 2 (69421 NODES_ONLY or legacy FULL): Remote Meshtastic peer NodeInfos (ranked!)
     if (!configOnly) {
-      size_t sentPeers = 0;
-      for (size_t i = 0; i < totalPeers && sentPeers < maxPeers; ++i) {
-        const auto* p = mesh_->peerAt(i);
-        if (p == nullptr || p->protocol != core::MeshProtocol::Meshtastic) continue;
+      for (size_t k = 0; k < mtPeerCount; ++k) {
+        const auto* p = mesh_->peerAt(rankedIdxs[k]);
+        if (p == nullptr) continue;
         const size_t n = mt::encodeFromRadioNodeInfo(
             nextMtSeq(), p->nodeId, p->longName, p->shortName, p->hasPubKey ? p->pubKey : nullptr,
             p->hasPosition, p->latE7, p->lonE7, p->altMeters, p->lastSnrDb,
             validEpochOr(p->lastHeardSec, currentEpochSec()), p->lastHops, txScratch_,
-            sizeof(txScratch_));
+            sizeof(txScratch_), p->pinned);
         sendMeshtasticFromRadio(txScratch_, n, viaTcp);
-        ++sentPeers;
       }
     }
 

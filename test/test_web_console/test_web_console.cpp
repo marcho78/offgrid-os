@@ -87,6 +87,13 @@ void test_json_escape_and_flat_parser() {
   int64_t aVal = 0;
   TEST_ASSERT_TRUE(jsonGetInt(subPtr, subLen, "a", aVal));
   TEST_ASSERT_EQUAL_INT64(1, aVal);
+
+  // Verify jsonEscape drops broken trailing UTF-8 bytes while preserving valid multi-byte UTF-8
+  char escUtf8[64]{};
+  jsonEscape("cross \xE2\x9C\x9D\xEF", escUtf8, sizeof(escUtf8));
+  TEST_ASSERT_EQUAL_STRING("cross \xE2\x9C\x9D", escUtf8);
+  jsonEscape("ok \xF0\x9F\x9A\x80!", escUtf8, sizeof(escUtf8));
+  TEST_ASSERT_EQUAL_STRING("ok \xF0\x9F\x9A\x80!", escUtf8);
 }
 
 void test_mirror_rle_encoder() {

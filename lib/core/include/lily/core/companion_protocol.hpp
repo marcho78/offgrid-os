@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include "lily/core/mesh_types.hpp"
 #include "lily/core/meshtastic_codec.hpp"
 #include "lily/core/radio_regions.hpp"
 
@@ -799,6 +800,8 @@ enum class AdminKind : uint8_t {
   SetChannel,
   SetConfig,
   SetModuleConfig,
+  SetFavoriteNode,
+  RemoveFavoriteNode,
   BeginEditSettings,
   CommitEditSettings,
 };
@@ -846,6 +849,7 @@ struct AdminParsed {
   AdminKind kind = AdminKind::Unknown;
   uint32_t requestArg = 0;  // get_channel_request (1-based), get_config_request, get_module_config_request
   uint32_t setConfigField = 0;
+  uint32_t targetNodeNum = 0;  // set_favorite_node (39) / remove_favorite_node (40)
   AdminChannelSpec channel{};
   AdminLoRaSpec lora{};
   char ownerLongName[28]{};
@@ -1222,6 +1226,18 @@ inline bool parseAdminMessage(const uint8_t* buf, size_t len, AdminParsed& out) 
       // set_module_config
       if (!core::meshtastic::detail::pbSkipField(buf, len, pos, wt)) return false;
       out.kind = AdminKind::SetModuleConfig;
+    } else if (field == 39U && wt == 0U) {
+      // set_favorite_node (uint32)
+      uint64_t v = 0;
+      if (!core::meshtastic::detail::pbReadVarint(buf, len, pos, v)) return false;
+      out.kind = AdminKind::SetFavoriteNode;
+      out.targetNodeNum = static_cast<uint32_t>(v);
+    } else if (field == 40U && wt == 0U) {
+      // remove_favorite_node (uint32)
+      uint64_t v = 0;
+      if (!core::meshtastic::detail::pbReadVarint(buf, len, pos, v)) return false;
+      out.kind = AdminKind::RemoveFavoriteNode;
+      out.targetNodeNum = static_cast<uint32_t>(v);
     } else if (field == 64U && wt == 0U) {
       uint64_t v = 0;
       if (!core::meshtastic::detail::pbReadVarint(buf, len, pos, v)) return false;
@@ -1324,11 +1340,16 @@ inline size_t encodeUserInner(uint32_t nodeNum,
   size_t uPos = 0;
   char idStr[12];
   snprintf(idStr, sizeof(idStr), "!%08lx", static_cast<unsigned long>(nodeNum));
+  char safeLong[32]{};
+  char safeShort[8]{};
+  core::sanitizeUtf8Copy((longName && longName[0]) ? longName : idStr, safeLong, sizeof(safeLong));
+  core::sanitizeUtf8Copy((shortName && shortName[0]) ? shortName : "NODE", safeShort,
+                         sizeof(safeShort));
   core::meshtastic::detail::pbWriteStringField(userBuf, cap, uPos, 1, idStr);
   core::meshtastic::detail::pbWriteStringField(userBuf, cap, uPos, 2,
-                                               (longName && longName[0]) ? longName : idStr);
+                                               safeLong[0] ? safeLong : idStr);
   core::meshtastic::detail::pbWriteStringField(userBuf, cap, uPos, 3,
-                                               (shortName && shortName[0]) ? shortName : "NODE");
+                                               safeShort[0] ? safeShort : "NODE");
   core::meshtastic::detail::pbWriteVarintField(userBuf, cap, uPos, 5,
                                                core::meshtastic::kHwModelTDeck);
   if (pubKey32 != nullptr) {
@@ -1350,7 +1371,8 @@ inline size_t encodeFromRadioNodeInfo(uint32_t seqId,
                                       uint32_t lastHeardSec,
                                       uint8_t hopsAway,
                                       uint8_t* out,
-                                      size_t cap) {
+                                      size_t cap,
+                                      bool isFavorite = false) {
   uint8_t userBuf[112]{};
   const size_t uPos =
       encodeUserInner(nodeNum, longName, shortName, pubKey32, userBuf, sizeof(userBuf));
@@ -1371,8 +1393,11 @@ inline size_t encodeFromRadioNodeInfo(uint32_t seqId,
   }
   detail::pbWriteFloatField(inner, sizeof(inner), ipos, 4, snrDb);
   core::meshtastic::detail::pbWriteFixed32Field(inner, sizeof(inner), ipos, 5, lastHeardSec);
-  if (hopsAway > 0) {
-    core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 9, hopsAway);
+  // optional uint32 hops_away = 9 (emit 0 explicitly so direct nodes show "0 hops")
+  core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 9, hopsAway);
+  if (isFavorite) {
+    // bool is_favorite = 10
+    core::meshtastic::detail::pbWriteVarintField(inner, sizeof(inner), ipos, 10, 1U);
   }
 
   size_t pos = 0;
@@ -1922,15 +1947,20 @@ inline size_t encodeFromRadioTextPacket(uint32_t seqId,
                                         int32_t rxRssiDbm,
                                         const char* text,
                                         uint8_t* out,
-                                        size_t cap) {
+                                        size_t cap,
+                                        bool pkiEncrypted = false,
+                                        const uint8_t* publicKey32 = nullptr) {
+  char safeText[184]{};
+  core::sanitizeUtf8Copy(text ? text : "", safeText, sizeof(safeText));
+
   uint8_t dataBuf[200]{};
   size_t dpos = 0;
   core::meshtastic::detail::pbWriteVarintField(
       dataBuf, sizeof(dataBuf), dpos, 1,
       static_cast<uint64_t>(core::meshtastic::PortNum::TextMessage));
-  core::meshtastic::detail::pbWriteStringField(dataBuf, sizeof(dataBuf), dpos, 2, text);
+  core::meshtastic::detail::pbWriteStringField(dataBuf, sizeof(dataBuf), dpos, 2, safeText);
 
-  uint8_t pktBuf[248]{};
+  uint8_t pktBuf[296]{};
   size_t ppos = 0;
   core::meshtastic::detail::pbWriteFixed32Field(pktBuf, sizeof(pktBuf), ppos, 1, fromNode);
   core::meshtastic::detail::pbWriteFixed32Field(pktBuf, sizeof(pktBuf), ppos, 2, toNode);
@@ -1943,6 +1973,14 @@ inline size_t encodeFromRadioTextPacket(uint32_t seqId,
   core::meshtastic::detail::pbWriteFixed32Field(pktBuf, sizeof(pktBuf), ppos, 11, rxTimeSec);
   core::meshtastic::detail::pbWriteVarintField(pktBuf, sizeof(pktBuf), ppos, 12,
                                                static_cast<uint64_t>(static_cast<int64_t>(rxRssiDbm)));
+  if (pkiEncrypted) {
+    // MeshPacket.public_key = 16 (32B X25519 key; include when it still fits within 256B BLE slot)
+    if (publicKey32 != nullptr && ppos + 38U <= 246U) {
+      core::meshtastic::detail::pbWriteBytesField(pktBuf, sizeof(pktBuf), ppos, 16, publicKey32, 32);
+    }
+    // MeshPacket.pki_encrypted = 17 (bool)
+    core::meshtastic::detail::pbWriteVarintField(pktBuf, sizeof(pktBuf), ppos, 17, 1U);
+  }
 
   size_t pos = 0;
   if (!core::meshtastic::detail::pbWriteVarintField(out, cap, pos, 1, seqId)) return 0;
