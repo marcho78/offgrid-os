@@ -201,6 +201,7 @@ class MeshService {
     return (idx < peerCount_) ? &peers_[idx] : nullptr;
   }
   const core::MeshPeer* findPeer(core::MeshProtocol proto, uint32_t nodeId) const;
+  bool setPeerPinned(core::MeshProtocol proto, uint32_t nodeId, bool pinned);
 
   size_t messageCount() const { return msgCount_; }
   const core::MeshMessage* messageAt(size_t chronoIdx) const;
@@ -346,7 +347,7 @@ class MeshService {
   void removeHeardHint(core::MeshProtocol proto, uint8_t hashByte);
   void suggestNameForHash(core::MeshProtocol proto, uint8_t hashByte, char out[24]) const;
 
-  core::MeshPeer* upsertPeer(core::MeshProtocol proto, uint32_t nodeId);
+  core::MeshPeer* upsertPeer(core::MeshProtocol proto, uint32_t nodeId, bool fromRawHeader = false);
   core::MeshChannel* findChannelMut(uint8_t id);
   uint8_t allocateChannelId() const;
   void appendMessage(const core::MeshMessage& msg, const MessageRoute* route = nullptr);

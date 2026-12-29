@@ -105,6 +105,33 @@ class ConversationScreen final : public IScreen {
     lv_obj_set_style_text_font(subLbl_, Theme::fontLabel10(), 0);
     lv_obj_set_style_text_color(subLbl_, lv_color_hex(colors::kTextSecondary), 0);
 
+    // Pin / Favorite button for DM threads (keeps node locked at top of Direct list & immune to eviction)
+    if (!thread_.isChannel) {
+      pinBtn_ = lv_button_create(hdr);
+      clearChrome(pinBtn_);
+      lv_obj_set_size(pinBtn_, LV_SIZE_CONTENT, 22);
+      lv_obj_set_style_radius(pinBtn_, 11, 0);
+      lv_obj_set_style_bg_color(pinBtn_, lv_color_hex(colors::kTile), 0);
+      lv_obj_set_style_bg_opa(pinBtn_, LV_OPA_COVER, 0);
+      lv_obj_set_style_pad_left(pinBtn_, 7, 0);
+      lv_obj_set_style_pad_right(pinBtn_, 7, 0);
+      lv_obj_set_style_outline_color(pinBtn_, lv_color_hex(colors::kPrimary), LV_STATE_FOCUS_KEY);
+      lv_obj_set_style_outline_width(pinBtn_, 2, LV_STATE_FOCUS_KEY);
+      lv_obj_add_event_cb(
+          pinBtn_,
+          [](lv_event_t* e) {
+            static_cast<ConversationScreen*>(lv_event_get_user_data(e))->onPinClick();
+          },
+          LV_EVENT_CLICKED, this);
+      pinLbl_ = lv_label_create(pinBtn_);
+      lv_label_set_text(pinLbl_, "Pin");
+      lv_obj_set_style_text_font(pinLbl_, Theme::fontKeycap9(), 0);
+      lv_obj_set_style_text_color(pinLbl_, lv_color_hex(colors::kTextSecondary), 0);
+      lv_obj_center(pinLbl_);
+      lv_obj_set_event_bubble(pinLbl_, true);
+      lv_group_add_obj(group, pinBtn_);
+    }
+
     // Info button
     infoBtn_ = lv_button_create(hdr);
     clearChrome(infoBtn_);
@@ -292,6 +319,28 @@ class ConversationScreen final : public IScreen {
   }
 
  private:
+  void onPinClick() {
+    if (thread_.isChannel) return;
+    const core::MeshPeer* p = mesh_.findPeer(thread_.protocol, thread_.peerNodeId);
+    const bool nextPin = (p != nullptr) ? !p->pinned : true;
+    if (mesh_.setPeerPinned(thread_.protocol, thread_.peerNodeId, nextPin)) {
+      updatePinButton(nextPin);
+      if (mgr_ != nullptr) {
+        mgr_->showToast(nextPin ? "Pinned to top of Nodes" : "Unpinned node", ToastTone::Success,
+                        1600);
+      }
+    }
+  }
+
+  void updatePinButton(bool pinned) {
+    if (pinBtn_ == nullptr || pinLbl_ == nullptr) return;
+    lv_label_set_text(pinLbl_, pinned ? "Pinned" : "Pin");
+    lv_obj_set_style_bg_color(
+        pinBtn_, lv_color_hex(pinned ? colors::kPrimary : colors::kTile), 0);
+    lv_obj_set_style_text_color(
+        pinLbl_, lv_color_hex(pinned ? colors::kOnPrimary : colors::kTextSecondary), 0);
+  }
+
   void updateCounter() {
     const char* txt = lv_textarea_get_text(composer_);
     const size_t n = (txt != nullptr) ? std::strlen(txt) : 0U;
@@ -403,12 +452,14 @@ class ConversationScreen final : public IScreen {
                  p->hasPubKey ? "PKI" : "Ch key", static_cast<unsigned>(p->lastHops),
                  static_cast<double>(p->lastSnrDb));
         lv_label_set_text(subLbl_, sub);
+        updatePinButton(p->pinned);
       } else {
         lv_label_set_text(avLbl_, "DM");
         char nm[20];
         snprintf(nm, sizeof(nm), "!%08lx", static_cast<unsigned long>(thread_.peerNodeId));
         lv_label_set_text(titleLbl_, nm);
         lv_label_set_text(subLbl_, "Direct message");
+        updatePinButton(false);
       }
     }
 
@@ -596,6 +647,8 @@ class ConversationScreen final : public IScreen {
   core::ThreadKey thread_{};
 
   lv_obj_t* backBtn_ = nullptr;
+  lv_obj_t* pinBtn_ = nullptr;
+  lv_obj_t* pinLbl_ = nullptr;
   lv_obj_t* infoBtn_ = nullptr;
   lv_obj_t* avLbl_ = nullptr;
   lv_obj_t* titleLbl_ = nullptr;

@@ -27,7 +27,8 @@ constexpr const char* kPeersFile = "/mesh/peers.bin";
 constexpr const char* kMessagesFile = "/mesh/messages.bin";
 constexpr uint32_t kStoreMagic = 0x4C4D5348U;  // "LMSH"
 constexpr uint16_t kStoreVersion = 1;
-constexpr uint16_t kPeersStoreVersion = 2;
+constexpr uint16_t kPeersStoreVersion = 3;
+constexpr uint16_t kPeersStoreVersionLegacy = 2;
 
 void formatShortFromName(const char* name, uint32_t fallbackId, char out[8]) {
   size_t pos = 0;
@@ -376,7 +377,22 @@ const core::MeshPeer* MeshService::findPeer(core::MeshProtocol proto, uint32_t n
   return nullptr;
 }
 
-core::MeshPeer* MeshService::upsertPeer(core::MeshProtocol proto, uint32_t nodeId) {
+bool MeshService::setPeerPinned(core::MeshProtocol proto, uint32_t nodeId, bool pinned) {
+  if (nodeId == 0U || nodeId == core::meshtastic::kBroadcastAddr) return false;
+  core::MeshPeer* p = upsertPeer(proto, nodeId, false);
+  if (p == nullptr) return false;
+  if (p->pinned == pinned) return true;
+  p->pinned = pinned;
+  dirtyPeers_ = true;
+  ++revision_;
+  savePeersToFs();
+  dirtyPeers_ = false;
+  return true;
+}
+
+core::MeshPeer* MeshService::upsertPeer(core::MeshProtocol proto,
+                                        uint32_t nodeId,
+                                        bool fromRawHeader) {
   for (size_t i = 0; i < peerCount_; ++i) {
     if (peers_[i].protocol == proto && peers_[i].nodeId == nodeId) {
       return &peers_[i];
@@ -386,25 +402,42 @@ core::MeshPeer* MeshService::upsertPeer(core::MeshProtocol proto, uint32_t nodeI
   if (peerCount_ < kMaxPeers) {
     ++peerCount_;
   } else {
-    // Prefer evicting oldest Repeater/Sensor with no unread messages before evicting Chat/Room peers
-    auto isInfra = [](const core::MeshPeer& p) {
-      return p.protocol == core::MeshProtocol::MeshCore && (p.nodeRole == 2U || p.nodeRole == 4U);
+    // Tiered eviction (lowest tier evicted first, oldest lastHeardSec within tier):
+    //   0 = anonymous undecrypted "Node XXXX" stub (no name, no PKI, no DM history, unpinned)
+    //   1 = MeshCore relay/sensor infrastructure (unpinned, no unread)
+    //   2 = named/PKI peer with no DM history (unpinned, no unread)
+    //   3 = unpinned peer with DM history (no unread)
+    //   4 = protected (pinned or unread > 0) — never evicted unless entire table is protected
+    auto evictionTier = [](const core::MeshPeer& p) -> uint8_t {
+      if (p.pinned || p.unread > 0U) return 4U;
+      if (core::isAnonymousPeerStub(p)) return 0U;
+      if (p.protocol == core::MeshProtocol::MeshCore && (p.nodeRole == 2U || p.nodeRole == 4U)) {
+        return 1U;
+      }
+      if (p.lastPreview[0] == '\0') return 2U;
+      return 3U;
     };
-    slot = 0;
-    bool foundInfra = false;
+
+    size_t bestSlot = kMaxPeers;
+    uint8_t bestTier = 255U;
     uint32_t oldest = 0xFFFFFFFFU;
     for (size_t i = 0; i < kMaxPeers; ++i) {
-      if (peers_[i].unread > 0) continue;
-      const bool inf = isInfra(peers_[i]);
-      if (inf && (!foundInfra || peers_[i].lastHeardSec < oldest)) {
-        foundInfra = true;
+      const uint8_t tier = evictionTier(peers_[i]);
+      if (tier >= 4U) continue;
+      if (tier < bestTier || (tier == bestTier && peers_[i].lastHeardSec < oldest)) {
+        bestTier = tier;
         oldest = peers_[i].lastHeardSec;
-        slot = i;
-      } else if (!foundInfra && peers_[i].lastHeardSec < oldest) {
-        oldest = peers_[i].lastHeardSec;
-        slot = i;
+        bestSlot = i;
       }
     }
+    // Never let an undecrypted raw header evict a named, PKI-keyed, chatted, or pinned peer!
+    if (fromRawHeader && bestTier > 0U) {
+      return nullptr;
+    }
+    if (bestSlot >= kMaxPeers) {
+      return nullptr;
+    }
+    slot = bestSlot;
   }
   peers_[slot] = core::MeshPeer{};
   peers_[slot].protocol = proto;
@@ -1976,15 +2009,17 @@ void MeshService::handleMeshtasticRx(const radio::RadioPacket& pkt) {
         !isDuplicate(hdr.from, hdr.id)) {
       const uint8_t rawHops =
           (hdr.hopStart >= hdr.hopLimit) ? static_cast<uint8_t>(hdr.hopStart - hdr.hopLimit) : 0U;
-      core::MeshPeer* rawPeer = upsertPeer(core::MeshProtocol::Meshtastic, hdr.from);
-      rawPeer->lastRssiDbm = pkt.rssiDbm;
-      rawPeer->lastSnrDb = pkt.snrDb;
-      rawPeer->lastHops = rawHops;
-      rawPeer->lastHeardSec = currentEpochSec();
-      dirtyPeers_ = true;
-      ++revision_;
-      if (peerUpdatedCb_ != nullptr) {
-        peerUpdatedCb_(*rawPeer, peerUpdatedCtx_);
+      core::MeshPeer* rawPeer = upsertPeer(core::MeshProtocol::Meshtastic, hdr.from, true);
+      if (rawPeer != nullptr) {
+        rawPeer->lastRssiDbm = pkt.rssiDbm;
+        rawPeer->lastSnrDb = pkt.snrDb;
+        rawPeer->lastHops = rawHops;
+        rawPeer->lastHeardSec = currentEpochSec();
+        dirtyPeers_ = true;
+        ++revision_;
+        if (peerUpdatedCb_ != nullptr) {
+          peerUpdatedCb_(*rawPeer, peerUpdatedCtx_);
+        }
       }
     }
     // Record heard unknown channel hash (skip 0x00 PKI packets for other peers)
@@ -2605,8 +2640,14 @@ core::Error MeshService::sendAnnounce(bool zeroHop) {
       mtBitfield);
   if (wireLen == 0) return core::Error::InvalidArg;
   const core::Error txErr = radio_->transmit(txWire_, wireLen);
-  if (txErr == core::Error::Ok && mqttUplinkCb_ != nullptr) {
-    mqttUplinkCb_(defCh->name, txWire_, wireLen, true, mqttUplinkCtx_);
+  if (txErr == core::Error::Ok) {
+    if (repeaterCfg_.enabled) {
+      ++repeaterStats_.advertsSent;
+      ++revision_;
+    }
+    if (mqttUplinkCb_ != nullptr) {
+      mqttUplinkCb_(defCh->name, txWire_, wireLen, true, mqttUplinkCtx_);
+    }
   }
   return txErr;
 }
@@ -2635,8 +2676,14 @@ core::Error MeshService::sendPosition(int32_t latE7,
       sizeof(txWire_), mtBitfield);
   if (wireLen == 0) return core::Error::InvalidArg;
   const core::Error txErr = radio_->transmit(txWire_, wireLen);
-  if (txErr == core::Error::Ok && mqttUplinkCb_ != nullptr) {
-    mqttUplinkCb_(defCh->name, txWire_, wireLen, true, mqttUplinkCtx_);
+  if (txErr == core::Error::Ok) {
+    if (repeaterCfg_.enabled) {
+      ++repeaterStats_.advertsSent;
+      ++revision_;
+    }
+    if (mqttUplinkCb_ != nullptr) {
+      mqttUplinkCb_(defCh->name, txWire_, wireLen, true, mqttUplinkCtx_);
+    }
   }
   return txErr;
 }
@@ -2932,12 +2979,16 @@ void MeshService::loadPeersFromFs() {
   if (!f) return;
   FileHeader hdr{};
   if (f.read(reinterpret_cast<uint8_t*>(&hdr), sizeof(hdr)) == sizeof(hdr) &&
-      hdr.magic == kStoreMagic && hdr.version == kPeersStoreVersion && hdr.count <= kMaxPeers) {
+      hdr.magic == kStoreMagic &&
+      (hdr.version == kPeersStoreVersion || hdr.version == kPeersStoreVersionLegacy) &&
+      hdr.count <= kMaxPeers) {
+    const bool isLegacy = (hdr.version == kPeersStoreVersionLegacy);
     peerCount_ = 0;
     for (uint16_t i = 0; i < hdr.count; ++i) {
       core::MeshPeer p{};
       if (f.read(reinterpret_cast<uint8_t*>(&p), sizeof(p)) == sizeof(p)) {
         p.unread = 0;
+        if (isLegacy) p.pinned = false;
         peers_[peerCount_++] = p;
       }
     }

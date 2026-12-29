@@ -646,9 +646,16 @@ function renderList(){
 
   const chs=M.channels.filter(c=>c.protocol===ap&&(!q||c.name.toLowerCase().includes(q)));
   const peers=M.peers.filter(p=>p.protocol===ap&&(!q||(p.longName||'').toLowerCase().includes(q)||(p.shortName||'').toLowerCase().includes(q)||(p.nodeIdHex||'').toLowerCase().includes(q)));
-  const people=peers.filter(p=>!p.isRepeater).sort((a,b)=>(b.unread-a.unread)||(b.lastHeardSec-a.lastHeardSec));
+  const peerRank=p=>{
+    if(p.pinned)return 0;
+    if(p.unread>0)return 1;
+    if(p.lastPreview)return 2;
+    const anon=!p.hasPubKey&&(!p.longName||p.longName.startsWith('Node '));
+    return anon?4:3;
+  };
+  const people=peers.filter(p=>p.pinned||!p.isRepeater).sort((a,b)=>(peerRank(a)-peerRank(b))||(b.lastHeardSec-a.lastHeardSec));
   const roomServers=people.filter(p=>p.role===3);
-  const relays=peers.filter(p=>p.isRepeater).sort((a,b)=>b.lastHeardSec-a.lastHeardSec);
+  const relays=peers.filter(p=>!p.pinned&&p.isRepeater).sort((a,b)=>b.lastHeardSec-a.lastHeardSec);
   const hints=(M.hints||[]).filter(h=>h.protocol===ap&&h.suggestedName&&(!q||h.suggestedName.toLowerCase().includes(q)));
 
   const chRow=c=>{
@@ -679,7 +686,7 @@ function renderList(){
       <div class="av ${isRoom?'':'round'}" style="background:${p.isRepeater?'#B45309':avColor(nm)}">${esc(init)}${isRoom?'<span class="av-sub">⌂</span>':''}</div>
       <div class="conv-mid">
         <div class="conv-top">
-          <span class="conv-name">${esc(nm)}</span>
+          <span class="conv-name">${p.pinned?'★ ':''}${esc(nm)}</span>
           <span class="conv-time num">${fmtTime(p.lastHeardSec)}</span>
         </div>
         <div class="conv-bot">
@@ -1068,9 +1075,18 @@ function openInfoSheet(){
       <div class="crow"><span>Signal</span><strong class="num">${p.rssi.toFixed(0)} dBm · SNR ${p.snr.toFixed(1)} dB · ${p.hops}h</strong></div>
       <div class="crow"><span>Last Heard</span><strong class="num">${fmtAgo(p.lastHeardSec)}</strong></div>
       ${p.hasPosition?`<div class="crow"><span>Coordinates</span><strong class="mono">${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</strong></div>`:''}`;
-    $('infoBtns').innerHTML=`<button class="btn" onclick="closeSheets()">Close</button>`;
+    $('infoBtns').innerHTML=`<button class="btn" onclick="closeSheets()">Close</button>
+      <button class="btn ${p.pinned?'':'btn-primary'}" onclick="togglePinFromInfo(${p.protocol},${p.nodeId},${!p.pinned})">${p.pinned?'Unpin':'★ Pin to Top'}</button>`;
   }
   $('infoSheet').classList.add('open');
+}
+async function togglePinFromInfo(protocol,nodeId,pinned){
+  try{
+    await api('/api/v1/mesh/pin',{protocol,nodeId,pinned});
+    closeSheets();
+    toast(pinned?'Pinned to top of contacts':'Unpinned contact');
+    await pollMesh();
+  }catch(e){toast(e.message);}
 }
 async function leaveChannel(id,name){
   if(!confirm('Leave room '+name+'?'))return;

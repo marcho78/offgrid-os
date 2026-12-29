@@ -76,7 +76,7 @@
     <a class="back" href="../">← Off-Grid OS</a>
     <a class="back" href="https://devsecai.sh/">devsecai.sh</a>
   </div>
-  <a class="back" href="https://github.com/marcho78/offgrid-os/releases/latest" rel="noopener noreferrer">v0.18.0 Releases ›</a>
+  <a class="back" id="flasherRelLink" href="https://github.com/marcho78/offgrid-os/releases/latest" rel="noopener noreferrer">v0.18.1 Releases ›</a>
 </div>
 <div class="wrap">
   <div class="hero">
@@ -156,5 +156,15 @@
     <span>Already running Off-Grid OS? Download the <code>-ota.bin</code> file and upload via Web Console → System / OTA.</span>
   </footer>
 </div>
+<script>
+(async()=>{
+  const el=document.getElementById('flasherRelLink');
+  if(!el)return;
+  try{
+    const r=await fetch('./latest.json',{cache:'no-store'});
+    if(r.ok){const d=await r.json();if(d&&d.tag)el.textContent=d.tag+' Releases ›';}
+  }catch(_){}
+})();
+</script>
 </body>
 </html>

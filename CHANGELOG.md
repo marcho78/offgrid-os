@@ -5,6 +5,19 @@ Both **LILYGO T-Deck Plus** (`tdeck_plus`) and **Heltec WiFi LoRa 32 V3** (`helt
 
 ---
 
+## [0.18.1] - 2026-12-29
+
+### Added
+- **Pinned Favorite Nodes `[All]`:** Pin any peer on T-Deck (**Messages → Direct `[F]`** or DM header **Pin** button), Web Console, or `/chat` (`POST /api/v1/mesh/pin`). Pinned nodes stay locked at the top of Direct lists and are immune to peer table eviction.
+- **Automatic Web Console Update Notifications & 1-Click Browser OTA `[All]`:** When your browser has internet access, the local Web Console checks `https://offgrid.devsecai.sh/flasher/latest.json` (while keeping the ESP32 radio 100% off-grid with zero TLS RAM overhead) and shows an **Update Available** pill + 1-click SHA-256 verified OTA installer for the exact board. Fails silently when off-grid and includes a browser toggle.
+- **Automatic Site & Flasher Versioning:** `scripts/build_site.sh` and `offgrid.devsecai.sh` automatically stamp the latest firmware release version, generate CORS-enabled `flasher/latest.json` with SHA-256 checksums, and keep Web Flasher manifests in sync.
+
+### Fixed
+- **Smart Peer Table Eviction `[All]`:** Undecrypted SoCalMesh `"Node XXXX"` stubs are now evicted first and can never evict pinned, chatted, or named/PKI nodes out of the peer table.
+- **Scroll-Safe T-Deck Direct Node List `[T-Deck Plus]`:** `MessagesScreen::rebuild()` now preserves scroll position and focused peer across live RF updates, throttles refreshes while actively scrolling, and ranks **Pinned → Unread → DM Conversations → Named/PKI → Unnamed**.
+
+---
+
 ## [0.18.0] - 2026-12-28
 
 ### Added

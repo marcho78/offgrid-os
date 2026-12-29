@@ -1,7 +1,7 @@
 /* Off-Grid OS Landing Site — Minimal Interactions */
 (() => {
   const REPO = "https://github.com/marcho78/offgrid-os";
-  const VER = "v0.18.0";
+  let VER = "v0.18.1";
 
   // Theme toggle
   const root = document.documentElement;
@@ -146,29 +146,34 @@
   }
 
   // Install board switcher
-  const BOARDS = {
-    tdeck: {
-      cli: `./tools/flash.sh --board tdeck_plus --release ${VER}`,
-      ota: `offgrid-os-${VER}-tdeck-plus-ota.bin`,
-      pio: "pio run -e tdeck_plus -t upload",
-      boot: "Bootloader: Hold Trackball Click (GPIO 0) + tap left RST.",
-      guide: `${REPO}/blob/main/boards/lilygo-tdeck-plus/README.md`,
-      guideLbl: "T-Deck Plus Guide ›"
-    },
-    heltec: {
-      cli: `./tools/flash.sh --board heltec_v3 --release ${VER}`,
-      ota: `offgrid-os-${VER}-heltec-v3-ota.bin`,
-      pio: "pio run -e heltec_v3 -t upload",
-      boot: "Bootloader: Hold PRG (GPIO 0) + tap RST.",
-      guide: `${REPO}/blob/main/boards/heltec-v3/README.md`,
-      guideLbl: "Heltec V3 Guide ›"
-    }
+  let currentBoard = "tdeck";
+  const getBoard = (k) => {
+    const map = {
+      tdeck: {
+        cli: `./tools/flash.sh --board tdeck_plus --release ${VER}`,
+        ota: `offgrid-os-${VER}-tdeck-plus-ota.bin`,
+        pio: "pio run -e tdeck_plus -t upload",
+        boot: "Bootloader: Hold Trackball Click (GPIO 0) + tap left RST.",
+        guide: `${REPO}/blob/main/boards/lilygo-tdeck-plus/README.md`,
+        guideLbl: "T-Deck Plus Guide ›"
+      },
+      heltec: {
+        cli: `./tools/flash.sh --board heltec_v3 --release ${VER}`,
+        ota: `offgrid-os-${VER}-heltec-v3-ota.bin`,
+        pio: "pio run -e heltec_v3 -t upload",
+        boot: "Bootloader: Hold PRG (GPIO 0) + tap RST.",
+        guide: `${REPO}/blob/main/boards/heltec-v3/README.md`,
+        guideLbl: "Heltec V3 Guide ›"
+      }
+    };
+    return map[k];
   };
 
   const bBtns = document.querySelectorAll(".board-toggle button");
   const setBoard = (k) => {
-    const b = BOARDS[k];
+    const b = getBoard(k);
     if (!b) return;
+    currentBoard = k;
     bBtns.forEach((btn) => btn.setAttribute("aria-selected", String(btn.dataset.board === k)));
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
     set("cmdCli", b.cli);
@@ -178,11 +183,45 @@
     const gl = document.getElementById("boardGuideLink");
     if (gl) { gl.href = b.guide; gl.textContent = b.guideLbl; }
   };
+  const applyLiveVersion = (tag) => {
+    if (!tag || !/^v\d+\.\d+\.\d+/.test(tag)) return;
+    VER = tag;
+    const pill = document.getElementById("heroVerPill");
+    if (pill) pill.textContent = `${VER} · Open Source · GPL-3.0`;
+    const dl = document.getElementById("heroDownloadLink");
+    if (dl) dl.textContent = `Download ${VER} ›`;
+    setBoard(currentBoard);
+  };
   bBtns.forEach((btn) => btn.addEventListener("click", () => setBoard(btn.dataset.board)));
   document.querySelectorAll("[data-pick-board]").forEach((el) => {
     el.addEventListener("click", () => setBoard(el.dataset.pickBoard));
   });
   setBoard("tdeck");
+
+  // Live release sync: automatically updates visible version whenever a new release is published
+  (async () => {
+    const cmp = (a, b) => {
+      const pa = String(a || "").replace(/^v/, "").split(".").map((n) => parseInt(n, 10) || 0);
+      const pb = String(b || "").replace(/^v/, "").split(".").map((n) => parseInt(n, 10) || 0);
+      for (let i = 0; i < 3; i++) { if (pa[i] !== pb[i]) return pa[i] - pb[i]; }
+      return 0;
+    };
+    let best = VER;
+    try {
+      const r = await fetch("./flasher/latest.json", { cache: "no-store" });
+      if (r.ok) {
+        const d = await r.json();
+        if (d && d.tag && cmp(d.tag, best) >= 0) { best = d.tag; applyLiveVersion(best); }
+      }
+    } catch (_) {}
+    try {
+      const r = await fetch("https://api.github.com/repos/marcho78/offgrid-os/releases/latest");
+      if (r.ok) {
+        const d = await r.json();
+        if (d && d.tag_name && cmp(d.tag_name, best) > 0) { best = d.tag_name; applyLiveVersion(best); }
+      }
+    } catch (_) {}
+  })();
 
   // Copy buttons
   document.querySelectorAll(".copy-btn").forEach((btn) => {

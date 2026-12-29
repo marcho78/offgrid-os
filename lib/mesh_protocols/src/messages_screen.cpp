@@ -154,10 +154,17 @@ class MessagesScreen final : public IScreen {
   }
 
   void onTick(uint32_t nowMs, ScreenManager& mgr) override {
-    (void)nowMs;
     (void)mgr;
     if (mesh_.revision() != lastRev_) {
-      rebuild();
+      const uint16_t curUnread = mesh_.totalUnreadCount();
+      const bool scrolledDown =
+          (!gShowChannelsTab && listBox_ != nullptr && lv_obj_get_scroll_y(listBox_) > 16);
+      // Avoid interrupting active scrolling in Direct tab on every incoming SoCalMesh header
+      if (!scrolledDown || curUnread != lastUnread_ || (nowMs - lastRebuildMs_) >= 6000U) {
+        lastUnread_ = curUnread;
+        lastRebuildMs_ = nowMs;
+        rebuild();
+      }
     }
   }
 
@@ -169,6 +176,12 @@ class MessagesScreen final : public IScreen {
     if (ch == 'a' || ch == 'A') {
       triggerAnnounce();
       return true;
+    }
+    if (ch == 'f' || ch == 'F') {
+      if (!gShowChannelsTab) {
+        toggleFocusedPeerPin();
+        return true;
+      }
     }
     if (ch == 'i' || ch == 'I') {
       mgr.push(core::ScreenId::NodeIdentity);
@@ -220,8 +233,30 @@ class MessagesScreen final : public IScreen {
     }
   }
 
+  void toggleFocusedPeerPin() {
+    if (group_ == nullptr || listBox_ == nullptr) return;
+    lv_obj_t* foc = lv_group_get_focused(group_);
+    if (foc == nullptr || lv_obj_get_parent(foc) != listBox_) return;
+    const uint32_t nodeId =
+        static_cast<uint32_t>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(foc)));
+    if (nodeId == 0U) return;
+    const core::MeshProtocol proto = mesh_.activeProtocol();
+    const core::MeshPeer* p = mesh_.findPeer(proto, nodeId);
+    if (p == nullptr) return;
+    const bool nextPin = !p->pinned;
+    char nm[28]{};
+    snprintf(nm, sizeof(nm), "%.27s", p->longName);
+    if (mesh_.setPeerPinned(proto, nodeId, nextPin)) {
+      char toastBuf[48];
+      snprintf(toastBuf, sizeof(toastBuf), "%s %s", nextPin ? "Pinned" : "Unpinned", nm);
+      mgr_->showToast(toastBuf, ToastTone::Success, 1600);
+      rebuild();
+    }
+  }
+
   void rebuild() {
     lastRev_ = mesh_.revision();
+    lastUnread_ = mesh_.totalUnreadCount();
     const core::MeshProtocol proto = mesh_.activeProtocol();
     const auto& rc = radio_.config();
 
@@ -232,11 +267,26 @@ class MessagesScreen final : public IScreen {
              static_cast<unsigned long>(rc.freqKhz % 1000U));
     lv_label_set_text(protoLbl_, subBuf);
 
+    // Preserve scroll position and focused peer across live background updates
+    const int32_t savedScrollY = (listBox_ != nullptr) ? lv_obj_get_scroll_y(listBox_) : 0;
+    uint32_t focusedPeerId = 0U;
+    if (!gShowChannelsTab && group_ != nullptr && listBox_ != nullptr) {
+      lv_obj_t* foc = lv_group_get_focused(group_);
+      if (foc != nullptr && lv_obj_get_parent(foc) == listBox_) {
+        focusedPeerId =
+            static_cast<uint32_t>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(foc)));
+      }
+    }
+
     lv_obj_clean(listBox_);
     if (gShowChannelsTab) {
       buildChannelsTab(proto);
     } else {
-      buildDirectTab(proto);
+      buildDirectTab(proto, focusedPeerId);
+      if (savedScrollY > 0 && listBox_ != nullptr) {
+        lv_obj_update_layout(listBox_);
+        lv_obj_scroll_to_y(listBox_, savedScrollY, LV_ANIM_OFF);
+      }
     }
   }
 
@@ -437,8 +487,24 @@ class MessagesScreen final : public IScreen {
     lv_group_add_obj(group_, joinRow);
   }
 
-  void buildDirectTab(core::MeshProtocol proto) {
-    // Collect matching peers sorted by most recent lastHeardSec
+  void buildDirectTab(core::MeshProtocol proto, uint32_t restoreFocusNodeId = 0U) {
+    // Rank peers: Pinned -> Unread -> Active DM history -> Named/PKI -> Anonymous "Node XXXX"
+    // On MeshCore, unpinned Repeater/Sensor infrastructure stays grouped underneath People & Rooms.
+    auto isInfra = [](const core::MeshPeer* p) {
+      return p != nullptr && !p->pinned && p->protocol == core::MeshProtocol::MeshCore &&
+             (p->nodeRole == static_cast<uint8_t>(core::meshcore::NodeRole::Repeater) ||
+              p->nodeRole == static_cast<uint8_t>(core::meshcore::NodeRole::Sensor));
+    };
+    auto peerRank = [&](const core::MeshPeer* p) -> uint8_t {
+      if (p == nullptr) return 9U;
+      if (p->pinned) return 0U;
+      if (isInfra(p)) return 5U;
+      if (p->unread > 0U) return 1U;
+      if (p->lastPreview[0] != '\0') return 2U;
+      if (!core::isAnonymousPeerStub(*p)) return 3U;
+      return 4U;
+    };
+
     size_t idxs[MeshService::kMaxPeers]{};
     size_t count = 0;
     for (size_t i = 0; i < mesh_.peerCount(); ++i) {
@@ -451,7 +517,9 @@ class MessagesScreen final : public IScreen {
       for (size_t j = i + 1; j < count; ++j) {
         const auto* a = mesh_.peerAt(idxs[i]);
         const auto* b = mesh_.peerAt(idxs[j]);
-        if (b->lastHeardSec > a->lastHeardSec) {
+        const uint8_t ra = peerRank(a);
+        const uint8_t rb = peerRank(b);
+        if (rb < ra || (rb == ra && b->lastHeardSec > a->lastHeardSec)) {
           const size_t tmp = idxs[i];
           idxs[i] = idxs[j];
           idxs[j] = tmp;
@@ -485,57 +553,51 @@ class MessagesScreen final : public IScreen {
       return;
     }
 
-    // On MeshCore, group People & Rooms first, then Repeaters & Sensors underneath
-    // so relay infrastructure (Crestline, Studio City Repeater, etc.) is clearly separated from DMs
-    auto isInfra = [](const core::MeshPeer* p) {
-      return p != nullptr && p->protocol == core::MeshProtocol::MeshCore &&
-             (p->nodeRole == static_cast<uint8_t>(core::meshcore::NodeRole::Repeater) ||
-              p->nodeRole == static_cast<uint8_t>(core::meshcore::NodeRole::Sensor));
-    };
-    if (proto == core::MeshProtocol::MeshCore) {
-      for (size_t i = 0; i < count; ++i) {
-        for (size_t j = i + 1; j < count; ++j) {
-          const auto* a = mesh_.peerAt(idxs[i]);
-          const auto* b = mesh_.peerAt(idxs[j]);
-          const bool aInfra = isInfra(a);
-          const bool bInfra = isInfra(b);
-          if ((aInfra && !bInfra) || (aInfra == bInfra && b->lastHeardSec > a->lastHeardSec)) {
-            const size_t tmp = idxs[i];
-            idxs[i] = idxs[j];
-            idxs[j] = tmp;
-          }
-        }
-      }
-    }
-
+    bool showedPinnedHdr = false;
     bool showedPeopleHdr = false;
+    bool showedAnonHdr = false;
     bool showedInfraHdr = false;
     size_t rowInGroup = 0;
     size_t infraShown = 0;
+    size_t anonShown = 0;
     static constexpr size_t kMaxInfraRows = 24;
+    static constexpr size_t kMaxAnonRows = 20;
 
     for (size_t k = 0; k < count; ++k) {
       const core::MeshPeer* p = mesh_.peerAt(idxs[k]);
       if (p == nullptr) continue;
 
-      if (proto == core::MeshProtocol::MeshCore) {
-        const bool infra = isInfra(p);
-        if (infra && infraShown >= kMaxInfraRows) {
-          continue;
-        }
-        if (!infra && !showedPeopleHdr) {
-          showedPeopleHdr = true;
-          rowInGroup = 0;
-          lv_obj_t* hdr = createSectionHeader(listBox_, "PEOPLE & ROOMS (DM)");
-          lv_obj_set_style_margin_left(hdr, 10, 0);
-        } else if (infra && !showedInfraHdr) {
-          showedInfraHdr = true;
-          rowInGroup = 0;
-          lv_obj_t* hdr = createSectionHeader(listBox_, "REPEATERS & RELAYS (MESH INFRA)");
-          lv_obj_set_style_margin_left(hdr, 10, 0);
-        }
-        if (infra) ++infraShown;
+      const bool infra = isInfra(p);
+      const bool anon = !p->pinned && !infra && core::isAnonymousPeerStub(*p);
+      if (infra && infraShown >= kMaxInfraRows) continue;
+      if (anon && anonShown >= kMaxAnonRows) continue;
+
+      if (p->pinned && !showedPinnedHdr) {
+        showedPinnedHdr = true;
+        rowInGroup = 0;
+        lv_obj_t* hdr = createSectionHeader(listBox_, "PINNED FAVORITES  [F TO UNPIN]");
+        lv_obj_set_style_margin_left(hdr, 10, 0);
+      } else if (!p->pinned && !infra && !anon && !showedPeopleHdr) {
+        showedPeopleHdr = true;
+        rowInGroup = 0;
+        lv_obj_t* hdr = createSectionHeader(
+            listBox_,
+            proto == core::MeshProtocol::MeshCore ? "PEOPLE & ROOMS  [F TO PIN]"
+                                                  : "NAMED NODES & DMS  [F TO PIN]");
+        lv_obj_set_style_margin_left(hdr, 10, 0);
+      } else if (anon && !showedAnonHdr) {
+        showedAnonHdr = true;
+        rowInGroup = 0;
+        lv_obj_t* hdr = createSectionHeader(listBox_, "RECENT UNNAMED NODES");
+        lv_obj_set_style_margin_left(hdr, 10, 0);
+      } else if (infra && !showedInfraHdr) {
+        showedInfraHdr = true;
+        rowInGroup = 0;
+        lv_obj_t* hdr = createSectionHeader(listBox_, "REPEATERS & RELAYS (MESH INFRA)");
+        lv_obj_set_style_margin_left(hdr, 10, 0);
       }
+      if (infra) ++infraShown;
+      if (anon) ++anonShown;
 
       lv_obj_t* row = lv_button_create(listBox_);
       clearChrome(row);
@@ -597,11 +659,18 @@ class MessagesScreen final : public IScreen {
       lv_obj_set_event_bubble(topLine, true);
 
       lv_obj_t* nameLbl = lv_label_create(topLine);
-      lv_label_set_text(nameLbl, p->longName);
+      char nameBuf[36];
+      if (p->pinned) {
+        snprintf(nameBuf, sizeof(nameBuf), "* %.27s", p->longName);
+      } else {
+        snprintf(nameBuf, sizeof(nameBuf), "%.27s", p->longName);
+      }
+      lv_label_set_text(nameLbl, nameBuf);
       lv_label_set_long_mode(nameLbl, LV_LABEL_LONG_DOT);
       lv_obj_set_flex_grow(nameLbl, 1);
       lv_obj_set_style_text_font(nameLbl, Theme::fontBody13(), 0);
-      lv_obj_set_style_text_color(nameLbl, lv_color_hex(colors::kTextPrimary), 0);
+      lv_obj_set_style_text_color(
+          nameLbl, lv_color_hex(p->pinned ? colors::kPrimary : colors::kTextPrimary), 0);
       lv_obj_set_event_bubble(nameLbl, true);
 
       char metaBuf[28];
@@ -673,6 +742,9 @@ class MessagesScreen final : public IScreen {
       }
 
       lv_group_add_obj(group_, row);
+      if (restoreFocusNodeId != 0U && p->nodeId == restoreFocusNodeId) {
+        lv_group_focus_obj(row);
+      }
     }
   }
 
@@ -739,6 +811,8 @@ class MessagesScreen final : public IScreen {
   lv_obj_t* protoLbl_ = nullptr;
   lv_obj_t* listBox_ = nullptr;
   uint32_t lastRev_ = 0;
+  uint32_t lastRebuildMs_ = 0;
+  uint16_t lastUnread_ = 0;
 };
 
 }  // namespace

@@ -385,6 +385,7 @@ void WebConsoleServer::registerRoutes() {
   server_.on("/api/v1/mesh/state", HTTP_GET, [this]() { handleMeshState(); });
   server_.on("/api/v1/mesh/send", HTTP_POST, [this]() { handleMeshSend(); });
   server_.on("/api/v1/mesh/read", HTTP_POST, [this]() { handleMeshRead(); });
+  server_.on("/api/v1/mesh/pin", HTTP_POST, [this]() { handleMeshPin(); });
   server_.on("/api/v1/mesh/channels", HTTP_POST, [this]() { handleMeshChannels(); });
   server_.on("/api/v1/mesh/mt_url", HTTP_POST, [this]() { handleMeshMtUrl(); });
   server_.on("/api/v1/mesh/trace", HTTP_GET, [this]() { handleMeshTrace(); });
@@ -2468,10 +2469,11 @@ void WebConsoleServer::handleMeshState() {
     j.appendQuoted(p->longName);
     j.appendf(",\"role\":%u,\"roleLabel\":", static_cast<unsigned>(p->nodeRole));
     j.appendQuoted(peerRoleLabel(p->nodeRole));
-    j.appendf(",\"isRepeater\":%s,\"rssi\":%.1f,\"snr\":%.1f,\"hops\":%u,"
+    j.appendf(",\"isRepeater\":%s,\"pinned\":%s,\"hasPubKey\":%s,\"rssi\":%.1f,\"snr\":%.1f,\"hops\":%u,"
               "\"lastHeardSec\":%lu,\"hasPosition\":%s,\"lat\":%.6f,\"lon\":%.6f,\"altM\":%ld,"
               "\"unread\":%u,\"lastPreview\":",
-              isRepeater ? "true" : "false", static_cast<double>(p->lastRssiDbm),
+              isRepeater ? "true" : "false", p->pinned ? "true" : "false",
+              p->hasPubKey ? "true" : "false", static_cast<double>(p->lastRssiDbm),
               static_cast<double>(p->lastSnrDb), static_cast<unsigned>(p->lastHops),
               static_cast<unsigned long>(p->lastHeardSec), p->hasPosition ? "true" : "false",
               static_cast<double>(p->latE7) / 1e7, static_cast<double>(p->lonE7) / 1e7,
@@ -2597,6 +2599,30 @@ void WebConsoleServer::handleMeshRead() {
   key.channelId = static_cast<uint8_t>(chId & 0xFF);
   key.peerNodeId = static_cast<uint32_t>(peerId);
   mesh_->markThreadRead(key);
+  sendOkJson();
+}
+
+void WebConsoleServer::handleMeshPin() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  const String body = server_.arg("plain");
+  const char* s = body.c_str();
+  const size_t n = body.length();
+
+  int64_t proto = static_cast<int64_t>(mesh_->activeProtocol());
+  int64_t nodeId = 0;
+  bool pinned = true;
+  core::web::jsonGetInt(s, n, "protocol", proto);
+  if (!core::web::jsonGetInt(s, n, "nodeId", nodeId) || nodeId <= 0) {
+    sendErrJson(422, "VALIDATION_ERROR", "Missing nodeId");
+    return;
+  }
+  core::web::jsonGetBool(s, n, "pinned", pinned);
+  const auto p = (proto == 1) ? core::MeshProtocol::MeshCore : core::MeshProtocol::Meshtastic;
+  if (!mesh_->setPeerPinned(p, static_cast<uint32_t>(nodeId), pinned)) {
+    sendErrJson(409, "PIN_FAILED", "Could not update peer pin state");
+    return;
+  }
   sendOkJson();
 }
 

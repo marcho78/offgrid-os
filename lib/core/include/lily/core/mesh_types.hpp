@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace lily::core {
 
@@ -26,6 +27,7 @@ struct MeshChannel {
 
 struct MeshPeer {
   MeshProtocol protocol = MeshProtocol::Meshtastic;
+  bool pinned = false;      // Fits in existing padding before nodeId (ABI-safe!)
   uint32_t nodeId = 0;      // Meshtastic 32-bit nodeNum; MeshCore lower 4B of pubKey
   uint8_t pubKey[32]{};     // Meshtastic X25519 pubKey or MeshCore Ed25519 pubKey
   bool hasPubKey = false;
@@ -44,6 +46,11 @@ struct MeshPeer {
   uint16_t unread = 0;
   char lastPreview[48] = "";
 };
+
+inline bool isAnonymousPeerStub(const MeshPeer& p) {
+  return !p.pinned && !p.hasPubKey && p.unread == 0 && p.lastPreview[0] == '\0' &&
+         (p.longName[0] == '\0' || std::strncmp(p.longName, "Node ", 5) == 0);
+}
 
 struct MeshMessage {
   uint32_t seqId = 0;

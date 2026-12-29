@@ -473,6 +473,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
         <h1 class="page-h1" id="pageTitle">Overview</h1>
       </div>
       <div class="top-right">
+        <button class="btn btn-primary btn-sm" id="topUpdateBtn" style="display:none;min-height:26px;padding:0 10px;font-size:11.5px" onclick="jumpToOtaUpdate()">↑ Update</button>
         <div class="net-switch" role="group" aria-label="Active Mesh Network">
           <button class="net-seg" id="topMcBtn" onclick="quickSwitch(1)">MeshCore</button>
           <button class="net-seg" id="topMtBtn" onclick="quickSwitch(0)">Meshtastic</button>
@@ -497,6 +498,13 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 
       <!-- TAB 1: OVERVIEW -->
       <section class="tab-pane active" id="tab-overview">
+        <div class="alert-banner" id="ovUpdateBanner" style="display:none;background:rgba(14,165,233,.12);border-color:rgba(14,165,233,.35);color:var(--text)">
+          <div style="flex:1;min-width:0">
+            <strong id="ovUpdateTitle">Firmware update available</strong>
+            <div class="row-sub" id="ovUpdateSub" style="margin-top:2px"></div>
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="jumpToOtaUpdate()">Update</button>
+        </div>
         <div class="alert-banner" id="ovLowTxBanner">
           <div>
             <div class="row-title" id="ovLowTxTitle">Low TX Power Warning</div>
@@ -1517,6 +1525,26 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
               <div class="row-sub">Auto-confirms after 8 seconds of healthy runtime, or confirm immediately</div>
             </div>
             <button class="btn btn-primary btn-sm" onclick="otaConfirmNow()">Confirm Valid</button>
+          </div>
+
+          <div class="row" id="otaUpdateRow">
+            <div class="row-info">
+              <div class="row-title" id="otaUpdTitle">Online Update Check</div>
+              <div class="row-sub" id="otaUpdSub">Checks offgrid.devsecai.sh in your browser · Radio stays 100% off-grid</div>
+            </div>
+            <div class="row-ctrl" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+              <button class="btn btn-primary btn-sm" id="otaAutoInstallBtn" style="display:none" onclick="installLatestRemoteOta()">Install Update</button>
+              <a class="btn btn-sm" id="otaManualDlLink" style="display:none" target="_blank" rel="noopener noreferrer">Download .bin</a>
+              <button class="btn btn-sm" id="otaCheckBtn" onclick="checkForUpdates(true)">Check Now</button>
+            </div>
+          </div>
+
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">Auto-Check for Updates in Browser</div>
+              <div class="row-sub">Fails silently when off-grid · Device never connects to the internet</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="otaAutoCheckSw" checked onchange="toggleOtaAutoCheck(this.checked)"><span></span></label>
           </div>
 
           <div style="padding:14px 16px 10px">
@@ -2557,6 +2585,7 @@ function render(s){
   if($('aboutOsTitle'))$('aboutOsTitle').textContent=`${d.brand||'Off Grid OS'} v${d.version||'0.8.1'}`;
   if($('aboutOsSub'))$('aboutOsSub').textContent=`Built by ${d.author||'Devsec AI'} · ${d.boardName||'LILYGO T-Deck Plus'} (${d.boardId||'tdeck_plus'})`;
   if($('aboutSlotTag'))$('aboutSlotTag').textContent=(d.otaSlot||'app0')+(d.otaPending?' · Verify':'');
+  if(!updateCheckDone){updateCheckDone=true;checkForUpdates(false);}else if(REMOTE_UPDATE){renderUpdateState();}
 
   // Hide board-specific tabs/sections on headless/OLED boards (e.g. Heltec V3)
   const cap=d.capabilities||{touchUi:true,mirror:true,audio:true,gps:true,sdCard:true,keyboard:true,lua:true};
@@ -3453,12 +3482,27 @@ function renderMeshUi(){
   renderMeshNodes();
 }
 
+function peerSortRank(p){
+  if(p.pinned)return 0;
+  if(p.unread>0)return 1;
+  if(p.lastPreview)return 2;
+  const anon=!p.hasPubKey&&(!p.longName||p.longName.startsWith('Node '));
+  return anon?4:3;
+}
+async function togglePeerPin(protocol,nodeId,pinned){
+  try{
+    await api('/api/v1/mesh/pin',{protocol,nodeId,pinned});
+    toast(pinned?'Node pinned to top':'Node unpinned','ok');
+    await pollMesh();
+  }catch(e){if(e.message!=='PIN required')toast(e.message,'err');}
+}
+
 function renderChatThreads(){
   const filter=$('chatProtoFilter').value;
   const ap=M.activeProtocol;
   const chs=M.channels.filter(c=>filter==='all'||c.protocol===ap);
-  const dms=M.peers.filter(p=>(filter==='all'||p.protocol===ap)&&(!p.isRepeater||p.unread>0||p.lastPreview))
-    .sort((a,b)=>(b.unread-a.unread)||(b.lastHeardSec-a.lastHeardSec));
+  const dms=M.peers.filter(p=>(filter==='all'||p.protocol===ap)&&(p.pinned||!p.isRepeater||p.unread>0||p.lastPreview))
+    .sort((a,b)=>(peerSortRank(a)-peerSortRank(b))||(b.lastHeardSec-a.lastHeardSec));
 
   let html='<div class="thread-sec">Channels</div>';
   if(!chs.length)html+='<div class="row-sub" style="padding:8px 12px">No channels for this network</div>';
@@ -3487,7 +3531,7 @@ function renderChatThreads(){
       <div class="thread-av">${esc(av)}</div>
       <div class="thread-body">
         <div class="thread-top">
-          <span class="thread-name">${esc(nm)}</span>
+          <span class="thread-name">${p.pinned?'★ ':''}${esc(nm)}</span>
           ${p.unread?`<span class="tag accent num">${p.unread}</span>`:`<span class="row-sub">${fmtAgo(p.lastHeardSec)}</span>`}
         </div>
         <div class="thread-prev">${esc(p.lastPreview||(p.roleLabel+' · '+p.rssi.toFixed(0)+' dBm'))}</div>
@@ -3910,10 +3954,10 @@ function renderMeshNodes(){
     if(pf!=='all'&&pf!=='active'&&String(p.protocol)!==pf)return false;
     if(!q)return true;
     return (p.longName||'').toLowerCase().includes(q)||(p.shortName||'').toLowerCase().includes(q)||(p.nodeIdHex||'').toLowerCase().includes(q);
-  }).sort((a,b)=>b.lastHeardSec-a.lastHeardSec);
+  }).sort((a,b)=>(peerSortRank(a)-peerSortRank(b))||(b.lastHeardSec-a.lastHeardSec));
 
-  const people=filtered.filter(p=>!p.isRepeater);
-  const reps=filtered.filter(p=>p.isRepeater);
+  const people=filtered.filter(p=>p.pinned||!p.isRepeater);
+  const reps=filtered.filter(p=>!p.pinned&&p.isRepeater);
   $('nodesPeopleHdr').textContent=`People & Rooms (${people.length})`;
   $('nodesRepHdr').textContent=`Repeaters & Relays (${reps.length})`;
 
@@ -3927,7 +3971,8 @@ function renderMeshNodes(){
     <div class="row">
       <div class="row-info">
         <div class="row-title" style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
-          <span>${esc(p.longName||p.shortName||p.nodeIdHex)}</span>
+          <span>${p.pinned?'★ ':''}${esc(p.longName||p.shortName||p.nodeIdHex)}</span>
+          ${p.pinned?'<span class="tag accent">Pinned</span>':''}
           ${p.shortName?`<span class="tag mono">${esc(p.shortName)}</span>`:''}
           <span class="tag ${p.isRepeater?'warn':'ok'}">${esc(p.roleLabel)}</span>
           <span class="tag">${protoName(p.protocol)}</span>
@@ -3935,6 +3980,7 @@ function renderMeshNodes(){
         <div class="row-sub num">${esc(p.nodeIdHex)} · ${p.rssi.toFixed(0)} dBm · SNR ${p.snr.toFixed(1)} dB · ${p.hops} hop${p.hops===1?'':'s'} · ${fmtAgo(p.lastHeardSec)}${p.hasPosition?` · ${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}`:''}</div>
       </div>
       <div class="row-ctrl">
+        <button class="btn btn-sm ${p.pinned?'btn-primary':''}" onclick="togglePeerPin(${p.protocol},${p.nodeId},${!p.pinned})">${p.pinned?'Pinned':'Pin'}</button>
         <button class="btn btn-sm" onclick="startNodeTrace(${p.protocol},${p.nodeId},'${esc(p.longName||p.nodeIdHex).replace(/'/g,"\\'")}')">Trace</button>
         ${p.hasPosition?`<button class="btn btn-sm" onclick="locatePeerOnMap(${p.lat},${p.lon},${p.nodeId})">Map</button>`:''}
         ${canDm?`<button class="btn btn-primary btn-sm" onclick="openDmWithPeer(${p.protocol},${p.nodeId})">Message</button>`:''}
@@ -4944,8 +4990,140 @@ async function handleBackupFile(inp){
   }catch(e){toast(e.message,'err');}
 }
 
-// Firmware OTA Update, MicroSD Flash & Dual-Slot Rollback
-let OTA_INFO=null, otaFile=null, otaBusy=false;
+// Firmware OTA Update, Browser Release Check, MicroSD Flash & Dual-Slot Rollback
+const OFFGRID_LATEST_URL='https://offgrid.devsecai.sh/flasher/latest.json';
+const OFFGRID_GH_LATEST_URL='https://api.github.com/repos/marcho78/offgrid-os/releases/latest';
+let OTA_INFO=null, otaFile=null, otaBusy=false, REMOTE_UPDATE=null, updateCheckDone=false;
+
+function cmpSemver(a,b){
+  const pa=String(a||'').replace(/^v/i,'').split('.').map(n=>parseInt(n,10)||0);
+  const pb=String(b||'').replace(/^v/i,'').split('.').map(n=>parseInt(n,10)||0);
+  for(let i=0;i<3;i++){if(pa[i]!==pb[i])return pa[i]-pb[i];}
+  return 0;
+}
+function isAutoUpdateCheckOn(){
+  try{return localStorage.getItem('offgrid_auto_update_check')!=='0';}catch(_){return true;}
+}
+function toggleOtaAutoCheck(on){
+  try{localStorage.setItem('offgrid_auto_update_check',on?'1':'0');}catch(_){}
+  if(on)checkForUpdates(true);
+}
+function jumpToOtaUpdate(){
+  setTab('settings');
+  setTimeout(()=>{const el=$('otaCard');if(el)el.scrollIntoView({behavior:'smooth',block:'start'});},80);
+}
+function renderUpdateState(statusText){
+  const sw=$('otaAutoCheckSw');if(sw)sw.checked=isAutoUpdateCheckOn();
+  const curVer=(S&&S.device&&S.device.version)||(OTA_INFO&&OTA_INFO.running&&OTA_INFO.running.version)||'';
+  const boardId=(S&&S.device&&S.device.boardId)||(OTA_INFO&&OTA_INFO.boardId)||'tdeck_plus';
+  const topBtn=$('topUpdateBtn'), ovBan=$('ovUpdateBanner');
+  const titleEl=$('otaUpdTitle'), subEl=$('otaUpdSub');
+  const instBtn=$('otaAutoInstallBtn'), dlLink=$('otaManualDlLink');
+  if(!REMOTE_UPDATE||!curVer||cmpSemver(REMOTE_UPDATE.version,curVer)<=0){
+    if(topBtn)topBtn.style.display='none';
+    if(ovBan)ovBan.style.display='none';
+    if(instBtn)instBtn.style.display='none';
+    if(dlLink)dlLink.style.display='none';
+    if(titleEl)titleEl.textContent=REMOTE_UPDATE?`Up to Date (v${curVer})`:'Online Update Check';
+    if(subEl)subEl.textContent=statusText||(REMOTE_UPDATE?`Latest published release is v${REMOTE_UPDATE.version}`:'Checks offgrid.devsecai.sh in your browser · Radio stays 100% off-grid');
+    return;
+  }
+  const b=(REMOTE_UPDATE.boards&&REMOTE_UPDATE.boards[boardId])||null;
+  const tag='v'+REMOTE_UPDATE.version;
+  if(topBtn){topBtn.textContent='↑ '+tag;topBtn.style.display='inline-flex';}
+  if(ovBan){
+    ovBan.style.display='flex';
+    $('ovUpdateTitle').textContent=`Off Grid OS ${tag} is available`;
+    $('ovUpdateSub').textContent=`Running v${curVer} · ${REMOTE_UPDATE.notes||'Tap Update to install wirelessly via OTA'}`;
+  }
+  if(titleEl)titleEl.innerHTML=`Update Available: <span class="tag accent">${esc(tag)}</span>`;
+  if(subEl)subEl.textContent=REMOTE_UPDATE.notes||`New firmware ${tag} ready for ${(S&&S.device&&S.device.boardName)||boardId}`;
+  if(instBtn){
+    if(b&&b.otaUrl&&b.size>0){
+      instBtn.textContent=`Install ${tag} OTA`;
+      instBtn.style.display='inline-flex';
+      instBtn.disabled=otaBusy;
+    }else{
+      instBtn.style.display='none';
+    }
+  }
+  if(dlLink){
+    dlLink.href=(b&&b.otaUrl)||REMOTE_UPDATE.releaseUrl||'https://github.com/marcho78/offgrid-os/releases/latest';
+    dlLink.textContent=(b&&b.otaUrl)?'Download .bin':'Release Notes';
+    dlLink.style.display='inline-flex';
+  }
+}
+async function fetchJsonWithTimeout(url,ms){
+  const ctrl=typeof AbortController!=='undefined'?new AbortController():null;
+  const t=ctrl?setTimeout(()=>ctrl.abort(),ms):null;
+  try{
+    const r=await fetch(url,{cache:'no-store',signal:ctrl?ctrl.signal:undefined});
+    if(!r.ok)return null;
+    return await r.json();
+  }catch(_){return null;}
+  finally{if(t)clearTimeout(t);}
+}
+async function checkForUpdates(manual=false){
+  if(!manual&&!isAutoUpdateCheckOn()){renderUpdateState('Auto-check disabled · Click Check Now to check manually');return;}
+  const btn=$('otaCheckBtn');
+  if(manual&&btn){btn.disabled=true;btn.textContent='Checking...';}
+  let best=null;
+  const siteData=await fetchJsonWithTimeout(OFFGRID_LATEST_URL+(manual?('?_='+Date.now()):''),4000);
+  if(siteData&&siteData.version)best=siteData;
+  const ghData=await fetchJsonWithTimeout(OFFGRID_GH_LATEST_URL,4000);
+  if(ghData&&ghData.tag_name){
+    const gv=String(ghData.tag_name).replace(/^v/i,'');
+    if(!best||cmpSemver(gv,best.version)>0){
+      best={version:gv,tag:ghData.tag_name,releaseUrl:ghData.html_url,notes:ghData.name||('Off Grid OS '+ghData.tag_name),boards:{}};
+    }
+  }
+  if(btn){btn.disabled=false;btn.textContent='Check Now';}
+  if(best){
+    REMOTE_UPDATE=best;
+    renderUpdateState();
+    const curVer=(S&&S.device&&S.device.version)||'';
+    if(manual&&curVer&&cmpSemver(best.version,curVer)<=0)toast(`Already on latest v${curVer}`,'ok');
+  }else if(manual){
+    renderUpdateState('Offline or unreachable — try again when your browser has internet');
+    toast('Could not reach update server (offline?)','warn');
+  }
+}
+async function installLatestRemoteOta(){
+  if(otaBusy||!REMOTE_UPDATE)return;
+  const boardId=(S&&S.device&&S.device.boardId)||(OTA_INFO&&OTA_INFO.boardId)||'';
+  const boardName=(S&&S.device&&S.device.boardName)||boardId||'device';
+  const b=(REMOTE_UPDATE.boards&&REMOTE_UPDATE.boards[boardId])||null;
+  if(!b||!b.otaUrl){toast('No matching OTA binary for '+boardId,'err');return;}
+  const tag='v'+REMOTE_UPDATE.version;
+  if(!confirm(`Download & flash Off Grid OS ${tag} for ${boardName}?\n\nYour keys, channels, messages, and settings will be preserved.`))return;
+  const btn=$('otaAutoInstallBtn');
+  if(btn)btn.disabled=true;
+  setOtaProgress(true,`Downloading ${tag} in browser...`,8,`Fetching ${b.filename} from offgrid.devsecai.sh`);
+  try{
+    const r=await fetch(b.otaUrl,{cache:'no-store'});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    const blob=await r.blob();
+    if(blob.size<65536)throw new Error('Downloaded firmware too small');
+    if(b.sha256&&window.crypto&&crypto.subtle){
+      const buf=await blob.arrayBuffer();
+      const dig=await crypto.subtle.digest('SHA-256',buf);
+      const hex=Array.from(new Uint8Array(dig)).map(x=>x.toString(16).padStart(2,'0')).join('');
+      if(hex.toLowerCase()!==b.sha256.toLowerCase())throw new Error('SHA-256 mismatch on downloaded image');
+    }
+    const file=new File([blob],b.filename||`offgrid-os-${tag}-${boardId}-ota.bin`,{type:'application/octet-stream'});
+    otaFile=file;
+    $('otaDropTitle').textContent=`${file.name} (${(file.size/1048576).toFixed(2)} MB)`;
+    $('otaDropSub').textContent=`Verified ${tag} image ready — streaming to ${boardName}`;
+    $('otaShaIn').value=b.sha256||'';
+    $('otaFlashBtn').disabled=false;
+    startOtaUpload(true);
+  }catch(e){
+    setOtaProgress(true,'Download failed',0,e.message||'Could not fetch update image');
+    toast('Update download failed: '+(e.message||'network error'),'err');
+    if(btn)btn.disabled=false;
+  }
+}
+
 async function loadOtaStatus(){
   try{
     const o=await api('/api/v1/ota/status');
@@ -4987,6 +5165,8 @@ async function loadOtaStatus(){
           <button class="btn btn-sm btn-primary" ${otaBusy?'disabled':''} onclick="flashOtaFromSd('${esc(f.path).replace(/'/g,"\\'")}','${esc(f.name).replace(/'/g,"\\'")}',${f.size})">Flash</button>
         </div>`).join('');
     }
+    renderUpdateState();
+    if(!updateCheckDone){updateCheckDone=true;checkForUpdates(false);}
   }catch(_){}
 }
 async function onOtaFilePicked(file){
@@ -5046,12 +5226,13 @@ function waitForOtaReconnect(expectedSlot,prevUptime){
     }
   },1500);
 }
-function startOtaUpload(){
+function startOtaUpload(skipConfirm=false){
   if(!otaFile||otaBusy)return;
   const sha=$('otaShaIn').value.trim();
   if(sha&&!/^[0-9a-fA-F]{64}$/.test(sha)){toast('SHA-256 must be exactly 64 hex characters','err');return;}
+  const devName=(S&&S.device&&S.device.boardName)||'device';
   const targetSlot=(OTA_INFO&&OTA_INFO.other&&OTA_INFO.other.label)||'standby slot';
-  if(!confirm(`Flash ${otaFile.name} (${(otaFile.size/1048576).toFixed(2)} MB) to ${targetSlot}?\n\nYour keys, channels, messages, and settings will be preserved. The T-Deck will reboot automatically once verified.`))return;
+  if(!skipConfirm&&!confirm(`Flash ${otaFile.name} (${(otaFile.size/1048576).toFixed(2)} MB) to ${targetSlot}?\n\nYour keys, channels, messages, and settings will be preserved. Your ${devName} will reboot automatically once verified.`))return;
   otaBusy=true;
   $('otaFlashBtn').disabled=true;$('otaRollbackBtn').disabled=true;
   const prevUp=(S&&S.device)?S.device.uptimeSec:999999;

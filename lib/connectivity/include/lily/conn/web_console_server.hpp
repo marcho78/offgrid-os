@@ -157,6 +157,7 @@ class WebConsoleServer {
   void handleMeshState();
   void handleMeshSend();
   void handleMeshRead();
+  void handleMeshPin();
   void handleMeshChannels();
   void handleMeshMtUrl();
   void handleMeshTrace();

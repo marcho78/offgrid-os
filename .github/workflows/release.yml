@@ -97,3 +97,7 @@ jobs:
             Verify integrity with `sha256sum -c SHA256SUMS.txt`. Full release history in [CHANGELOG.md](CHANGELOG.md).
           files: |
             release_assets/*
+
+      - name: Trigger offgrid.devsecai.sh site rebuild (if Vercel deploy hook configured)
+        if: ${{ secrets.VERCEL_DEPLOY_HOOK_URL != '' }}
+        run: curl -fsSL -X POST "${{ secrets.VERCEL_DEPLOY_HOOK_URL }}"
