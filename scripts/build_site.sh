@@ -58,7 +58,10 @@ rel_ver = rel_tag.lstrip("v")
 rel_url = rel.get("html_url") or f"https://github.com/{repo}/releases/latest"
 rel_published = rel.get("published_at") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 rel_notes = (rel.get("name") or "").strip()
-body_lines = [ln.strip() for ln in (rel.get("body") or "").splitlines() if ln.strip() and not ln.strip().startswith("#") and not ln.strip().startswith(">")]
+body_lines = [
+    ln.strip() for ln in (rel.get("body") or "").splitlines()
+    if ln.strip() and not ln.strip().startswith(("#", ">", "- **First-Time", "- **Web Console", "- CLI quick"))
+]
 if body_lines:
     rel_notes = body_lines[0][:180]
 
@@ -86,6 +89,8 @@ if use_local:
             shutil.copy2(src_path, os.path.join(fw_dir, dst_name))
             print(f"[build_site] Bundled local {dst_name} ({os.path.getsize(src_path)} bytes) for {active_tag}")
     rel_url = f"https://github.com/{repo}/releases/tag/{active_tag}"
+    rel_published = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rel_notes = f"Off-Grid OS {active_tag}"
 elif rel_tag:
     assets = {a["name"]: a for a in rel.get("assets", [])}
     mapping = {
