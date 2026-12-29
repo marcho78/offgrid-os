@@ -5,6 +5,20 @@ Both **LILYGO T-Deck Plus** (`tdeck_plus`) and **Heltec WiFi LoRa 32 V3** (`helt
 
 ---
 
+## [0.18.2] - 2026-12-29
+
+### Added
+- **Beta Update Channel & Pre-Release Pipeline `[All]`:** Added a **Stable / Beta** channel toggle in Web Console **Settings → Firmware Update** backed by CORS-enabled `flasher/latest.json` and `flasher/beta.json` with SemVer pre-release ordering. Tagging `vX.Y.Z-rc.N` publishes a GitHub Pre-Release without affecting Stable users.
+- **Two-Way Meshtastic ★ Favorite Sync `[All]`:** Pinned peers now sync to the official Meshtastic app as `is_favorite = true` (field `10`), and starring/unstarring nodes inside the Meshtastic app (`set_favorite_node` / `remove_favorite_node`) persists directly to Off-Grid OS.
+
+### Fixed
+- **Ranked Meshtastic Companion Node Sync `[All]`:** `WantConfig` now ranks peers (**Pinned → Unread → Active DM → Named/PKI → Unnamed**, newest first) instead of truncating unsorted array indices, raises T-Deck Plus BLE sync capacity from `40` to `100` peers (`160` over TCP; Heltec V3 compact-RAM stays at `24` ranked peers), and emits explicit `hops_away = 0` for direct nodes.
+- **Forwarded PKI Direct Messages in Meshtastic Mobile App `[All]`:** Incoming encrypted DMs forwarded over BLE/TCP now carry `pki_encrypted = true` (field `17`), sender `public_key` (field `16`), and non-zero `packetId` so encrypted replies appear reliably in modern Meshtastic mobile apps.
+- **T-Deck Direct Tab Responsiveness & Freeze Prevention `[T-Deck Plus]`:** Paginated **Messages → Direct** to 24 rows with a `Show more nodes` loader, switched to shared `LV_LAYOUT_FLEX` row styles, and throttled background RF refreshes to eliminate freezes on busy 160-peer regional meshes.
+- **Strict UTF-8 Sanitization `[All]`:** Drops malformed/truncated trailing UTF-8 emoji bytes in both Web Console JSON and Meshtastic Protobuf outputs.
+
+---
+
 ## [0.18.1] - 2026-12-29
 
 ### Added
