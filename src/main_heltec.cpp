@@ -330,13 +330,19 @@ void drawOledPage() {
   char hdrRight[12];
   if (gOledPage == 0) {
     const bool repOn = (gMesh != nullptr && gMesh->repeaterConfig().enabled);
+    const bool aiOn = (gAgent != nullptr && gAgent->config().enabled);
     snprintf(hdrLeft, sizeof(hdrLeft), "%.11s", st.nodeName[0] ? st.nodeName : "OffGrid");
-    snprintf(hdrRight, sizeof(hdrRight), "%s %u%%",
-             repOn ? "RPT"
-                   : (rc.profile == lily::core::RadioProfile::MeshCore
-                          ? "MC"
-                          : (rc.profile == lily::core::RadioProfile::Meshtastic ? "MT" : "RL")),
-             static_cast<unsigned>(bat.percent));
+    if (aiOn) {
+      snprintf(hdrRight, sizeof(hdrRight), "%s %u%%", repOn ? "AI+R" : "AI",
+               static_cast<unsigned>(bat.percent));
+    } else {
+      snprintf(hdrRight, sizeof(hdrRight), "%s %u%%",
+               repOn ? "RPT"
+                     : (rc.profile == lily::core::RadioProfile::MeshCore
+                            ? "MC"
+                            : (rc.profile == lily::core::RadioProfile::Meshtastic ? "MT" : "RL")),
+               static_cast<unsigned>(bat.percent));
+    }
   } else if (gOledPage == 1) {
     snprintf(hdrLeft, sizeof(hdrLeft), "LAST MSG");
     snprintf(hdrRight, sizeof(hdrRight), "U:%u 2/4",
@@ -864,6 +870,7 @@ void setup() {
     wh.secNotes = gSecNotes;
     wh.agent = gAgent;
     wh.mqtt = gMqtt;
+    wh.onAgentStateUpdated = [](void*) { gOledDirty = true; };
     wh.onRadioProfileSwitched = [](uint8_t idx, void*) {
       const auto p = static_cast<lily::core::RadioProfile>(idx <= 2 ? idx : 0);
       gRadio.switchProfile(p);
