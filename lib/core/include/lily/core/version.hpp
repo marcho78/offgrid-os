@@ -8,15 +8,27 @@ namespace lily::core {
 inline constexpr const char* kOsName = "Off Grid OS";
 inline constexpr const char* kOsAuthor = "Devsec AI";
 inline constexpr const char* kOsHandle = "@devsec_ai";
-inline constexpr const char* kOsVersion = "0.18.2";
-inline constexpr const char* kOsTitleVersion = "Off Grid OS 0.18.2";
+inline constexpr const char* kOsVersion = "0.19.0";
+inline constexpr const char* kOsTitleVersion = "Off Grid OS 0.19.0";
 inline constexpr const char* kOsBuildDate = __DATE__;
 inline constexpr const char* kOsBuildTime = __TIME__;
 
 // Target board identity & hardware capabilities (also used for Web Console UI & OTA guard)
-#if defined(LILYOS_TARGET_HELTEC_V3)
+#if defined(LILYOS_TARGET_HELTEC_V4)
+inline constexpr const char* kBoardId = "heltec_v4";
+inline constexpr const char* kBoardName = "Heltec WiFi LoRa 32 V4";
+inline constexpr int8_t kMaxTxPowerDbm = 28;
+inline constexpr bool kHasTouchUi = false;
+inline constexpr bool kHasMirror = false;
+inline constexpr bool kHasAudio = false;
+inline constexpr bool kHasGps = false;  // Runtime-detected when optional L76K module is plugged in
+inline constexpr bool kHasSdCard = false;
+inline constexpr bool kHasKeyboard = false;
+inline constexpr bool kHasLua = false;
+#elif defined(LILYOS_TARGET_HELTEC_V3)
 inline constexpr const char* kBoardId = "heltec_v3";
 inline constexpr const char* kBoardName = "Heltec WiFi LoRa 32 V3";
+inline constexpr int8_t kMaxTxPowerDbm = 22;
 inline constexpr bool kHasTouchUi = false;
 inline constexpr bool kHasMirror = false;
 inline constexpr bool kHasAudio = false;
@@ -27,6 +39,7 @@ inline constexpr bool kHasLua = false;
 #else
 inline constexpr const char* kBoardId = "tdeck_plus";
 inline constexpr const char* kBoardName = "LILYGO T-Deck Plus";
+inline constexpr int8_t kMaxTxPowerDbm = 22;
 inline constexpr bool kHasTouchUi = true;
 inline constexpr bool kHasMirror = true;
 inline constexpr bool kHasAudio = true;

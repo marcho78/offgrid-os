@@ -7,7 +7,7 @@
 #include "lily/bsp/storage.hpp"
 #include "lily/core/event_bus.hpp"
 #include "lily/core/settings_model.hpp"
-#if defined(LILYOS_TARGET_HELTEC_V3)
+#if defined(LILYOS_BOARD_HELTEC)
 #include "lily/bsp/oled_display.hpp"
 #else
 #include "lily/bsp/display.hpp"
@@ -18,7 +18,7 @@
 
 namespace lily::bsp {
 
-#if defined(LILYOS_TARGET_HELTEC_V3)
+#if defined(LILYOS_BOARD_HELTEC)
 using Display = HeltecOled;
 
 class Keyboard {
@@ -74,7 +74,7 @@ class Bsp {
   SpiBus& spi() { return spi_; }
   I2cBus& i2c() { return i2c_; }
   Display& display() { return display_; }
-#if !defined(LILYOS_TARGET_HELTEC_V3)
+#if !defined(LILYOS_BOARD_HELTEC)
   Touch& touch() { return touch_; }
 #endif
   Keyboard& keyboard() { return keyboard_; }
@@ -92,7 +92,7 @@ class Bsp {
   SpiBus spi_{};
   I2cBus i2c_{};
   Display display_{};
-#if !defined(LILYOS_TARGET_HELTEC_V3)
+#if !defined(LILYOS_BOARD_HELTEC)
   Touch touch_{};
 #endif
   Keyboard keyboard_{};

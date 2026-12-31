@@ -28,7 +28,7 @@ jobs:
         run: pio test -e native
 
   build-and-publish:
-    name: Build T-Deck Plus & Heltec V3 Release
+    name: Build T-Deck Plus, Heltec V3 & Heltec V4 Release
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -60,6 +60,9 @@ jobs:
       - name: Build Heltec WiFi LoRa 32 V3 (heltec_v3)
         run: pio run -e heltec_v3
 
+      - name: Build Heltec WiFi LoRa 32 V4 (heltec_v4)
+        run: pio run -e heltec_v4
+
       - name: Package release binaries & SHA-256 checksums
         id: pkg
         run: |
@@ -77,6 +80,8 @@ jobs:
           cp .pio/build/tdeck_plus/firmware.bin         "release_assets/offgrid-os-${TAG}-tdeck-plus-ota.bin"
           cp .pio/build/heltec_v3/firmware.factory.bin  "release_assets/offgrid-os-${TAG}-heltec-v3-factory.bin"
           cp .pio/build/heltec_v3/firmware.bin          "release_assets/offgrid-os-${TAG}-heltec-v3-ota.bin"
+          cp .pio/build/heltec_v4/firmware.factory.bin  "release_assets/offgrid-os-${TAG}-heltec-v4-factory.bin"
+          cp .pio/build/heltec_v4/firmware.bin          "release_assets/offgrid-os-${TAG}-heltec-v4-ota.bin"
           (cd release_assets && sha256sum *.bin > SHA256SUMS.txt)
           cat release_assets/SHA256SUMS.txt
 
@@ -101,6 +106,11 @@ jobs:
             - **First-Time USB Flash (`0x0`):** `offgrid-os-${{ steps.pkg.outputs.tag }}-heltec-v3-factory.bin`
             - **Web Console OTA Update:** `offgrid-os-${{ steps.pkg.outputs.tag }}-heltec-v3-ota.bin`
             - CLI quick flash: `./tools/flash.sh --board heltec_v3 --release ${{ steps.pkg.outputs.tag }}`
+
+            ### Heltec WiFi LoRa 32 V4 (`heltec_v4`, 2 MB PSRAM / 28 dBm PA)
+            - **First-Time USB Flash (`0x0`):** `offgrid-os-${{ steps.pkg.outputs.tag }}-heltec-v4-factory.bin`
+            - **Web Console OTA Update:** `offgrid-os-${{ steps.pkg.outputs.tag }}-heltec-v4-ota.bin`
+            - CLI quick flash: `./tools/flash.sh --board heltec_v4 --release ${{ steps.pkg.outputs.tag }}`
 
             Verify integrity with `sha256sum -c SHA256SUMS.txt`. Full release history in [CHANGELOG.md](CHANGELOG.md).
           files: |

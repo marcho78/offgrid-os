@@ -510,7 +510,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <div class="row-title" id="ovLowTxTitle">Low TX Power Warning</div>
             <div class="row-sub" id="ovLowTxSub">TX power is below 17 dBm — LoRa range and repeater reach are significantly reduced.</div>
           </div>
-          <button class="btn btn-sm btn-primary" onclick="boostTxPower()">Boost to 22 dBm</button>
+          <button class="btn btn-sm btn-primary" id="ovBoostBtn" onclick="boostTxPower()">Boost to 22 dBm</button>
         </div>
         <div class="card-hero">
           <div class="hero-top">
@@ -900,7 +900,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <div class="row-title" id="radLowTxTitle">Low TX Power Warning</div>
             <div class="row-sub" id="radLowTxSub">TX power is below 17 dBm — LoRa range is reduced.</div>
           </div>
-          <button class="btn btn-sm btn-primary" onclick="boostTxPower()">Boost to 22 dBm</button>
+          <button class="btn btn-sm btn-primary" id="radBoostBtn" onclick="boostTxPower()">Boost to 22 dBm</button>
         </div>
         <div class="sec-label">Active Protocol Profile (Saved Independently)</div>
         <div class="group">
@@ -2634,7 +2634,7 @@ function render(s){
     `<span class="tag num">BW ${(r.bwHz/1000).toFixed(r.bwHz%1000?1:0)} kHz</span>`,
     `<span class="tag num">CR 4/${r.crDenom}</span>`,
     `<span class="tag mono">Sync 0x${r.syncWord.toString(16).toUpperCase().padStart(2,'0')}</span>`,
-    `<span class="tag num">${r.txPowerDbm} dBm</span>`
+    `<span class="tag num">${r.txPowerDbm} dBm${r.femType&&r.femType!=='none'?' · '+esc(r.femType):''}</span>`
   ].join('');
 
   // Saved Per-Network Cards
@@ -2653,9 +2653,12 @@ function render(s){
   // Low-TX-Power Guardrail (< 17 dBm while radio is active & not listen-only)
   const lowTx=!!(r.enabled&&!r.listenOnly&&r.txPowerDbm<17);
   ['ovLowTxBanner','radLowTxBanner'].forEach(id=>{if($(id))$(id).classList.toggle('show',lowTx);});
+  const maxTxPwr=(r.maxTxPowerDbm||22);
+  if($('ovBoostBtn'))$('ovBoostBtn').textContent=`Boost to ${maxTxPwr} dBm`;
+  if($('radBoostBtn'))$('radBoostBtn').textContent=`Boost to ${maxTxPwr} dBm`;
   if(lowTx){
     const title=`Low TX Power: ${r.txPowerDbm} dBm (${r.profileName})`;
-    const sub=`Transmit power is set low (${r.txPowerDbm} dBm vs 22 dBm max) — range and repeater coverage will be sharply reduced.`;
+    const sub=`Transmit power is set low (${r.txPowerDbm} dBm vs ${maxTxPwr} dBm max) — range and repeater coverage will be sharply reduced.`;
     if($('ovLowTxTitle'))$('ovLowTxTitle').textContent=title;
     if($('ovLowTxSub'))$('ovLowTxSub').textContent=sub;
     if($('radLowTxTitle'))$('radLowTxTitle').textContent=title;
@@ -2851,7 +2854,9 @@ function syncRadioFormFromState(r){
   $('radBw').value=String(r.bwHz);
   $('radSf').value=String(r.sf);
   $('radCr').value=String(r.crDenom);
-  $('radPwr').value=r.txPowerDbm;$('radPwrVal').textContent=r.txPowerDbm+' dBm';
+  const maxTxPwr=r.maxTxPowerDbm||22;
+  $('radPwr').max=String(maxTxPwr);
+  $('radPwr').value=r.txPowerDbm;$('radPwrVal').textContent=r.txPowerDbm+' dBm'+(r.femType&&r.femType!=='none'?` (${r.femType})`:'');
   $('radPreamble').value=r.preambleLen;
   $('radSync').value='0x'+r.syncWord.toString(16).toUpperCase().padStart(2,'0');
   $('radCrc').checked=!!r.crcEnabled;
@@ -2893,9 +2898,10 @@ function syncRepeaterUi(rp){
   $('repDropSub').textContent=`Dupes: ${st.droppedDup||0} · Loops: ${st.droppedLoop||0} · MaxHops: ${st.droppedMaxHops||0} · Neighbors: ${rp.neighbors||0} · Logins: ${st.remoteLogins||0} · Adv: ${st.advertsSent||0}`;
 }
 async function boostTxPower(){
+  const maxPwr=(S&&S.radio&&S.radio.maxTxPowerDbm)||22;
   try{
-    await api('/api/v1/radio/config',{txPowerDbm:22});
-    toast('TX power boosted to 22 dBm','ok');
+    await api('/api/v1/radio/config',{txPowerDbm:maxPwr});
+    toast(`TX power boosted to ${maxPwr} dBm`,'ok');
     radioDirty=false;
     await pollStatus();
   }catch(e){toast(e.message,'err');}

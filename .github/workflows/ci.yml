@@ -89,6 +89,9 @@ jobs:
           - env: heltec_v3
             board: Heltec WiFi LoRa 32 V3
             slug: heltec-v3
+          - env: heltec_v4
+            board: Heltec WiFi LoRa 32 V4
+            slug: heltec-v4
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

@@ -742,12 +742,17 @@ void WebConsoleServer::handleStatus() {
   j.appendQuoted(core::kBoardId);
   j.append(",\"boardName\":");
   j.appendQuoted(core::kBoardName);
+#if defined(LILYOS_HAS_GPS)
+  const bool runtimeHasGps = core::kHasGps || (gps_ != nullptr && gps_->isDetected());
+#else
+  const bool runtimeHasGps = core::kHasGps;
+#endif
   j.appendf(",\"capabilities\":{\"touchUi\":%s,\"mirror\":%s,\"audio\":%s,\"gps\":%s,"
-            "\"sdCard\":%s,\"keyboard\":%s,\"lua\":%s}",
+            "\"sdCard\":%s,\"keyboard\":%s,\"lua\":%s,\"maxTxPowerDbm\":%d}",
             core::kHasTouchUi ? "true" : "false", core::kHasMirror ? "true" : "false",
-            core::kHasAudio ? "true" : "false", core::kHasGps ? "true" : "false",
+            core::kHasAudio ? "true" : "false", runtimeHasGps ? "true" : "false",
             core::kHasSdCard ? "true" : "false", core::kHasKeyboard ? "true" : "false",
-            core::kHasLua ? "true" : "false");
+            core::kHasLua ? "true" : "false", static_cast<int>(radio_->maxTxPowerDbm()));
   j.append(",\"otaSlot\":");
   j.appendQuoted(runPart ? runPart->label : "app0");
   j.appendf(",\"otaPending\":%s,\"nodeName\":",
@@ -780,14 +785,17 @@ void WebConsoleServer::handleStatus() {
   j.appendf(",\"preset\":%u,\"presetName\":", static_cast<unsigned>(rc.preset));
   j.appendQuoted(core::presetInfo(rc.preset).shortName);
   j.appendf(",\"freqKhz\":%lu,\"bwHz\":%lu,\"sf\":%u,\"crDenom\":%u,\"txPowerDbm\":%d,"
-            "\"preambleLen\":%u,\"syncWord\":%u,\"channelSlot\":%u,"
+            "\"maxTxPowerDbm\":%d,\"femType\":",
+            static_cast<unsigned long>(rc.freqKhz), static_cast<unsigned long>(rc.bwHz),
+            static_cast<unsigned>(rc.sf), static_cast<unsigned>(rc.crDenom),
+            static_cast<int>(rc.txPowerDbm), static_cast<int>(radio_->maxTxPowerDbm()));
+  j.appendQuoted(radio_->femName());
+  j.appendf(",\"preambleLen\":%u,\"syncWord\":%u,\"channelSlot\":%u,"
             "\"crcEnabled\":%s,\"invertIq\":%s,\"boostedRxGain\":%s,\"powerSaveRx\":%s,"
             "\"okToMqtt\":%s,\"rxPatchApplied\":%s,\"reg08B5\":%u,\"agcResetCount\":%lu,"
             "\"rxCount\":%lu,\"txCount\":%lu,\"crcErrCount\":%lu,"
             "\"instantRssiDbm\":%.1f,\"lastRssiDbm\":%.1f,\"lastSnrDb\":%.1f,\"rssiHistory\":[",
-            static_cast<unsigned long>(rc.freqKhz), static_cast<unsigned long>(rc.bwHz),
-            static_cast<unsigned>(rc.sf), static_cast<unsigned>(rc.crDenom),
-            static_cast<int>(rc.txPowerDbm), static_cast<unsigned>(rc.preambleLen),
+            static_cast<unsigned>(rc.preambleLen),
             static_cast<unsigned>(rc.syncWord), static_cast<unsigned>(rc.channelSlot),
             rc.crcEnabled ? "true" : "false", rc.invertIq ? "true" : "false",
             rc.boostedRxGain ? "true" : "false", rc.powerSaveRx ? "true" : "false",
@@ -830,7 +838,7 @@ void WebConsoleServer::handleStatus() {
             static_cast<unsigned>(mesh_->activeProtocol()));
 
   j.append("\"gps\":{");
-#if !defined(LILYOS_HEADLESS)
+#if defined(LILYOS_HAS_GPS)
   if (gps_ != nullptr) {
     const auto& gc = gps_->config();
     const auto& gs = gps_->snapshot();
@@ -1205,7 +1213,7 @@ void WebConsoleServer::handleRadioConfig() {
   if (core::web::jsonGetInt(s, n, "crDenom", iv) && iv >= 5 && iv <= 8) {
     cfg.crDenom = static_cast<uint8_t>(iv);
   }
-  if (core::web::jsonGetInt(s, n, "txPowerDbm", iv) && iv >= -9 && iv <= 22) {
+  if (core::web::jsonGetInt(s, n, "txPowerDbm", iv) && iv >= -9 && iv <= radio_->maxTxPowerDbm()) {
     cfg.txPowerDbm = static_cast<int8_t>(iv);
   }
   if (core::web::jsonGetInt(s, n, "preambleLen", iv) && iv >= 4 && iv <= 64) {
@@ -1496,7 +1504,7 @@ void WebConsoleServer::handleAudioSettings() {
 void WebConsoleServer::handleGpsSettings() {
   ++reqCount_;
   if (!requireAuth()) return;
-#if defined(LILYOS_HEADLESS)
+#if !defined(LILYOS_HAS_GPS)
   sendErrJson(404, "FEATURE_UNAVAILABLE", "GPS hardware not present on this board");
   return;
 #else
@@ -3175,7 +3183,7 @@ void WebConsoleServer::handleMapMeta() {
               st.hasCenter ? "true" : "false", st.centerLat, st.centerLon);
   }
 
-#if !defined(LILYOS_HEADLESS)
+#if defined(LILYOS_HAS_GPS)
   if (gps_ != nullptr) {
     const auto& gc = gps_->config();
     const auto& gs = gps_->snapshot();
@@ -3359,7 +3367,7 @@ void WebConsoleServer::handleMapTile() {
 void WebConsoleServer::handleMapBroadcast() {
   ++reqCount_;
   if (!requireAuth()) return;
-#if defined(LILYOS_HEADLESS)
+#if !defined(LILYOS_HAS_GPS)
   sendErrJson(404, "FEATURE_UNAVAILABLE", "GPS hardware not present on this board");
   return;
 #else
@@ -3507,7 +3515,7 @@ bool parseRadioProfileJson(const char* s,
   if (core::web::jsonGetInt(s, n, "crDenom", iv) && iv >= 5 && iv <= 8) {
     out.crDenom = static_cast<uint8_t>(iv);
   }
-  if (core::web::jsonGetInt(s, n, "txPowerDbm", iv) && iv >= -9 && iv <= 22) {
+  if (core::web::jsonGetInt(s, n, "txPowerDbm", iv) && iv >= -9 && iv <= core::kMaxTxPowerDbm) {
     out.txPowerDbm = static_cast<int8_t>(iv);
   }
   if (core::web::jsonGetInt(s, n, "preambleLen", iv) && iv >= 4 && iv <= 64) {
@@ -4242,7 +4250,7 @@ void WebConsoleServer::handleBackupExport() {
   j.append(",\"radioRaw\":");
   writeRadioProfileJson(j, rcRaw);
 
-#if !defined(LILYOS_HEADLESS)
+#if defined(LILYOS_HAS_GPS)
   if (gps_ != nullptr) {
     const auto& gc = gps_->config();
     j.appendf(",\"gps\":{\"enabled\":%s,\"constellationMask\":%u,\"powerMode\":%u,"
@@ -4375,7 +4383,7 @@ void WebConsoleServer::handleBackupRestore() {
   if (core::web::jsonGetBool(s, n, "radioEnabled", bv)) radio_->setEnabled(bv);
   mesh_->syncDefaultMeshtasticChannel();
 
-#if !defined(LILYOS_HEADLESS)
+#if defined(LILYOS_HAS_GPS)
   // 3. GPS Config
   if (gps_ != nullptr && core::web::jsonGetObject(s, n, "gps", sub, subLen)) {
     auto gc = gps_->config();
@@ -4399,7 +4407,9 @@ void WebConsoleServer::handleBackupRestore() {
     gps_->applyConfig(gc, true);
     ++restoredSections;
   }
+#endif
 
+#if !defined(LILYOS_HEADLESS)
   // 4. Audio Config
   if (audio_ != nullptr && core::web::jsonGetObject(s, n, "audio", sub, subLen)) {
     auto ac = audio_->config();
@@ -4685,14 +4695,24 @@ void WebConsoleServer::handleOtaUploadData() {
     {
       String fnLow = up.filename;
       fnLow.toLowerCase();
-#if defined(LILYOS_TARGET_HELTEC_V3)
-      if (fnLow.indexOf("tdeck") >= 0 || fnLow.indexOf("t-deck") >= 0) {
-        snprintf(otaErr_, sizeof(otaErr_), "Wrong board: T-Deck image cannot be flashed to Heltec V3");
+#if defined(LILYOS_TARGET_HELTEC_V4)
+      if (fnLow.indexOf("tdeck") >= 0 || fnLow.indexOf("t-deck") >= 0 ||
+          fnLow.indexOf("heltec-v3") >= 0 || fnLow.indexOf("heltec_v3") >= 0) {
+        snprintf(otaErr_, sizeof(otaErr_),
+                 "Wrong board: image cannot be flashed to Heltec V4");
+        return;
+      }
+#elif defined(LILYOS_TARGET_HELTEC_V3)
+      if (fnLow.indexOf("tdeck") >= 0 || fnLow.indexOf("t-deck") >= 0 ||
+          fnLow.indexOf("heltec-v4") >= 0 || fnLow.indexOf("heltec_v4") >= 0) {
+        snprintf(otaErr_, sizeof(otaErr_),
+                 "Wrong board: image cannot be flashed to Heltec V3");
         return;
       }
 #else
       if (fnLow.indexOf("heltec") >= 0) {
-        snprintf(otaErr_, sizeof(otaErr_), "Wrong board: Heltec image cannot be flashed to T-Deck Plus");
+        snprintf(otaErr_, sizeof(otaErr_),
+                 "Wrong board: Heltec image cannot be flashed to T-Deck Plus");
         return;
       }
 #endif

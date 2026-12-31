@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include "lily/core/radio_types.hpp"
+#include "lily/core/version.hpp"
 
 namespace lily::core {
 
@@ -34,27 +35,27 @@ struct PresetInfo {
 namespace detail {
 
 inline constexpr RegionInfo kRegions[] = {
-    {RegionId::US, "US", "US 902-928 MHz", 902000U, 928000U, 22, 100},
-    {RegionId::EU_868, "EU_868", "EU 869.4-869.65 MHz", 869400U, 869650U, 22, 10},
+    {RegionId::US, "US", "US 902-928 MHz", 902000U, 928000U, 30, 100},
+    {RegionId::EU_868, "EU_868", "EU 869.4-869.65 MHz", 869400U, 869650U, 27, 10},
     {RegionId::EU_433, "EU_433", "EU 433-434 MHz", 433000U, 434000U, 12, 10},
-    {RegionId::ANZ, "ANZ", "AU/NZ 915-928 MHz", 915000U, 928000U, 22, 100},
-    {RegionId::NZ_865, "NZ_865", "NZ 864-868 MHz", 864000U, 868000U, 22, 100},
+    {RegionId::ANZ, "ANZ", "AU/NZ 915-928 MHz", 915000U, 928000U, 30, 100},
+    {RegionId::NZ_865, "NZ_865", "NZ 864-868 MHz", 864000U, 868000U, 30, 100},
     {RegionId::JP, "JP", "JP 920.5-923.5 MHz", 920500U, 923500U, 13, 100},
-    {RegionId::KR, "KR", "KR 920-923 MHz", 920000U, 923000U, 22, 100},
-    {RegionId::TW, "TW", "TW 920-925 MHz", 920000U, 925000U, 22, 100},
+    {RegionId::KR, "KR", "KR 920-923 MHz", 920000U, 923000U, 23, 100},
+    {RegionId::TW, "TW", "TW 920-925 MHz", 920000U, 925000U, 27, 100},
     {RegionId::CN, "CN", "CN 470-510 MHz", 470000U, 510000U, 19, 100},
-    {RegionId::IN, "IN", "IN 865-867 MHz", 865000U, 867000U, 22, 100},
+    {RegionId::IN, "IN", "IN 865-867 MHz", 865000U, 867000U, 30, 100},
     {RegionId::RU, "RU", "RU 868.7-869.2 MHz", 868700U, 869200U, 20, 100},
     {RegionId::TH, "TH", "TH 920-925 MHz", 920000U, 925000U, 16, 100},
     {RegionId::UA_433, "UA_433", "UA 433-434.7 MHz", 433000U, 434700U, 10, 10},
     {RegionId::UA_868, "UA_868", "UA 868-868.6 MHz", 868000U, 868600U, 14, 1},
     {RegionId::MY_433, "MY_433", "MY 433-435 MHz", 433000U, 435000U, 20, 100},
-    {RegionId::MY_919, "MY_919", "MY 919-924 MHz", 919000U, 924000U, 22, 100},
+    {RegionId::MY_919, "MY_919", "MY 919-924 MHz", 919000U, 924000U, 27, 100},
     {RegionId::SG_923, "SG_923", "SG 917-925 MHz", 917000U, 925000U, 20, 100},
     {RegionId::PH_433, "PH_433", "PH 433-434.7 MHz", 433000U, 434700U, 10, 100},
     {RegionId::PH_868, "PH_868", "PH 868-869.4 MHz", 868000U, 869400U, 14, 100},
-    {RegionId::PH_915, "PH_915", "PH 915-918 MHz", 915000U, 918000U, 22, 100},
-    {RegionId::Wideband, "WIDE", "Wide 150-960 MHz", 150000U, 960000U, 22, 100},
+    {RegionId::PH_915, "PH_915", "PH 915-918 MHz", 915000U, 918000U, 27, 100},
+    {RegionId::Wideband, "WIDE", "Wide 150-960 MHz", 150000U, 960000U, 30, 100},
 };
 
 inline constexpr PresetInfo kPresets[] = {
@@ -260,7 +261,8 @@ inline uint32_t computeMeshtasticSlotFreqKhz(RegionId region,
   return freqKhz;
 }
 
-inline RadioConfig sanitizeRadioConfig(RadioConfig in) {
+inline RadioConfig sanitizeRadioConfig(RadioConfig in,
+                                       int8_t boardMaxPowerDbm = kMaxTxPowerDbm) {
   if (in.schemaVersion != kRadioConfigSchemaVersion) {
     return defaultRadioConfig();
   }
@@ -281,9 +283,11 @@ inline RadioConfig sanitizeRadioConfig(RadioConfig in) {
   if (out.preambleLen < 4) out.preambleLen = 4;
   if (out.preambleLen > 64) out.preambleLen = 64;
 
+  if (boardMaxPowerDbm < 2) boardMaxPowerDbm = 2;
+  if (boardMaxPowerDbm > 30) boardMaxPowerDbm = 30;
   if (out.txPowerDbm < -9) out.txPowerDbm = -9;
   if (out.txPowerDbm > r.maxPowerDbm) out.txPowerDbm = r.maxPowerDbm;
-  if (out.txPowerDbm > 22) out.txPowerDbm = 22;
+  if (out.txPowerDbm > boardMaxPowerDbm) out.txPowerDbm = boardMaxPowerDbm;
 
   if (out.freqKhz < r.freqStartKhz || out.freqKhz > r.freqEndKhz) {
     out.freqKhz = computeMeshtasticSlotFreqKhz(out.region, out.bwHz, 0, "LongFast");

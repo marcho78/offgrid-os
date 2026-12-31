@@ -6,17 +6,20 @@
 #include <esp_ota_ops.h>
 #if !defined(LILYOS_HEADLESS)
 #include "lily/audio/audio_service.hpp"
-#include "lily/gps/gps_service.hpp"
 #include "lily/ui/lvgl_bridge.hpp"
 #else
 namespace lily::audio {
 class AudioService;
 }
-namespace lily::gps {
-class GpsService;
-}
 namespace lily::ui {
 class LvglBridge;
+}
+#endif
+#if defined(LILYOS_HAS_GPS)
+#include "lily/gps/gps_service.hpp"
+#else
+namespace lily::gps {
+class GpsService;
 }
 #endif
 #include "lily/bsp/bsp.hpp"

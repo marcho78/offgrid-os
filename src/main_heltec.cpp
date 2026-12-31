@@ -17,6 +17,9 @@
 #include "lily/conn/wifi_service.hpp"
 #include "lily/core/input_processors.hpp"
 #include "lily/core/version.hpp"
+#if defined(LILYOS_HAS_GPS)
+#include "lily/gps/gps_service.hpp"
+#endif
 #include "lily/mesh/mesh_service.hpp"
 #include "lily/mesh/secure_note_service.hpp"
 #include "lily/radio/radio_service.hpp"
@@ -42,6 +45,9 @@ lily::bsp::BspDiagReport gDiag{};
 lily::radio::RadioService gRadio;
 lily::mesh::MeshService* gMesh = nullptr;
 lily::mesh::SecureNoteService* gSecNotes = nullptr;
+#if defined(LILYOS_HAS_GPS)
+lily::gps::GpsService* gGps = nullptr;
+#endif
 lily::conn::WifiService* gWifi = nullptr;
 lily::conn::BleService* gBle = nullptr;
 lily::conn::CompanionBridge* gCompanion = nullptr;
@@ -76,6 +82,7 @@ void formatHeltecApSsid(char* out, size_t cap) {
   }
 }
 
+#if defined(LILYOS_COMPACT_RAM)
 void saveHotspotOncePref(bool wantAp) {
   Preferences prefs;
   if (prefs.begin("lilyos", false)) {
@@ -83,6 +90,7 @@ void saveHotspotOncePref(bool wantAp) {
     prefs.end();
   }
 }
+#endif
 
 bool consumeHotspotOncePref() {
   Preferences prefs;
@@ -126,6 +134,7 @@ void syncBleProfileToRadio() {
   }
 }
 
+#if defined(LILYOS_COMPACT_RAM)
 void shutdownWifiForBle() {
   if (gWebConsole != nullptr) {
     // Tick once after turning Wi-Fi off so WebServer/mDNS close sockets cleanly
@@ -138,11 +147,14 @@ void shutdownWifiForBle() {
   if (gCompanion != nullptr) gCompanion->tick(millis());
   delay(60);
 }
+#endif
 
 void drawBootSplash(const char* stageText);
 
 void switchToBleMode(bool persist) {
   if (gBle == nullptr) return;
+#if defined(LILYOS_COMPACT_RAM)
+  // Zero-PSRAM Heltec V3: Wi-Fi and BLE are mutually exclusive to protect internal DRAM.
   if (persist) {
     saveBlePref(true);
     drawBootSplash("Switching to BLE..");
@@ -152,6 +164,12 @@ void switchToBleMode(bool persist) {
     ESP.restart();
   }
   shutdownWifiForBle();
+#else
+  // PSRAM-equipped Heltec V4: Wi-Fi and BLE run simultaneously without stopping Wi-Fi!
+  if (persist) {
+    saveBlePref(true);
+  }
+#endif
   syncBleProfileToRadio();
   const auto err = gBle->setEnabled(true);
   Serial.printf("[BLE] Mode ON -> %s (%s, name=%s, freeDRAM=%lu KB)\n",
@@ -161,6 +179,7 @@ void switchToBleMode(bool persist) {
 }
 
 void switchToWifiMode(bool persist) {
+#if defined(LILYOS_COMPACT_RAM)
   if (persist) {
     saveBlePref(false);
     drawBootSplash("Switching to Wi-Fi");
@@ -173,6 +192,14 @@ void switchToWifiMode(bool persist) {
     gBle->setEnabled(false);
     delay(60);
   }
+#else
+  if (persist) {
+    saveBlePref(false);
+    if (gBle != nullptr && gBle->isEnabled()) {
+      gBle->setEnabled(false);
+    }
+  }
+#endif
   if (gWifi != nullptr) {
     if (gWifi->config().savedCount > 0 && gWifi->config().saved[0].ssid[0] != '\0') {
       if (!gWifi->config().autoConnect) {
@@ -196,6 +223,7 @@ void switchToWifiMode(bool persist) {
 }
 
 void switchToHotspotMode() {
+#if defined(LILYOS_COMPACT_RAM)
   if (gBle != nullptr && gBle->isEnabled()) {
     saveHotspotOncePref(true);
     drawBootSplash("Starting AP...");
@@ -204,6 +232,7 @@ void switchToHotspotMode() {
     delay(120);
     ESP.restart();
   }
+#endif
   if (gWifi != nullptr) {
     char apSsid[32]{};
     formatHeltecApSsid(apSsid, sizeof(apSsid));
@@ -307,7 +336,11 @@ void drawBootSplash(const char* stageText) {
   char verBuf[16];
   snprintf(verBuf, sizeof(verBuf), "v%s", lily::core::kOsVersion);
   d.drawText(86, 3, verBuf, false, 1);
+#if defined(LILYOS_TARGET_HELTEC_V4)
+  d.drawText(8, 22, "Heltec LoRa32 V4", true, 1);
+#else
   d.drawText(8, 22, "Heltec LoRa32 V3", true, 1);
+#endif
   d.drawText(8, 34, "Devsec AI", true, 1);
   d.drawHLine(0, 47, 128, true);
   d.drawText(4, 52, stageText != nullptr ? stageText : "Starting...", true, 1);
@@ -425,28 +458,40 @@ void drawOledPage() {
     }
   } else if (gOledPage == 2) {
     // Page 2: Web Console / Bluetooth Network info
-    if (gBle != nullptr && gBle->isEnabled()) {
-      snprintf(line, sizeof(line), "BLE: %.16s", gBle->advertisedName());
-      d.drawText(2, 15, line, true, 1);
-      snprintf(line, sizeof(line), "State: %.14s", gBle->statusText());
-      d.drawText(2, 27, line, true, 1);
-      snprintf(line, sizeof(line), "MAC:%.17s", gBle->localAddress());
-      d.drawText(2, 39, line, true, 1);
-      snprintf(line, sizeof(line), "2x:WiFi 3x:%s",
-               rc.profile == lily::core::RadioProfile::MeshCore ? "Meshtastic" : "MeshCore");
-      d.drawText(2, 52, line, true, 1);
-    } else if (gWifi != nullptr && gWifi->isConnected()) {
+    const bool bleOn = (gBle != nullptr && gBle->isEnabled());
+    const bool staOn = (gWifi != nullptr && gWifi->isConnected());
+    const bool apOn = (gWifi != nullptr && gWifi->isSoftApActive());
+    if (staOn) {
       snprintf(line, sizeof(line), "STA: %.16s", gWifi->connectedSsid());
       d.drawText(2, 15, line, true, 1);
       snprintf(line, sizeof(line), "http://%s", gWifi->ipAddress());
       d.drawText(2, 27, line, true, 1);
-      snprintf(line, sizeof(line), "RSSI:%ddBm PS:%s", static_cast<int>(gWifi->rssiDbm()),
-               gWifi->isPowerSaveActive() ? "ON" : "NO");
+      if (bleOn) {
+        snprintf(line, sizeof(line), "BLE: %.16s", gBle->advertisedName());
+      } else {
+        snprintf(line, sizeof(line), "RSSI:%ddBm PS:%s", static_cast<int>(gWifi->rssiDbm()),
+                 gWifi->isPowerSaveActive() ? "ON" : "NO");
+      }
       d.drawText(2, 39, line, true, 1);
       const bool mqConn = (gMqtt != nullptr && gMqtt->metrics().connected);
       snprintf(line, sizeof(line), "TCP:5000/4403 MQ:%s", mqConn ? "ON" : "OFF");
       d.drawText(2, 52, line, true, 1);
-    } else if (gWifi != nullptr && gWifi->isSoftApActive()) {
+    } else if (bleOn) {
+      snprintf(line, sizeof(line), "BLE: %.16s", gBle->advertisedName());
+      d.drawText(2, 15, line, true, 1);
+      if (apOn) {
+        snprintf(line, sizeof(line), "AP: %s", gWifi->softApIp());
+      } else {
+        snprintf(line, sizeof(line), "State: %.14s", gBle->statusText());
+      }
+      d.drawText(2, 27, line, true, 1);
+      snprintf(line, sizeof(line), "MAC:%.17s", gBle->localAddress());
+      d.drawText(2, 39, line, true, 1);
+      snprintf(line, sizeof(line), "2x:%s 3x:%s",
+               apOn ? "BT-" : "WiFi",
+               rc.profile == lily::core::RadioProfile::MeshCore ? "Meshtastic" : "MeshCore");
+      d.drawText(2, 52, line, true, 1);
+    } else if (apOn) {
       snprintf(line, sizeof(line), "AP: %.17s", gWifi->softApSsid());
       d.drawText(2, 15, line, true, 1);
       snprintf(line, sizeof(line), "http://%s", gWifi->softApIp());
@@ -529,13 +574,23 @@ void printDiagReport() {
                     gDiag.storage.littlefsTotalBytes >= gDiag.storage.littlefsUsedBytes
                         ? (gDiag.storage.littlefsTotalBytes - gDiag.storage.littlefsUsedBytes) / 1024ULL
                         : 0ULL));
-  Serial.printf("SX1262:   init=%s %s %lu.%03lu MHz SF%u BW%lu CR4/%u %ddBm 0x8B5=%s(0x%02X)\n",
+  Serial.printf("SX1262:   init=%s %s %lu.%03lu MHz SF%u BW%lu CR4/%u %ddBm (max %ddBm, FEM=%s) 0x8B5=%s(0x%02X)\n",
                 rm.initialized ? "OK" : "FAIL", lily::core::profileName(rc.profile),
                 static_cast<unsigned long>(rc.freqKhz / 1000U),
                 static_cast<unsigned long>(rc.freqKhz % 1000U), static_cast<unsigned>(rc.sf),
                 static_cast<unsigned long>(rc.bwHz / 1000U), static_cast<unsigned>(rc.crDenom),
-                static_cast<int>(rc.txPowerDbm), rm.rxPatchApplied ? "OK" : "NO",
+                static_cast<int>(rc.txPowerDbm), static_cast<int>(gRadio.maxTxPowerDbm()),
+                gRadio.femName(), rm.rxPatchApplied ? "OK" : "NO",
                 static_cast<unsigned>(rm.reg08B5));
+#if defined(LILYOS_HAS_GPS)
+  if (gGps != nullptr) {
+    const auto& gs = gGps->snapshot();
+    Serial.printf("GPS:      detected=%s chip=%s baud=%lu fix=%s sats=%u/%u\n",
+                  gGps->isDetected() ? "YES" : "NO", gGps->chipName(),
+                  static_cast<unsigned long>(gGps->baudRate()), gs.hasFix ? "YES" : "NO",
+                  static_cast<unsigned>(gs.satsUsed), static_cast<unsigned>(gs.satCount));
+  }
+#endif
   Serial.printf("Radio:    rx=%lu tx=%lu crcErr=%lu rssi=%.1f dBm\n",
                 static_cast<unsigned long>(rm.rxCount), static_cast<unsigned long>(rm.txCount),
                 static_cast<unsigned long>(rm.crcErrCount),
@@ -571,6 +626,21 @@ void printDiagReport() {
   Serial.println("Serial cmds: d=diag, b=ble, wf=wifi, mc=meshcore, mt=meshtastic, rep=repeater, w <ssid> <pass>, ap=hotspot, p=ping, r=reboot");
   Serial.println("========================================");
 }
+
+#if defined(LILYOS_HAS_GPS)
+lily::core::Error onGpsBroadcast(int32_t latE7,
+                                 int32_t lonE7,
+                                 int32_t altMeters,
+                                 uint32_t epochSec,
+                                 void*) {
+  if (gMesh == nullptr) return lily::core::Error::NotInitialized;
+  const auto err = gMesh->sendPosition(latE7, lonE7, altMeters, epochSec);
+  Serial.printf("[GPS TX] latE7=%ld lonE7=%ld alt=%ldm -> %s\n", static_cast<long>(latE7),
+                static_cast<long>(lonE7), static_cast<long>(altMeters),
+                lily::core::errorToString(err));
+  return err;
+}
+#endif
 
 void onRadioRx(const lily::radio::RadioPacket& pkt, void*) {
   pulseLed(35);
@@ -839,6 +909,17 @@ void setup() {
     gSecNotes->init(gBsp, gRadio, *gMesh);
   }
 
+#if defined(LILYOS_HAS_GPS)
+  gGps = allocService<lily::gps::GpsService>();
+  if (gGps != nullptr) {
+    gGps->init(gBsp, gDiag.gps.baudRate, gDiag.gps.detected);
+    gGps->setBroadcastCallback(onGpsBroadcast, nullptr);
+    if (gMesh != nullptr) {
+      gMesh->setPositionProvider(lily::gps::GpsService::provideMeshPosition, gGps);
+    }
+  }
+#endif
+
   drawBootSplash("Init Wi-Fi & Web...");
   gWifi = allocService<lily::conn::WifiService>();
   gBle = allocService<lily::conn::BleService>();
@@ -856,7 +937,11 @@ void setup() {
     gBle->init(gBsp, gMesh != nullptr ? gMesh->identity().meshtasticNodeId : 0U);
   }
   if (gCompanion != nullptr && gMesh != nullptr && gWifi != nullptr && gBle != nullptr) {
+#if defined(LILYOS_HAS_GPS)
+    gCompanion->init(gBsp, gRadio, *gMesh, gGps, *gWifi, *gBle);
+#else
     gCompanion->init(gBsp, gRadio, *gMesh, nullptr, *gWifi, *gBle);
+#endif
   }
   if (gMqtt != nullptr && gMesh != nullptr && gWifi != nullptr) {
     gMqtt->init(gBsp, *gMesh, *gWifi);
@@ -888,6 +973,7 @@ void setup() {
       delay(800);
       gOledDirty = true;
     };
+#if defined(LILYOS_COMPACT_RAM)
     wh.onWifiBeforeEnable = [](void*) {
       saveBlePref(false);
       if (gBle != nullptr && gBle->isEnabled()) gBle->setEnabled(false);
@@ -895,11 +981,20 @@ void setup() {
     wh.onBleBeforeEnable = [](void*) {
       switchToBleMode(true);
     };
+#endif
+#if defined(LILYOS_HAS_GPS)
+    gWebConsole->init(gBsp, gRadio, *gMesh, gGps, nullptr, *gWifi, *gBle, *gCompanion, wh);
+#else
     gWebConsole->init(gBsp, gRadio, *gMesh, nullptr, nullptr, *gWifi, *gBle, *gCompanion, wh);
+#endif
     // Avoid mDNS collision with T-Deck's default "offgrid.local" on first boot
     if (std::strcmp(gWebConsole->config().hostname, "offgrid") == 0) {
       auto wc = gWebConsole->config();
+#if defined(LILYOS_TARGET_HELTEC_V4)
+      snprintf(wc.hostname, sizeof(wc.hostname), "offgrid-heltec-v4");
+#else
       snprintf(wc.hostname, sizeof(wc.hostname), "offgrid-heltec");
+#endif
       gWebConsole->applyConfig(wc, true);
     }
   }
@@ -908,10 +1003,22 @@ void setup() {
   gBootHotspotOnce = consumeHotspotOncePref();
   if (gBootHotspotOnce && gWifi != nullptr) {
     switchToHotspotMode();
-  } else if (gPreferBleMode && gBle != nullptr) {
-    switchToBleMode(false);
-  } else if (gWifi != nullptr) {
-    switchToWifiMode(false);
+  } else {
+#if defined(LILYOS_COMPACT_RAM)
+    if (gPreferBleMode && gBle != nullptr) {
+      switchToBleMode(false);
+    } else if (gWifi != nullptr) {
+      switchToWifiMode(false);
+    }
+#else
+    // Heltec V4 has 2 MB PSRAM: Wi-Fi runs cleanly AND BLE can stay enabled simultaneously!
+    if (gWifi != nullptr) {
+      switchToWifiMode(false);
+    }
+    if (gPreferBleMode && gBle != nullptr) {
+      switchToBleMode(false);
+    }
+#endif
   }
 
   gBootMs = millis();
@@ -944,6 +1051,9 @@ void loop() {
   pollUserButton(now);
 
   gRadio.tick(now);
+#if defined(LILYOS_HAS_GPS)
+  if (gGps != nullptr) gGps->tick(now);
+#endif
   if (gWifi != nullptr) gWifi->tick(now);
   if (gBle != nullptr) gBle->tick(now);
   if (gCompanion != nullptr) gCompanion->tick(now);

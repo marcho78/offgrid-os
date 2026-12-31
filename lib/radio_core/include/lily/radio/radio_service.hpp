@@ -5,6 +5,7 @@
 #include <cstdint>
 #include "lily/bsp/bsp.hpp"
 #include "lily/core/link_budget.hpp"
+#include "lily/core/lora_fem.hpp"
 #include "lily/core/radio_regions.hpp"
 #include "lily/core/radio_types.hpp"
 #include "lily/core/result.hpp"
@@ -89,6 +90,9 @@ class RadioService {
 
   const core::RadioConfig& config() const { return config_; }
   const RadioMetrics& metrics() const { return metrics_; }
+  core::LoraFemType femType() const { return femType_; }
+  const char* femName() const { return core::loraFemName(femType_); }
+  int8_t maxTxPowerDbm() const { return core::loraFemMaxOutputDbm(femType_); }
 
   // Copies up to outLen chronological samples (oldest -> newest) into outDbm.
   size_t copyRssiHistory(int8_t* outDbm, size_t outLen) const;
@@ -117,6 +121,11 @@ class RadioService {
   static core::RadioConfig defaultConfigForProfile(core::RadioProfile profile);
   core::Error configureHardware(const core::RadioConfig& cfg);
   core::Error startRxMode();
+  void femInit();
+  void femSetTxMode();
+  void femSetRxMode();
+  void femSetSleepMode();
+  int8_t effectiveSx1262PowerDbm(int8_t requestedDbm) const;
   void applyRxSensitivityPatch();
   bool tryResetAgc(uint32_t nowMs, bool force);
   void handleDio1Event(uint32_t nowMs);
@@ -133,6 +142,7 @@ class RadioService {
   core::RadioConfig config_ = core::defaultRadioConfig();
   core::RadioConfig savedProfiles_[3]{};
   RadioMetrics metrics_{};
+  core::LoraFemType femType_ = core::LoraFemType::None;
 
   uint32_t txStartMs_ = 0;
   uint32_t txTimeoutMs_ = 5000;

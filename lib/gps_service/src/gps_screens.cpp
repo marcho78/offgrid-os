@@ -1,3 +1,4 @@
+#if !defined(LILYOS_HEADLESS)
 #include "lily/gps/gps_screens.hpp"
 
 #include <Arduino.h>
@@ -1323,3 +1324,4 @@ void registerGpsScreens(ui::ScreenManager& mgr,
 }
 
 }  // namespace lily::gps
+#endif  // !LILYOS_HEADLESS
