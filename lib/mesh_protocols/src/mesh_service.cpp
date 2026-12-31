@@ -1797,23 +1797,6 @@ void MeshService::handleMeshCoreRx(const radio::RadioPacket& pkt) {
     if (isDuplicate(fnv1a32(mcDecScratch_.senderName), mcDecScratch_.timestampSec)) {
       return;
     }
-    core::MeshMessage msg{};
-    msg.protocol = core::MeshProtocol::MeshCore;
-    msg.isChannel = true;
-    msg.channelId = mcDecScratch_.matchedChannelId;
-    msg.packetId = mcDecScratch_.timestampSec;
-    const uint32_t nowSec = currentEpochSec();
-    msg.timestampSec = (nowSec >= 1700000000U)
-                           ? nowSec
-                           : (mcDecScratch_.timestampSec >= 1700000000U
-                                  ? mcDecScratch_.timestampSec
-                                  : nowSec);
-    msg.rssiDbm = pkt.rssiDbm;
-    msg.snrDb = pkt.snrDb;
-    msg.hops = fv.hopCount;
-    msg.outgoing = false;
-    copyStr(msg.senderName, mcDecScratch_.senderName);
-    copyStr(msg.text, mcDecScratch_.text);
     MessageRoute mcRoute{};
     if (fv.path != nullptr && fv.hopCount > 0U && fv.pathHashSize > 0U) {
       const size_t cnt = (fv.hopCount < 8U) ? fv.hopCount : 8U;
@@ -1823,6 +1806,62 @@ void MeshService::handleMeshCoreRx(const radio::RadioPacket& pkt) {
         mcRoute.hopHashes[mcRoute.hopHashCount++] = fv.path[off];
       }
     }
+
+    // Detect a MeshCore repeater echoing our own recent outgoing channel broadcast
+    // back over RF: upgrade the original outgoing message to delivered=true with
+    // repeater hop/route metadata instead of appending a duplicate incoming bubble.
+    const uint32_t nowSec = currentEpochSec();
+    const uint32_t rxTs = (nowSec >= 1700000000U)
+                              ? nowSec
+                              : (mcDecScratch_.timestampSec >= 1700000000U
+                                     ? mcDecScratch_.timestampSec
+                                     : nowSec);
+    const size_t start = (msgHead_ + kMaxMessages - msgCount_) % kMaxMessages;
+    for (size_t rev = 0; rev < msgCount_; ++rev) {
+      const size_t idx = (start + msgCount_ - 1U - rev) % kMaxMessages;
+      auto& existing = messages_[idx];
+      if (!existing.outgoing || !existing.isChannel ||
+          existing.protocol != core::MeshProtocol::MeshCore ||
+          existing.channelId != mcDecScratch_.matchedChannelId) {
+        continue;
+      }
+      const bool pktMatch =
+          (existing.packetId != 0U && existing.packetId == mcDecScratch_.timestampSec);
+      const uint32_t dt = (rxTs >= existing.timestampSec)
+                              ? (rxTs - existing.timestampSec)
+                              : (existing.timestampSec - rxTs);
+      const bool sameSenderAndText =
+          (std::strcmp(existing.senderName, mcDecScratch_.senderName) == 0) &&
+          (std::strcmp(existing.text, mcDecScratch_.text) == 0);
+      if (sameSenderAndText && (pktMatch || dt <= 180U)) {
+        existing.delivered = true;
+        if (fv.hopCount > 0U && (existing.hops == 0U || fv.hopCount < existing.hops)) {
+          existing.hops = fv.hopCount;
+          existing.rssiDbm = pkt.rssiDbm;
+          existing.snrDb = pkt.snrDb;
+          msgRoutes_[idx] = mcRoute;
+        }
+        dirtyMessages_ = true;
+        ++revision_;
+        Serial.printf("[MC GRP ECHO] Repeater confirmed seq=%lu hops=%u rssi=%.0f\n",
+                      static_cast<unsigned long>(existing.seqId),
+                      static_cast<unsigned>(fv.hopCount), static_cast<double>(pkt.rssiDbm));
+        return;
+      }
+    }
+
+    core::MeshMessage msg{};
+    msg.protocol = core::MeshProtocol::MeshCore;
+    msg.isChannel = true;
+    msg.channelId = mcDecScratch_.matchedChannelId;
+    msg.packetId = mcDecScratch_.timestampSec;
+    msg.timestampSec = rxTs;
+    msg.rssiDbm = pkt.rssiDbm;
+    msg.snrDb = pkt.snrDb;
+    msg.hops = fv.hopCount;
+    msg.outgoing = false;
+    copyStr(msg.senderName, mcDecScratch_.senderName);
+    copyStr(msg.text, mcDecScratch_.text);
     appendMessage(msg, &mcRoute);
 
     core::MeshChannel* ch = findChannelMut(msg.channelId);
