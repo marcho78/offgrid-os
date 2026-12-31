@@ -117,6 +117,12 @@ def board_info(board_slug, active_tag, fw_dir_path, url_prefix):
     return info
 
 def write_manifest(path, ver, tag, channel, prerelease, published, rel_url, notes, fw_dir_path, url_prefix):
+    all_boards = {
+        "tdeck_plus": board_info("tdeck-plus", tag, fw_dir_path, url_prefix),
+        "heltec_v3": board_info("heltec-v3", tag, fw_dir_path, url_prefix),
+        "heltec_v4": board_info("heltec-v4", tag, fw_dir_path, url_prefix),
+    }
+    present_boards = {k: v for k, v in all_boards.items() if v["size"] > 0}
     manifest = {
         "version": ver,
         "tag": tag,
@@ -125,11 +131,7 @@ def write_manifest(path, ver, tag, channel, prerelease, published, rel_url, note
         "publishedAt": published,
         "releaseUrl": rel_url,
         "notes": notes,
-        "boards": {
-            "tdeck_plus": board_info("tdeck-plus", tag, fw_dir_path, url_prefix),
-            "heltec_v3": board_info("heltec-v3", tag, fw_dir_path, url_prefix),
-            "heltec_v4": board_info("heltec-v4", tag, fw_dir_path, url_prefix),
-        },
+        "boards": present_boards if present_boards else all_boards,
     }
     with open(path, "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2)
