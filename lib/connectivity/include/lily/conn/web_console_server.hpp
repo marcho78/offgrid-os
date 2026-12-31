@@ -201,6 +201,8 @@ class WebConsoleServer {
   void handleAgentLogDownload();
   void handleAgentClearLog();
   void releaseMirrorResources();
+  bool flushOtaStageBuf();
+  void releaseOtaStageBuf();
 
   struct MapStyleEntry {
     char id[24]{};
@@ -293,6 +295,9 @@ class WebConsoleServer {
   char otaExpectedSha_[65]{};
   char otaErr_[96]{};
   uint8_t otaSdBuf_[kOtaSdBufCap]{};
+  uint8_t* otaStageBuf_ = nullptr;
+  size_t otaStageCap_ = 0;
+  size_t otaStageLen_ = 0;
 
   // Large JSON serialization, secure note & Agent Mode scratch buffers
   char secTextBuf_[kSecTextBufCap]{};

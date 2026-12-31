@@ -4029,6 +4029,7 @@ void WebConsoleServer::handleFsWrite() {
 void WebConsoleServer::handleFsUploadData() {
   HTTPUpload& up = server_.upload();
   if (up.status == UPLOAD_FILE_START) {
+    server_.client().setTimeout(15000);
     if (wifi_ != nullptr) wifi_->setPowerSave(false);
     uploadOk_ = false;
     uploadBytes_ = 0;
@@ -4123,8 +4124,11 @@ void WebConsoleServer::handleFsUploadData() {
         }
       }
     }
-  } else if (up.status == UPLOAD_FILE_END) {
-    if (uploadOk_ && std::strncmp(uploadPath_, "/apps/", 6) == 0 && hooks_.onLuaRescan != nullptr) {
+    vTaskDelay(1);
+  } else if (up.status == UPLOAD_FILE_END || up.status == UPLOAD_FILE_ABORTED) {
+    server_.client().setTimeout(HTTP_MAX_SEND_WAIT);
+    if (up.status == UPLOAD_FILE_END && uploadOk_ &&
+        std::strncmp(uploadPath_, "/apps/", 6) == 0 && hooks_.onLuaRescan != nullptr) {
       hooks_.onLuaRescan(hooks_.ctx);
     }
   }
@@ -4616,7 +4620,12 @@ void WebConsoleServer::handleOtaStatus() {
   j.append(",\"buildDate\":");
   j.appendQuoted(otherBootable && hasOtherMeta ? otherMeta.buildDate : "");
   j.append(",\"state\":");
-  j.appendQuoted(otherBootable ? otaStateLabel(otherState) : "EMPTY");
+  const char* otherStateStr =
+      otherBootable ? otaStateLabel(otherState)
+                    : ((otherState == ESP_OTA_IMG_ABORTED || otherState == ESP_OTA_IMG_INVALID)
+                           ? otaStateLabel(otherState)
+                           : "EMPTY");
+  j.appendQuoted(otherStateStr);
   j.append(",\"elfSha\":");
   j.appendQuoted(otherElfHex);
   j.append(",\"sha256\":");
@@ -4668,14 +4677,46 @@ void WebConsoleServer::handleOtaStatus() {
   sendJson(200, jsonBuf_);
 }
 
+void WebConsoleServer::releaseOtaStageBuf() {
+  if (otaStageBuf_ != nullptr) {
+    free(otaStageBuf_);
+    otaStageBuf_ = nullptr;
+  }
+  otaStageCap_ = 0;
+  otaStageLen_ = 0;
+}
+
+bool WebConsoleServer::flushOtaStageBuf() {
+  if (otaStageLen_ == 0) return true;
+  const esp_err_t werr = esp_ota_write(otaHandle_, otaStageBuf_, otaStageLen_);
+  if (werr != ESP_OK) {
+    abortAndWipeOtaSlot(otaHandle_, otaTarget_);
+    otaBegun_ = false;
+    releaseOtaStageBuf();
+    otaOk_ = false;
+    snprintf(otaErr_, sizeof(otaErr_), "Flash write failed (0x%x)",
+             static_cast<unsigned>(werr));
+    return false;
+  }
+  otaSha_.update(otaStageBuf_, otaStageLen_);
+  otaBytes_ += otaStageLen_;
+  otaStageLen_ = 0;
+  // Yield a full RTOS tick after every 4 KB flash write so Core 0 (Wi-Fi/LwIP/IDLE0)
+  // never starves the 5-second Task Watchdog during multi-megabyte uploads.
+  vTaskDelay(1);
+  return true;
+}
+
 void WebConsoleServer::handleOtaUploadData() {
   HTTPUpload& up = server_.upload();
   if (up.status == UPLOAD_FILE_START) {
+    server_.client().setTimeout(15000);
     if (wifi_ != nullptr) wifi_->setPowerSave(false);
     if (otaBegun_) {
       abortAndWipeOtaSlot(otaHandle_, otaTarget_);
       otaBegun_ = false;
     }
+    releaseOtaStageBuf();
     otaOk_ = false;
     otaFinished_ = false;
     otaHandle_ = 0;
@@ -4734,20 +4775,29 @@ void WebConsoleServer::handleOtaUploadData() {
       return;
     }
     releaseMirrorResources();
+    // Stage writes in a 4 KB internal DRAM buffer so esp_ota_write() executes
+    // sector-aligned chunks (~3x fewer Core-0 IPC cache freezes, zero PSRAM bounce).
+    constexpr size_t kOtaStageBytes = 4096U;
+    otaStageBuf_ = static_cast<uint8_t*>(
+        heap_caps_malloc(kOtaStageBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    otaStageCap_ = (otaStageBuf_ != nullptr) ? kOtaStageBytes : 0U;
+    otaStageLen_ = 0U;
     otaOk_ = true;
-    Serial.printf("[OTA] Upload start (%s) -> target=%s (max %lu KB)\n",
+    Serial.printf("[OTA] Upload start (%s) -> target=%s (max %lu KB, stage=%u B)\n",
                   up.filename.c_str(), otaTarget_->label,
-                  static_cast<unsigned long>(otaTarget_->size / 1024U));
+                  static_cast<unsigned long>(otaTarget_->size / 1024U),
+                  static_cast<unsigned>(otaStageCap_));
     return;
   }
 
   if (up.status == UPLOAD_FILE_WRITE && otaOk_) {
     if (up.currentSize == 0) return;
-    if (otaTarget_ == nullptr || (otaBytes_ + up.currentSize) > otaTarget_->size) {
+    if (otaTarget_ == nullptr || (otaBytes_ + otaStageLen_ + up.currentSize) > otaTarget_->size) {
       if (otaBegun_) {
         abortAndWipeOtaSlot(otaHandle_, otaTarget_);
         otaBegun_ = false;
       }
+      releaseOtaStageBuf();
       otaOk_ = false;
       snprintf(otaErr_, sizeof(otaErr_), "Firmware image exceeds partition capacity");
       return;
@@ -4770,6 +4820,7 @@ void WebConsoleServer::handleOtaUploadData() {
 
       const auto probe = core::web::probeEsp32S3FirmwareHeader(otaHdrBuf_, otaHdrLen_);
       if (!probe.valid) {
+        releaseOtaStageBuf();
         otaOk_ = false;
         snprintf(otaErr_, sizeof(otaErr_), "%.95s", probe.error);
         Serial.printf("[OTA] Header rejected: %s\n", otaErr_);
@@ -4778,6 +4829,7 @@ void WebConsoleServer::handleOtaUploadData() {
 
       const esp_err_t berr = esp_ota_begin(otaTarget_, OTA_WITH_SEQUENTIAL_WRITES, &otaHandle_);
       if (berr != ESP_OK) {
+        releaseOtaStageBuf();
         otaOk_ = false;
         snprintf(otaErr_, sizeof(otaErr_), "esp_ota_begin failed (0x%x)",
                  static_cast<unsigned>(berr));
@@ -4785,20 +4837,40 @@ void WebConsoleServer::handleOtaUploadData() {
       }
       otaBegun_ = true;
 
-      const esp_err_t werr0 = esp_ota_write(otaHandle_, otaHdrBuf_, otaHdrLen_);
-      if (werr0 != ESP_OK) {
-        abortAndWipeOtaSlot(otaHandle_, otaTarget_);
-        otaBegun_ = false;
-        otaOk_ = false;
-        snprintf(otaErr_, sizeof(otaErr_), "Flash write failed (0x%x)",
-                 static_cast<unsigned>(werr0));
-        return;
+      if (otaStageBuf_ != nullptr && otaStageCap_ >= otaHdrLen_) {
+        std::memcpy(otaStageBuf_, otaHdrBuf_, otaHdrLen_);
+        otaStageLen_ = otaHdrLen_;
+      } else {
+        uint8_t hdrDram[core::web::kOtaHeaderProbeBytes];
+        std::memcpy(hdrDram, otaHdrBuf_, otaHdrLen_);
+        const esp_err_t werr0 = esp_ota_write(otaHandle_, hdrDram, otaHdrLen_);
+        if (werr0 != ESP_OK) {
+          abortAndWipeOtaSlot(otaHandle_, otaTarget_);
+          otaBegun_ = false;
+          otaOk_ = false;
+          snprintf(otaErr_, sizeof(otaErr_), "Flash write failed (0x%x)",
+                   static_cast<unsigned>(werr0));
+          return;
+        }
+        otaSha_.update(hdrDram, otaHdrLen_);
+        otaBytes_ += otaHdrLen_;
+        vTaskDelay(1);
       }
-      otaSha_.update(otaHdrBuf_, otaHdrLen_);
-      otaBytes_ += otaHdrLen_;
     }
 
-    if (rem > 0) {
+    if (otaStageBuf_ != nullptr && otaStageCap_ > 0) {
+      while (rem > 0) {
+        const size_t space = otaStageCap_ - otaStageLen_;
+        const size_t take = (rem < space) ? rem : space;
+        std::memcpy(otaStageBuf_ + otaStageLen_, ptr, take);
+        otaStageLen_ += take;
+        ptr += take;
+        rem -= take;
+        if (otaStageLen_ == otaStageCap_) {
+          if (!flushOtaStageBuf()) return;
+        }
+      }
+    } else if (rem > 0) {
       const esp_err_t werr = esp_ota_write(otaHandle_, ptr, rem);
       if (werr != ESP_OK) {
         abortAndWipeOtaSlot(otaHandle_, otaTarget_);
@@ -4810,16 +4882,18 @@ void WebConsoleServer::handleOtaUploadData() {
       }
       otaSha_.update(ptr, rem);
       otaBytes_ += rem;
+      vTaskDelay(1);
     }
-    yield();
     return;
   }
 
   if (up.status == UPLOAD_FILE_ABORTED) {
+    server_.client().setTimeout(HTTP_MAX_SEND_WAIT);
     if (otaBegun_) {
       abortAndWipeOtaSlot(otaHandle_, otaTarget_);
       otaBegun_ = false;
     }
+    releaseOtaStageBuf();
     otaOk_ = false;
     snprintf(otaErr_, sizeof(otaErr_), "Upload aborted");
     Serial.println("[OTA] Upload aborted by client");
@@ -4827,13 +4901,20 @@ void WebConsoleServer::handleOtaUploadData() {
   }
 
   if (up.status == UPLOAD_FILE_END) {
+    server_.client().setTimeout(HTTP_MAX_SEND_WAIT);
     if (!otaOk_) {
       if (otaBegun_) {
         abortAndWipeOtaSlot(otaHandle_, otaTarget_);
         otaBegun_ = false;
       }
+      releaseOtaStageBuf();
       return;
     }
+    if (otaBegun_ && otaStageLen_ > 0) {
+      if (!flushOtaStageBuf()) return;
+    }
+    releaseOtaStageBuf();
+
     if (!otaBegun_ || otaBytes_ < core::web::kOtaMinImageBytes) {
       if (otaBegun_) {
         abortAndWipeOtaSlot(otaHandle_, otaTarget_);
@@ -4859,8 +4940,10 @@ void WebConsoleServer::handleOtaUploadData() {
       return;
     }
 
+    vTaskDelay(1);
     const esp_err_t eerr = esp_ota_end(otaHandle_);
     otaBegun_ = false;
+    vTaskDelay(1);
     if (eerr != ESP_OK) {
       if (otaTarget_ != nullptr) {
         esp_partition_erase_range(otaTarget_, 0, 4096U);
@@ -4890,7 +4973,7 @@ void WebConsoleServer::handleOtaUploadData() {
     }
     otaFinished_ = true;
     pendingReboot_ = true;
-    rebootAtMs_ = millis() + 900U;
+    rebootAtMs_ = millis() + 1200U;
     Serial.printf("[OTA] Flash OK! slot=%s bytes=%lu sha256=%.16s... rebooting\n",
                   otaTarget_->label, static_cast<unsigned long>(otaBytes_), otaShaHex_);
   }
@@ -5012,7 +5095,7 @@ void WebConsoleServer::handleOtaFromSd() {
         }
         sha.update(otaSdBuf_, nRead);
         written += nRead;
-        yield();
+        vTaskDelay(1);
       }
       f.close();
     }
