@@ -283,11 +283,14 @@ void CompanionBridge::onIncomingMeshMessage(const core::MeshMessage& msg) {
             : nullptr;
     const uint8_t* pubKey =
         (senderPeer != nullptr && senderPeer->hasPubKey) ? senderPeer->pubKey : nullptr;
+    const auto* rt = (msg.seqId != 0U) ? mesh_->messageRouteBySeq(msg.seqId)
+                                       : mesh_->messageRouteByPacketId(msg.packetId);
+    const uint32_t replyId = (rt != nullptr) ? rt->replyToPacketId : 0U;
     const size_t n = mt::encodeFromRadioTextPacket(
         nextMtSeq(), msg.peerNodeId, toNode, chSlot, pktId,
         validEpochOr(msg.timestampSec, currentEpochSec()), msg.snrDb,
         static_cast<int32_t>(std::lround(msg.rssiDbm)), msg.text, txScratch_, sizeof(txScratch_),
-        msg.pkiEncrypted, pubKey);
+        msg.pkiEncrypted, pubKey, replyId);
     if (n > 0) {
       sendMeshtasticBroadcast(txScratch_, n);
     }
@@ -1852,13 +1855,14 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
         const auto* ch = findMeshtasticChannelBySlot(parsed.channelIdx);
         if (ch == nullptr) ch = findMeshtasticChannelBySlot(0);
         if (ch != nullptr) {
-          txErr = mesh_->sendChannelMessage(ch->id, parsed.text, parsed.packetId, parsed.wantAck);
+          txErr = mesh_->sendChannelMessage(ch->id, parsed.text, parsed.packetId, parsed.wantAck,
+                                            parsed.replyId);
         } else {
           txErr = core::Error::NotFound;
         }
       } else {
         txErr = mesh_->sendDirectMessage(parsed.toNode, parsed.text, parsed.packetId,
-                                         parsed.wantAck);
+                                         parsed.wantAck, parsed.replyId);
       }
     }
     const size_t nQ = mt::encodeFromRadioQueueStatus(

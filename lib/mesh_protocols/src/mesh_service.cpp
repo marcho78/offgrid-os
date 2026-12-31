@@ -780,6 +780,18 @@ const MessageRoute* MeshService::messageRouteBySeq(uint32_t seqId) const {
   return nullptr;
 }
 
+const MessageRoute* MeshService::messageRouteByPacketId(uint32_t packetId) const {
+  if (packetId == 0U) return nullptr;
+  const size_t start = (msgHead_ + kMaxMessages - msgCount_) % kMaxMessages;
+  for (size_t i = msgCount_; i > 0; --i) {
+    const size_t idx = (start + i - 1U) % kMaxMessages;
+    if (messages_[idx].packetId == packetId) {
+      return &msgRoutes_[idx];
+    }
+  }
+  return nullptr;
+}
+
 uint16_t MeshService::totalUnreadCount() const {
   uint16_t sum = 0;
   for (size_t i = 0; i < channelCount_; ++i) sum += channels_[i].unread;
@@ -2273,6 +2285,7 @@ void MeshService::handleMeshtasticRx(const radio::RadioPacket& pkt) {
     copyStr(msg.senderName, peer->longName);
     copyStr(msg.text, meshDecScratch_.text);
     MessageRoute mtRoute{};
+    mtRoute.replyToPacketId = meshDecScratch_.replyId;
     if (hops > 0U && meshDecScratch_.header.relayNode != 0U) {
       mtRoute.hopHashes[0] = meshDecScratch_.header.relayNode;
       mtRoute.hopHashCount = 1U;
@@ -2476,6 +2489,7 @@ bool MeshService::handleMeshtasticMqttRx(const core::mqtt::ServiceEnvelopeParsed
     copyStr(msg.senderName, peer->longName);
     copyStr(msg.text, meshDecScratch_.text);
     MessageRoute mtRoute{};
+    mtRoute.replyToPacketId = meshDecScratch_.replyId;
     if (hops > 0U && meshDecScratch_.header.relayNode != 0U) {
       mtRoute.hopHashes[0] = meshDecScratch_.header.relayNode;
       mtRoute.hopHashCount = 1U;
@@ -2511,7 +2525,8 @@ bool MeshService::handleMeshtasticMqttRx(const core::mqtt::ServiceEnvelopeParsed
 core::Error MeshService::sendChannelMessage(uint8_t channelId,
                                             const char* text,
                                             uint32_t externalPacketId,
-                                            bool wantAck) {
+                                            bool wantAck,
+                                            uint32_t replyToPacketId) {
   if (!initialized_ || radio_ == nullptr) return core::Error::NotInitialized;
   if (text == nullptr || text[0] == '\0') return core::Error::InvalidArg;
   core::MeshChannel* ch = findChannelMut(channelId);
@@ -2525,7 +2540,7 @@ core::Error MeshService::sendChannelMessage(uint8_t channelId,
         radio_->okToMqtt() ? core::meshtastic::kBitfieldOkToMqtt : 0U;
     wireLen = core::meshtastic::encodeTextPacket(
         id_.meshtasticNodeId, core::meshtastic::kBroadcastAddr, pktId, *ch, text, wantAck, txWire_,
-        sizeof(txWire_), mtBitfield);
+        sizeof(txWire_), mtBitfield, replyToPacketId);
   } else {
     pktId = currentEpochSec();
     wireLen = core::meshcore::encodeGrpTxtPacket(*ch, pktId, bsp_->settings().nodeName, text,
@@ -2550,7 +2565,11 @@ core::Error MeshService::sendChannelMessage(uint8_t channelId,
   msg.outgoing = true;
   copyStr(msg.senderName, bsp_->settings().nodeName);
   copyStr(msg.text, text);
-  appendMessage(msg);
+  MessageRoute txRoute{};
+  if (ch->protocol == core::MeshProtocol::Meshtastic) {
+    txRoute.replyToPacketId = replyToPacketId;
+  }
+  appendMessage(msg, &txRoute);
   pendingTxMsgSeq_ = nextSeqId_ - 1U;
   if (ch->protocol == core::MeshProtocol::Meshtastic) {
     trackMeshtasticTx(pktId, pendingTxMsgSeq_, wantAck, txWire_, wireLen);
@@ -2567,7 +2586,8 @@ core::Error MeshService::sendChannelMessage(uint8_t channelId,
 core::Error MeshService::sendDirectMessage(uint32_t peerNodeId,
                                            const char* text,
                                            uint32_t externalPacketId,
-                                           bool wantAck) {
+                                           bool wantAck,
+                                           uint32_t replyToPacketId) {
   if (!initialized_ || radio_ == nullptr) return core::Error::NotInitialized;
   if (text == nullptr || text[0] == '\0') return core::Error::InvalidArg;
 
@@ -2584,7 +2604,7 @@ core::Error MeshService::sendDirectMessage(uint32_t peerNodeId,
       const uint32_t extraNonce = esp_random();
       wireLen = core::meshtastic::encodePkiTextPacket(
           id_.meshtasticNodeId, peerNodeId, pktId, extraNonce, id_.x25519Priv, peer->pubKey, text,
-          wantAck, txWire_, sizeof(txWire_), mtBitfield);
+          wantAck, txWire_, sizeof(txWire_), mtBitfield, replyToPacketId);
       usedPki = (wireLen > 0);
     }
     if (!usedPki) {
@@ -2592,7 +2612,7 @@ core::Error MeshService::sendDirectMessage(uint32_t peerNodeId,
       if (defCh == nullptr) return core::Error::NotFound;
       wireLen = core::meshtastic::encodeTextPacket(id_.meshtasticNodeId, peerNodeId, pktId, *defCh,
                                                    text, wantAck, txWire_, sizeof(txWire_),
-                                                   mtBitfield);
+                                                   mtBitfield, replyToPacketId);
     }
   } else {
     if (!peer->hasPubKey) return core::Error::NotFound;
@@ -2623,7 +2643,11 @@ core::Error MeshService::sendDirectMessage(uint32_t peerNodeId,
   msg.pkiEncrypted = usedPki;
   copyStr(msg.senderName, bsp_->settings().nodeName);
   copyStr(msg.text, text);
-  appendMessage(msg);
+  MessageRoute txRoute{};
+  if (peer->protocol == core::MeshProtocol::Meshtastic) {
+    txRoute.replyToPacketId = replyToPacketId;
+  }
+  appendMessage(msg, &txRoute);
   pendingTxMsgSeq_ = nextSeqId_ - 1U;
   if (peer->protocol == core::MeshProtocol::Meshtastic) {
     trackMeshtasticTx(pktId, pendingTxMsgSeq_, wantAck, txWire_, wireLen);

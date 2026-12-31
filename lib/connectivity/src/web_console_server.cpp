@@ -2527,10 +2527,11 @@ void WebConsoleServer::handleMeshState() {
   for (size_t i = 0; i < mCount; ++i) {
     const auto* m = mesh_->messageAt(i);
     if (m == nullptr) continue;
-    j.appendf("%s{\"seqId\":%lu,\"protocol\":%u,\"isChannel\":%s,\"channelId\":%u,"
+    j.appendf("%s{\"seqId\":%lu,\"packetId\":%lu,\"protocol\":%u,\"isChannel\":%s,\"channelId\":%u,"
               "\"viaMqtt\":%s,\"peerNodeId\":%lu,\"outgoing\":%s,\"delivered\":%s,\"failed\":%s,"
               "\"pki\":%s,\"ts\":%lu,\"rssi\":%.1f,\"snr\":%.1f,\"hops\":%u,\"sender\":",
               (i > 0) ? "," : "", static_cast<unsigned long>(m->seqId),
+              static_cast<unsigned long>(m->packetId),
               static_cast<unsigned>(m->protocol), m->isChannel ? "true" : "false",
               static_cast<unsigned>(m->channelId), m->viaMqtt ? "true" : "false",
               static_cast<unsigned long>(m->peerNodeId), m->outgoing ? "true" : "false",
@@ -2542,6 +2543,9 @@ void WebConsoleServer::handleMeshState() {
     j.append(",\"text\":");
     j.appendQuoted(m->text);
     const auto* rt = mesh_->messageRouteAt(i);
+    if (rt != nullptr && rt->replyToPacketId != 0U) {
+      j.appendf(",\"replyId\":%lu", static_cast<unsigned long>(rt->replyToPacketId));
+    }
     if (rt != nullptr && rt->hopHashCount > 0U) {
       j.append(",\"hopPath\":[");
       for (uint8_t hi = 0; hi < rt->hopHashCount; ++hi) {
@@ -2570,6 +2574,13 @@ void WebConsoleServer::handleMeshSend() {
     return;
   }
 
+  int64_t replyIdVal = 0;
+  uint32_t replyId = 0;
+  if (core::web::jsonGetInt(s, n, "replyId", replyIdVal) && replyIdVal > 0 &&
+      replyIdVal <= 0xFFFFFFFFLL) {
+    replyId = static_cast<uint32_t>(replyIdVal);
+  }
+
   core::Error err = core::Error::InvalidArg;
   if (isChannel) {
     int64_t chId = 0;
@@ -2577,14 +2588,14 @@ void WebConsoleServer::handleMeshSend() {
       sendErrJson(422, "VALIDATION_ERROR", "Missing channelId");
       return;
     }
-    err = mesh_->sendChannelMessage(static_cast<uint8_t>(chId), text);
+    err = mesh_->sendChannelMessage(static_cast<uint8_t>(chId), text, 0U, false, replyId);
   } else {
     int64_t peerId = 0;
     if (!core::web::jsonGetInt(s, n, "peerNodeId", peerId) || peerId <= 0) {
       sendErrJson(422, "VALIDATION_ERROR", "Missing peerNodeId");
       return;
     }
-    err = mesh_->sendDirectMessage(static_cast<uint32_t>(peerId), text);
+    err = mesh_->sendDirectMessage(static_cast<uint32_t>(peerId), text, 0U, true, replyId);
   }
 
   if (err == core::Error::Ok) {

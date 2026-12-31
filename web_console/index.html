@@ -257,7 +257,19 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 .msg-bub{padding:9px 13px;border-radius:16px;font-size:14.5px;line-height:1.4;word-break:break-word;white-space:pre-wrap}
 .msg-row.out .msg-bub{background:var(--accent);color:var(--accent-ink);border-bottom-right-radius:5px}
 .msg-row.in .msg-bub{background:var(--card);border:1px solid var(--border);color:var(--text);border-bottom-left-radius:5px}
-.msg-meta{font-size:11px;color:var(--text-3);padding:0 6px;display:flex;gap:6px;align-items:center}
+.msg-meta{font-size:11px;color:var(--text-3);padding:0 6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.msg-quote{font-size:12px;line-height:1.3;padding:5px 8px;margin-bottom:6px;border-radius:8px;border-left:3px solid var(--accent);background:rgba(15,23,42,.22);opacity:.92}
+.msg-row.out .msg-quote{border-left-color:rgba(255,255,255,.7);background:rgba(0,0,0,.18)}
+.msg-quote-who{font-weight:700;font-size:11px;margin-bottom:1px;opacity:.9}
+.msg-quote-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
+.mc-mention{display:inline-block;padding:1px 6px;margin-right:4px;border-radius:999px;font-size:12px;font-weight:700;background:rgba(56,189,248,.18);color:var(--accent);vertical-align:baseline}
+.msg-row.out .mc-mention{background:rgba(0,0,0,.22);color:inherit}
+.msg-reply-btn{border:none;background:none;color:var(--text-3);font-size:11px;font-weight:600;cursor:pointer;padding:0 3px;font-family:inherit}
+.msg-reply-btn:hover{color:var(--accent)}
+.chat-reply-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 12px;border-top:1px solid var(--border);background:var(--card);border-left:3px solid var(--accent)}
+.chat-reply-body{min-width:0;flex:1}
+.chat-reply-who{font-size:11.5px;font-weight:700;color:var(--accent)}
+.chat-reply-txt{font-size:12px;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chat-compose{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--border);background:var(--bg-elev)}
 .chat-compose .input{flex:1;min-width:0}
 .chat-empty{margin:auto;text-align:center;color:var(--text-2);padding:24px;max-width:300px}
@@ -659,6 +671,13 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
               </div>
               <div class="chat-msgs" id="chatMsgs">
                 <div class="chat-empty">Select a channel or peer on the left to read and send off-grid LoRa messages.</div>
+              </div>
+              <div class="chat-reply-bar" id="chatReplyBar" style="display:none">
+                <div class="chat-reply-body">
+                  <div class="chat-reply-who" id="chatReplyWho"></div>
+                  <div class="chat-reply-txt" id="chatReplyTxt"></div>
+                </div>
+                <button class="btn btn-sm" onclick="clearChatReply()" title="Cancel reply">✕</button>
               </div>
               <div class="chat-compose">
                 <input class="input" id="chatInput" maxlength="170" placeholder="Type LoRa message..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChatMsg();}">
@@ -3563,8 +3582,26 @@ function renderChatThreads(){
   $('chatThreads').innerHTML=html;
 }
 
+let chatReplyTarget=null;
+function startChatReply(seqId){
+  if(!M||!Array.isArray(M.messages))return;
+  const m=M.messages.find(x=>x.seqId===seqId);
+  if(!m)return;
+  chatReplyTarget={seqId:m.seqId,packetId:Number(m.packetId||0),sender:m.outgoing?(S&&S.device&&S.device.nodeName||'You'):(m.sender||'Node'),text:m.text||'',protocol:m.protocol};
+  $('chatReplyWho').textContent=`Replying to ${chatReplyTarget.sender}${m.protocol===1?' · @[mention]':' · native reply'}`;
+  $('chatReplyTxt').textContent=chatReplyTarget.text;
+  $('chatReplyBar').style.display='flex';
+  $('chatInput').focus();
+}
+function clearChatReply(){
+  chatReplyTarget=null;
+  const bar=$('chatReplyBar');
+  if(bar)bar.style.display='none';
+}
+
 async function selectThread(protocol,isChannel,channelId,peerNodeId,openMobile=false){
   selThread={protocol,isChannel,channelId,peerNodeId};
+  clearChatReply();
   if(openMobile)$('chatShell').classList.add('in-thread');
   renderChatThreads();
   renderActiveChat();
@@ -3624,6 +3661,8 @@ function renderActiveChat(){
     }
     return s;
   };
+  const byPkt=new Map();
+  msgs.forEach(x=>{if(x.packetId)byPkt.set(Number(x.packetId),x);byPkt.set(Number(x.seqId),x);});
   box.innerHTML=msgs.map(m=>{
     const meta=[];
     if(m.ts)meta.push(fmtTs(m.ts));
@@ -3638,10 +3677,24 @@ function renderActiveChat(){
       if(showHops)meta.push(fmtHops(m));
     }
     if(m.pki)meta.push('🔒');
+    let quoteHtml='';
+    if(m.replyId){
+      const orig=byPkt.get(Number(m.replyId));
+      const qWho=orig?(orig.outgoing?'You':(orig.sender||'Node')):'Original message';
+      const qTxt=orig?orig.text:'(earlier message)';
+      quoteHtml=`<div class="msg-quote"><div class="msg-quote-who">↩ ${esc(qWho)}</div><div class="msg-quote-txt">${esc(qTxt)}</div></div>`;
+    }
+    let bodyHtml=esc(m.text);
+    if(m.protocol===1){
+      const mm=/^@\[([^\]]{1,32})\]\s*(.*)$/s.exec(m.text||'');
+      if(mm){
+        bodyHtml=`<span class="mc-mention">↩ @${esc(mm[1])}</span>${esc(mm[2])}`;
+      }
+    }
     return `<div class="msg-row ${m.outgoing?'out':'in'}">
       ${!m.outgoing&&selThread.isChannel?`<div class="msg-sender">${esc(m.sender||'Unknown')}</div>`:''}
-      <div class="msg-bub">${esc(m.text)}</div>
-      <div class="msg-meta num">${esc(meta.join(' · '))}</div>
+      <div class="msg-bub">${quoteHtml}${bodyHtml}</div>
+      <div class="msg-meta num"><span>${esc(meta.join(' · '))}</span><button class="msg-reply-btn" onclick="startChatReply(${Number(m.seqId)})" title="Reply to this message">↩ Reply</button></div>
     </div>`;
   }).join('');
   if(atBottom||box.dataset.lastThread!==JSON.stringify(selThread)){
@@ -3653,7 +3706,7 @@ function renderActiveChat(){
 async function sendChatMsg(){
   if(!selThread||!M){toast('Select a channel or peer first','err');return;}
   const inp=$('chatInput');
-  const text=inp.value.trim();
+  let text=inp.value.trim();
   if(!text)return;
   if(selThread.protocol!==M.activeProtocol){
     if(confirm(`This conversation is on ${protoName(selThread.protocol)}. Switch radio to ${protoName(selThread.protocol)} and send?`)){
@@ -3661,10 +3714,21 @@ async function sendChatMsg(){
       await loadMeshState(true);
     }else return;
   }
+  const payload={isChannel:selThread.isChannel,channelId:selThread.channelId,peerNodeId:selThread.peerNodeId,text};
+  if(chatReplyTarget){
+    if(selThread.protocol===0){
+      const rid=chatReplyTarget.packetId||chatReplyTarget.seqId;
+      if(rid>0)payload.replyId=rid;
+    }else{
+      const tag=`@[${chatReplyTarget.sender}] `;
+      if(!text.startsWith(tag))payload.text=(tag+text).slice(0,175);
+    }
+  }
   $('chatSendBtn').disabled=true;
   try{
-    await api('/api/v1/mesh/send',{isChannel:selThread.isChannel,channelId:selThread.channelId,peerNodeId:selThread.peerNodeId,text});
+    await api('/api/v1/mesh/send',payload);
     inp.value='';$('chatCharCnt').textContent='0';
+    clearChatReply();
     await loadMeshState(true);
     $('chatMsgs').scrollTop=$('chatMsgs').scrollHeight;
   }catch(e){toast(e.message,'err');}
