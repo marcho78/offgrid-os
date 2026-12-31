@@ -15,6 +15,7 @@ namespace {
 
 constexpr const char* kNvsNs = "lilyos";
 constexpr const char* kNvsWifiKey = "wifi_v1";
+constexpr const char* kNvsWifiPsKey = "wifi_ps_v1";
 constexpr uint32_t kConnectTimeoutMs = 15000U;
 constexpr time_t kValidEpochFloor = 1700000000;  // Nov 2023+
 
@@ -75,6 +76,7 @@ void WifiService::loadConfigFromNvs() {
     config_ = core::conn::defaultWifiConfig();
     prefs.putBytes(kNvsWifiKey, &config_, sizeof(config_));
   }
+  powerSavePref_ = prefs.getBool(kNvsWifiPsKey, false);
   prefs.end();
 }
 
@@ -247,6 +249,21 @@ void WifiService::setAutoConnect(bool autoConnect) {
   ++revision_;
 }
 
+void WifiService::setPowerSavePref(bool enabled) {
+  if (powerSavePref_ == enabled) return;
+  powerSavePref_ = enabled;
+  Preferences prefs;
+  if (prefs.begin(kNvsNs, false)) {
+    prefs.putBool(kNvsWifiPsKey, powerSavePref_);
+    prefs.end();
+  }
+  if (!powerSavePref_) {
+    setPowerSave(false);
+  }
+  ++revision_;
+  Serial.printf("[WIFI] Power-save preference -> %s\n", powerSavePref_ ? "ON (opt-in)" : "OFF (always responsive)");
+}
+
 core::Error WifiService::setSoftApEnabled(bool enabled, const char* ssid, const char* pass) {
   if (!initialized_) return core::Error::NotInitialized;
   if (enabled == softApActive_ && (ssid == nullptr || ssid[0] == '\0')) {
@@ -300,8 +317,9 @@ void WifiService::syncNtpNow() {
 
 void WifiService::setPowerSave(bool enable) {
   if (!initialized_) return;
-  // Never engage modem sleep while disconnected, scanning, or hosting SoftAP
-  const bool target = enable && enabled_ && !softApActive_ && !scanning_ &&
+  // Modem sleep is opt-in (default OFF -> WIFI_PS_NONE) so inbound Web Console,
+  // Wavefinch LAN, and TCP companion connections never suffer AP beacon stalls.
+  const bool target = enable && powerSavePref_ && enabled_ && !softApActive_ && !scanning_ &&
                       (state_ == WifiState::Connected);
   if (target == powerSaveActive_) {
     return;
@@ -432,6 +450,8 @@ void WifiService::tick(uint32_t nowMs) {
         refreshSavedFlags();
       }
       setStatus("Connected");
+      esp_wifi_set_ps(WIFI_PS_NONE);
+      powerSaveActive_ = false;
       if (!ntpRequested_) {
         syncNtpNow();
       }

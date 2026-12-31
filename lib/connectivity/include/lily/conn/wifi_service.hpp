@@ -53,8 +53,10 @@ class WifiService {
   void disconnect();
   bool forgetNetwork(const char* ssid);
   void setAutoConnect(bool autoConnect);
+  void setPowerSavePref(bool enabled);
+  bool powerSavePref() const { return powerSavePref_; }
   void syncNtpNow();
-  // Enable/disable STA modem sleep (WIFI_PS_MIN_MODEM) during display sleep to save ~80-95 mA.
+  // Enable/disable STA modem sleep (WIFI_PS_MIN_MODEM); gated by opt-in powerSavePref_ (default OFF).
   void setPowerSave(bool enable);
   bool isPowerSaveActive() const { return powerSaveActive_; }
 
@@ -107,6 +109,7 @@ class WifiService {
 
   bool ntpRequested_ = false;
   bool ntpSynced_ = false;
+  bool powerSavePref_ = false;
   bool powerSaveActive_ = false;
   bool softApActive_ = false;
   char softApSsid_[32] = "OffGrid-OS";

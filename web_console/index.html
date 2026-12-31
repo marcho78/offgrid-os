@@ -1108,6 +1108,10 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <div class="row-info"><div class="row-title">Auto-Connect on Boot</div><div class="row-sub">Reconnect saved Wi-Fi network automatically</div></div>
             <label class="switch"><input type="checkbox" id="wifiAuto" onchange="wifiAction({action:'autoConnect',autoConnect:this.checked})"><span class="slider"></span></label>
           </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Wi-Fi Power Save (Modem Sleep)</div><div class="row-sub">Saves ~40 mA when idle &amp; screen off · Keep OFF for instant Wavefinch &amp; LAN reachability</div></div>
+            <label class="switch"><input type="checkbox" id="wifiPs" onchange="wifiAction({action:'powerSave',enabled:this.checked})"><span class="slider"></span></label>
+          </div>
           <div id="wifiScanBox"></div>
         </div>
 
@@ -2707,6 +2711,7 @@ function render(s){
   $('wifiStatusTitle').textContent=c.wifi.connected?`Connected · ${c.wifi.ssid}`:'Wi-Fi Station';
   $('wifiStatusSub').textContent=c.wifi.connected?`${c.wifi.ip} · ${c.wifi.rssi} dBm`+(c.wifi.ntpSynced?' · NTP synced':''):c.wifi.status;
   $('wifiAuto').checked=!!c.wifi.autoConnect;
+  if($('wifiPs'))$('wifiPs').checked=!!c.wifi.powerSavePref;
   $('apEn').checked=!!c.wifi.softApActive;
   $('apSub').textContent=c.wifi.softApActive?`Active: ${c.wifi.softApSsid} · ${c.wifi.softApIp} (${c.wifi.softApClients} clients)`:'Create direct Wi-Fi AP at 192.168.4.1 for field management';
   $('wifiSavedBox').innerHTML=(c.wifi.savedSsids&&c.wifi.savedSsids.length)?c.wifi.savedSsids.map(ss=>`

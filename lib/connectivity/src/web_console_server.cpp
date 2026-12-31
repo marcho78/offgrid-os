@@ -910,10 +910,11 @@ void WebConsoleServer::handleStatus() {
   j.appendQuoted(wifi_->connectedSsid());
   j.append(",\"ip\":");
   j.appendQuoted(wifi_->ipAddress());
-  j.appendf(",\"rssi\":%d,\"autoConnect\":%s,\"ntpSynced\":%s,\"powerSave\":%s,\"status\":",
+  j.appendf(",\"rssi\":%d,\"autoConnect\":%s,\"ntpSynced\":%s,\"powerSave\":%s,\"powerSavePref\":%s,\"status\":",
             static_cast<int>(wifi_->rssiDbm()), wifi_->config().autoConnect ? "true" : "false",
             wifi_->ntpSynced() ? "true" : "false",
-            wifi_->isPowerSaveActive() ? "true" : "false");
+            wifi_->isPowerSaveActive() ? "true" : "false",
+            wifi_->powerSavePref() ? "true" : "false");
   j.appendQuoted(wifi_->statusText());
   j.appendf(",\"softApActive\":%s,\"softApSsid\":", wifi_->isSoftApActive() ? "true" : "false");
   j.appendQuoted(wifi_->softApSsid());
@@ -1995,6 +1996,11 @@ void WebConsoleServer::handleWifiAction() {
     bool ac = true;
     if (core::web::jsonGetBool(s, n, "autoConnect", ac)) {
       wifi_->setAutoConnect(ac);
+    }
+  } else if (std::strcmp(act, "powerSave") == 0) {
+    bool ps = false;
+    if (core::web::jsonGetBool(s, n, "enabled", ps)) {
+      wifi_->setPowerSavePref(ps);
     }
   } else if (std::strcmp(act, "ntpSync") == 0) {
     wifi_->syncNtpNow();
