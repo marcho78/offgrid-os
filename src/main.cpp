@@ -1272,11 +1272,15 @@ void loop() {
   }
 
   if (gWifi != nullptr) {
+    const bool clientBusy =
+        gBridge.isMirrorCaptureEnabled() ||
+        (gWebConsole != nullptr &&
+         (gWebConsole->isOtaActive() || gWebConsole->hasRecentClient(now, 120000U))) ||
+        (gCompanion != nullptr && (gCompanion->mcTcpConnected() || gCompanion->mtTcpConnected())) ||
+        (gMqtt != nullptr && gMqtt->config().enabled) ||
+        (gAgent != nullptr && gAgent->isBusy());
     const bool wantWifiPs =
-        gWifi->isConnected() && !gWifi->isSoftApActive() && gBridge.isDisplaySleeping() &&
-        !gBridge.isMirrorCaptureEnabled() &&
-        !(gWebConsole != nullptr && gWebConsole->isOtaActive()) &&
-        !(gAgent != nullptr && gAgent->isBusy());
+        gWifi->isConnected() && !gWifi->isSoftApActive() && gBridge.isDisplaySleeping() && !clientBusy;
     gWifi->setPowerSave(wantWifiPs);
   }
 

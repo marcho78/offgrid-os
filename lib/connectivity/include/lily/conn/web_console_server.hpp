@@ -101,6 +101,9 @@ class WebConsoleServer {
   bool isRunning() const { return running_; }
   bool isMdnsActive() const { return mdnsActive_; }
   bool isOtaActive() const { return otaBegun_; }
+  bool hasRecentClient(uint32_t nowMs, uint32_t windowMs = 120000U) const {
+    return lastClientActivityMs_ != 0U && (nowMs - lastClientActivityMs_) < windowMs;
+  }
   void formatUrl(char* out, size_t outCap) const;
   void formatMdnsUrl(char* out, size_t outCap) const;
   void syncThemeFromNvs();
@@ -121,6 +124,7 @@ class WebConsoleServer {
 
   bool isAuthenticated();
   bool requireAuth();
+  void noteClientActivity();
   void sendJson(int code, const char* body);
   void sendOkJson();
   void sendErrJson(int code, const char* errCode, const char* msg);
@@ -240,6 +244,7 @@ class WebConsoleServer {
   char sessionToken_[core::web::kSessionTokenLen + 1]{};
   uint32_t reqCount_ = 0;
   uint32_t revision_ = 1;
+  uint32_t lastClientActivityMs_ = 0;
   uint32_t lastMdnsAnnounceMs_ = 0;
   bsp::StorageStats cachedStorage_{};
   uint32_t lastStorageStatMs_ = 0;

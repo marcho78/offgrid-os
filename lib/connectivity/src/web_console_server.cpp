@@ -567,13 +567,25 @@ bool WebConsoleServer::isAuthenticated() {
   return false;
 }
 
+void WebConsoleServer::noteClientActivity() {
+  lastClientActivityMs_ = millis();
+  if (lastClientActivityMs_ == 0U) {
+    lastClientActivityMs_ = 1U;
+  }
+  if (wifi_ != nullptr && wifi_->isPowerSaveActive()) {
+    wifi_->setPowerSave(false);
+  }
+}
+
 bool WebConsoleServer::requireAuth() {
+  noteClientActivity();
   if (isAuthenticated()) return true;
   sendErrJson(401, "UNAUTHORIZED", "PIN required");
   return false;
 }
 
 void WebConsoleServer::sendJson(int code, const char* body) {
+  noteClientActivity();
   server_.sendHeader("Cache-Control", "no-store");
   server_.send(code, "application/json", body);
 }

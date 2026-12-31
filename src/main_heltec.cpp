@@ -1088,12 +1088,17 @@ void loop() {
     }
   }
 
-  // Engage Wi-Fi modem sleep while OLED is asleep (boosted automatically for OTA / Agent HTTPS)
+  // Engage Wi-Fi modem sleep ONLY when truly idle: OLED asleep AND no active
+  // Web Console / Wavefinch client (last 2 min), TCP companion, MQTT, OTA, or AI Agent.
   if (gWifi != nullptr) {
-    const bool wantWifiPs = gWifi->isConnected() && !gWifi->isSoftApActive() &&
-                            gBsp.display().isSleeping() &&
-                            !(gWebConsole != nullptr && gWebConsole->isOtaActive()) &&
-                            !(gAgent != nullptr && gAgent->isBusy());
+    const bool clientBusy =
+        (gWebConsole != nullptr &&
+         (gWebConsole->isOtaActive() || gWebConsole->hasRecentClient(now, 120000U))) ||
+        (gCompanion != nullptr && (gCompanion->mcTcpConnected() || gCompanion->mtTcpConnected())) ||
+        (gMqtt != nullptr && gMqtt->config().enabled) ||
+        (gAgent != nullptr && gAgent->isBusy());
+    const bool wantWifiPs =
+        gWifi->isConnected() && !gWifi->isSoftApActive() && gBsp.display().isSleeping() && !clientBusy;
     gWifi->setPowerSave(wantWifiPs);
   }
 
