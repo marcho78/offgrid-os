@@ -9,6 +9,7 @@ namespace lily::core {
 enum class MeshProtocol : uint8_t {
   Meshtastic = 0,
   MeshCore = 1,
+  Reticulum = 2,  // Appended after MeshCore to preserve existing NVS/LittleFS enum values
 };
 
 struct MeshChannel {

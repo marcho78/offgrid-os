@@ -69,9 +69,9 @@ body.has-wall .side,body.has-wall .chat-top,body.has-wall .compose{backdrop-filt
 .ibtn.primary:hover{filter:brightness(1.08)}
 .ibtn svg{width:18px;height:18px;stroke-width:2}
 
-/* 1-Tap MeshCore <-> Meshtastic Switcher */
-.net-pill{display:grid;grid-template-columns:1fr 1fr;gap:3px;padding:3px;border-radius:12px;background:var(--card);border:1px solid var(--border)}
-.net-btn{border:0;background:transparent;color:var(--text-2);font-size:13px;font-weight:650;padding:7px 8px;border-radius:9px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;transition:all .15s}
+/* 1-Tap MeshCore <-> Meshtastic <-> Reticulum Switcher */
+.net-pill{display:grid;grid-template-columns:1fr 1fr 1fr;gap:3px;padding:3px;border-radius:12px;background:var(--card);border:1px solid var(--border)}
+.net-btn{border:0;background:transparent;color:var(--text-2);font-size:12px;font-weight:650;padding:7px 5px;border-radius:9px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px;transition:all .15s}
 .net-btn.active{background:var(--accent);color:var(--accent-ink);box-shadow:0 2px 10px rgba(56,189,248,.28)}
 .net-btn .nbadge{font-size:11px;padding:1px 6px;border-radius:999px;background:rgba(0,0,0,.22);color:inherit}
 .net-btn:not(.active) .nbadge{background:var(--card-2);color:var(--text-2)}
@@ -252,10 +252,11 @@ body.has-wall .side,body.has-wall .chat-top,body.has-wall .compose{backdrop-filt
         </div>
       </div>
 
-      <!-- 1-Tap MeshCore <-> Meshtastic Switcher -->
+      <!-- 1-Tap MeshCore <-> Meshtastic <-> Reticulum Switcher -->
       <div class="net-pill" role="group" aria-label="Mesh Network">
         <button class="net-btn" id="btnMc" onclick="switchNetwork(1)">MeshCore <span class="nbadge num" id="cntMc">0</span></button>
         <button class="net-btn" id="btnMt" onclick="switchNetwork(0)">Meshtastic <span class="nbadge num" id="cntMt">0</span></button>
+        <button class="net-btn" id="btnRns" onclick="switchNetwork(3)">Reticulum <span class="nbadge num" id="cntRns">0</span></button>
       </div>
       <div class="rf-strip">
         <span style="display:flex;align-items:center;gap:6px;min-width:0"><span class="dot" id="rfDot"></span><span class="num" id="rfText" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Tuning...</span></span>
@@ -428,7 +429,8 @@ let soundOn=(localStorage.getItem('og_chat_snd')!=='0'), lastMaxSeq=0, showChatH
 const AV_COLORS=['#0284C7','#059669','#D97706','#E11D48','#0D9488','#2563EB','#16A34A','#CA8A04','#DB2777','#0891B2'];
 function avColor(str){let h=0;for(let i=0;i<str.length;i++)h=((h<<5)-h+str.charCodeAt(i))|0;return AV_COLORS[Math.abs(h)%AV_COLORS.length];}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function protoName(p){return p===1?'MeshCore':'Meshtastic';}
+function protoName(p){return p===2?'Reticulum':(p===1?'MeshCore':'Meshtastic');}
+function meshProtoToRadioProfile(p){return p===2?3:(p===1?1:0);}
 function toast(msg,tone=''){const t=$('toast');t.textContent=msg;t.className='toast show'+(tone?' '+tone:'');clearTimeout(t._tm);t._tm=setTimeout(()=>t.className='toast',2400);}
 
 // Theme (synced live with Off Grid OS device theme & wallpaper)
@@ -608,7 +610,7 @@ async function switchNetwork(prof){
     await pollAll(true);
   }catch(e){toast(e.message,'err');}
 }
-async function switchToThreadNet(){if(sel)await switchNetwork(sel.protocol);}
+async function switchToThreadNet(){if(sel)await switchNetwork(meshProtoToRadioProfile(sel.protocol));}
 async function announceNode(){
   try{await api('/api/v1/mesh/channels',{action:'announce'});toast('Node announce broadcast on air','ok');}
   catch(e){toast(e.message,'err');}
@@ -617,9 +619,12 @@ async function announceNode(){
 function renderStatus(){
   if(!S)return;
   const r=S.radio, d=S.device;
-  $('mySub').textContent=`${d.nodeName} · ${S.mesh.meshtasticId}`;
+  $('mySub').textContent=(r.profile===3&&S.mesh.reticulumHash)
+    ?`${d.nodeName} · <${S.mesh.reticulumHash.slice(0,12)}…>`
+    :`${d.nodeName} · ${S.mesh.meshtasticId}`;
   $('btnMc').classList.toggle('active',r.profile===1);
   $('btnMt').classList.toggle('active',r.profile===0);
+  if($('btnRns'))$('btnRns').classList.toggle('active',r.profile===3);
   $('rfDot').className='dot '+(r.enabled?(r.listenOnly?'warn':''):'err');
   $('rfText').textContent=`${(r.freqKhz/1000).toFixed(3)} MHz · SF${r.sf} · ${r.enabled?(r.listenOnly?'Listen-Only':r.instantRssiDbm.toFixed(0)+' dBm'):'Radio Off'}`;
   $('batText').textContent=d.battery.pct+'%'+(d.battery.charging?' ⚡':'');
@@ -641,8 +646,10 @@ function renderList(){
   const q=($('searchIn').value||'').trim().toLowerCase();
   const mcCnt=M.channels.filter(c=>c.protocol===1).length+M.peers.filter(p=>p.protocol===1&&!p.isRepeater).length;
   const mtCnt=M.channels.filter(c=>c.protocol===0).length+M.peers.filter(p=>p.protocol===0&&!p.isRepeater).length;
+  const rnsCnt=M.peers.filter(p=>p.protocol===2).length;
   $('cntMc').textContent=String(mcCnt);
   $('cntMt').textContent=String(mtCnt);
+  if($('cntRns'))$('cntRns').textContent=String(rnsCnt);
 
   const chs=M.channels.filter(c=>c.protocol===ap&&(!q||c.name.toLowerCase().includes(q)));
   const peers=M.peers.filter(p=>p.protocol===ap&&(!q||(p.longName||'').toLowerCase().includes(q)||(p.shortName||'').toLowerCase().includes(q)||(p.nodeIdHex||'').toLowerCase().includes(q)));
@@ -876,7 +883,7 @@ async function sendMessage(){
   const text=ta.value.trim();
   if(!text)return;
   if(sel.protocol!==M.activeProtocol){
-    await switchNetwork(sel.protocol);
+    await switchNetwork(meshProtoToRadioProfile(sel.protocol));
     if(!M||sel.protocol!==M.activeProtocol)return;
   }
   const tmp={protocol:sel.protocol,isChannel:sel.isChannel,channelId:sel.channelId,peerNodeId:sel.peerNodeId,outgoing:true,pending:true,text,ts:Math.floor(Date.now()/1000)};
@@ -1070,7 +1077,7 @@ function openInfoSheet(){
     if(!p)return;
     $('infoTitle').textContent=p.longName||p.shortName||p.nodeIdHex;
     $('infoRows').innerHTML=`
-      <div class="crow"><span>Node ID</span><strong class="mono">${esc(p.nodeIdHex)}</strong></div>
+      <div class="crow"><span>${p.protocol===2?'LXMF Address':'Node ID'}</span><strong class="mono">${esc(p.rnsHash?('<'+p.rnsHash+'>'):p.nodeIdHex)}</strong></div>
       <div class="crow"><span>Role</span><strong>${esc(p.roleLabel)} (${protoName(p.protocol)})</strong></div>
       <div class="crow"><span>Signal</span><strong class="num">${p.rssi.toFixed(0)} dBm · SNR ${p.snr.toFixed(1)} dB · ${p.hops}h</strong></div>
       <div class="crow"><span>Last Heard</span><strong class="num">${fmtAgo(p.lastHeardSec)}</strong></div>

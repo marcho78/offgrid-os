@@ -746,4 +746,144 @@ inline bool aes256CcmDecrypt(const uint8_t key32[32],
   return true;
 }
 
+// ============================================================
+// HKDF-SHA256 (RFC 5869 — matches RNS.Cryptography.HKDF.hkdf)
+// ============================================================
+
+inline bool hkdfSha256(const uint8_t* salt,
+                       size_t saltLen,
+                       const uint8_t* ikm,
+                       size_t ikmLen,
+                       const uint8_t* info,
+                       size_t infoLen,
+                       uint8_t* out,
+                       size_t outLen) {
+  if (ikm == nullptr || ikmLen == 0U || out == nullptr || outLen == 0U || outLen > 255U * 32U) {
+    return false;
+  }
+  uint8_t zeroSalt[32]{};
+  const uint8_t* effSalt = (salt != nullptr && saltLen > 0U) ? salt : zeroSalt;
+  const size_t effSaltLen = (salt != nullptr && saltLen > 0U) ? saltLen : sizeof(zeroSalt);
+
+  // Extract: PRK = HMAC-SHA256(salt, IKM)
+  uint8_t prk[32]{};
+  hmacSha256(effSalt, effSaltLen, ikm, ikmLen, prk);
+
+  // Expand: T(i) = HMAC-SHA256(PRK, T(i-1) || info || counter)
+  uint8_t kBlock[64]{};
+  std::memcpy(kBlock, prk, 32);
+  uint8_t ipad[64], opad[64];
+  for (int i = 0; i < 64; ++i) {
+    ipad[i] = static_cast<uint8_t>(kBlock[i] ^ 0x36U);
+    opad[i] = static_cast<uint8_t>(kBlock[i] ^ 0x5CU);
+  }
+
+  uint8_t prevT[32]{};
+  size_t prevLen = 0;
+  size_t written = 0;
+  uint8_t counter = 1;
+  while (written < outLen) {
+    uint8_t inner[32]{};
+    Sha256 ctx;
+    ctx.update(ipad, 64);
+    if (prevLen > 0U) ctx.update(prevT, prevLen);
+    if (info != nullptr && infoLen > 0U) ctx.update(info, infoLen);
+    ctx.update(&counter, 1);
+    ctx.finalize(inner);
+
+    ctx.reset();
+    ctx.update(opad, 64);
+    ctx.update(inner, 32);
+    ctx.finalize(prevT);
+    prevLen = 32;
+
+    const size_t take = (outLen - written < 32U) ? (outLen - written) : 32U;
+    std::memcpy(out + written, prevT, take);
+    written += take;
+    ++counter;
+  }
+  return true;
+}
+
+// ============================================================
+// AES-128/256-CBC with PKCS#7 padding (matches RNS Token AES)
+// ============================================================
+
+inline bool aesCbcPkcs7Encrypt(const uint8_t* key,
+                               size_t keyLen,
+                               const uint8_t iv16[16],
+                               const uint8_t* plain,
+                               size_t plainLen,
+                               uint8_t* out,
+                               size_t outCap,
+                               size_t& outLen) {
+  outLen = 0;
+  if (key == nullptr || iv16 == nullptr || out == nullptr) return false;
+  if (plainLen > 0U && plain == nullptr) return false;
+  const size_t padLen = 16U - (plainLen % 16U);
+  const size_t totalLen = plainLen + padLen;
+  if (totalLen > outCap) return false;
+
+  AesCipher aes;
+  if (!aes.init(key, keyLen)) return false;
+
+  uint8_t prev[16];
+  std::memcpy(prev, iv16, 16);
+  for (size_t off = 0; off < totalLen; off += 16U) {
+    uint8_t blk[16];
+    for (size_t i = 0; i < 16U; ++i) {
+      const size_t idx = off + i;
+      const uint8_t b = (idx < plainLen) ? plain[idx] : static_cast<uint8_t>(padLen);
+      blk[i] = static_cast<uint8_t>(b ^ prev[i]);
+    }
+    aes.encryptBlock(blk, out + off);
+    std::memcpy(prev, out + off, 16);
+  }
+  outLen = totalLen;
+  return true;
+}
+
+inline bool aesCbcPkcs7Decrypt(const uint8_t* key,
+                               size_t keyLen,
+                               const uint8_t iv16[16],
+                               const uint8_t* cipher,
+                               size_t cipherLen,
+                               uint8_t* out,
+                               size_t outCap,
+                               size_t& outLen) {
+  outLen = 0;
+  if (key == nullptr || iv16 == nullptr || cipher == nullptr || out == nullptr) return false;
+  if (cipherLen == 0U || (cipherLen % 16U) != 0U || cipherLen > outCap) return false;
+
+  AesCipher aes;
+  if (!aes.init(key, keyLen)) return false;
+
+  uint8_t prev[16];
+  std::memcpy(prev, iv16, 16);
+  for (size_t off = 0; off < cipherLen; off += 16U) {
+    uint8_t dec[16];
+    aes.decryptBlock(cipher + off, dec);
+    for (size_t i = 0; i < 16U; ++i) {
+      out[off + i] = static_cast<uint8_t>(dec[i] ^ prev[i]);
+    }
+    std::memcpy(prev, cipher + off, 16);
+  }
+
+  const uint8_t pad = out[cipherLen - 1U];
+  if (pad == 0U || pad > 16U) {
+    std::memset(out, 0, cipherLen);
+    return false;
+  }
+  uint8_t bad = 0;
+  for (size_t i = 0; i < pad; ++i) {
+    bad |= static_cast<uint8_t>(out[cipherLen - 1U - i] ^ pad);
+  }
+  if (bad != 0U) {
+    std::memset(out, 0, cipherLen);
+    return false;
+  }
+  outLen = cipherLen - pad;
+  return true;
+}
+
 }  // namespace lily::core::crypto

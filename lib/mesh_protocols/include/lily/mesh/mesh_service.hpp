@@ -9,6 +9,8 @@
 #include "lily/core/mqtt_protocol.hpp"
 #include "lily/core/repeater_engine.hpp"
 #include "lily/core/result.hpp"
+#include "lily/core/reticulum_codec.hpp"
+#include "lily/core/rnode_protocol.hpp"
 #include "lily/radio/radio_service.hpp"
 
 namespace lily::mesh {
@@ -102,6 +104,9 @@ class MeshService {
   static constexpr size_t kRelayDedupCap = 64;
   static constexpr size_t kMaxRepeaterClients = 6;
   static constexpr size_t kMaxRepeaterNeighbors = 12;
+  static constexpr size_t kMaxRnsPeers = 16;
+  static constexpr size_t kMaxRnsLinks = 2;
+  static constexpr size_t kRnsTxQueueCap = 2;
 #else
   static constexpr size_t kMaxChannels = 48;
   static constexpr size_t kMaxPeers = 160;
@@ -112,6 +117,9 @@ class MeshService {
   static constexpr size_t kRelayDedupCap = 128;
   static constexpr size_t kMaxRepeaterClients = 8;
   static constexpr size_t kMaxRepeaterNeighbors = 24;
+  static constexpr size_t kMaxRnsPeers = 48;
+  static constexpr size_t kMaxRnsLinks = 4;
+  static constexpr size_t kRnsTxQueueCap = 4;
 #endif
 
   core::Error init(bsp::Bsp& bsp, radio::RadioService& radio);
@@ -191,6 +199,11 @@ class MeshService {
 
   // Identity & node naming
   const MeshIdentity& identity() const { return id_; }
+  const core::reticulum::ReticulumIdentity& reticulumIdentity() const { return rnsId_; }
+  bool reticulumStampReady() const { return rnsHasDestStamp_; }
+  void formatReticulumDestHex(char out[33]) const;
+  bool formatReticulumPeerHashHex(uint32_t nodeId, char out[33]) const;
+  size_t reticulumPeerCount() const;
   void formatShortName(char out[5]) const;
 
   // Accessors
@@ -317,7 +330,42 @@ class MeshService {
     int8_t snrQ4 = 0;
   };
 
+  struct ReticulumPeerInfo {
+    bool active = false;
+    bool hasRatchet = false;
+    uint32_t nodeId = 0;
+    uint8_t destHash[core::reticulum::kTruncHashLen]{};
+    uint8_t identityHash[core::reticulum::kTruncHashLen]{};
+    uint8_t x25519Pub[32]{};
+    uint8_t ed25519Pub[32]{};
+    uint8_t ratchetPub[core::reticulum::kRatchetLen]{};
+    uint32_t lastSeenSec = 0;
+  };
+
+  struct ReticulumLinkSlot {
+    bool active = false;
+    uint8_t linkId[core::reticulum::kTruncHashLen]{};
+    uint8_t derivedKey[64]{};
+    uint8_t derivedKeyLen = 64;
+    uint32_t lastActiveMs = 0;
+  };
+
+  struct PendingRnsTx {
+    uint16_t len = 0;
+    uint32_t msgSeqId = 0;
+    uint8_t raw[core::reticulum::kMtu]{};
+  };
+
+  struct PendingRnsProof {
+    bool active = false;
+    uint32_t msgSeqId = 0;
+    uint32_t peerNodeId = 0;
+    uint32_t sentMs = 0;
+    uint8_t packetHash[core::reticulum::kFullHashLen]{};
+  };
+
   static constexpr size_t kPendingMtTxCap = 4;
+  static constexpr size_t kPendingRnsProofCap = 4;
   void trackMeshtasticTx(uint32_t packetId,
                          uint32_t msgSeqId,
                          bool wantAck,
@@ -326,6 +374,28 @@ class MeshService {
   void resolveMeshtasticTx(uint32_t packetId, uint32_t errorReason, uint32_t ackFromNode);
 
   void loadOrCreateIdentity();
+  void loadOrCreateReticulumIdentity();
+  void saveReticulumIdentityToNvs() const;
+  void loadRnsPeersFromFs();
+  void saveRnsPeersToFs();
+  static void rnsStampMinerTask(void* arg);
+  ReticulumPeerInfo* findRnsPeerByNodeId(uint32_t nodeId);
+  const ReticulumPeerInfo* findRnsPeerByNodeId(uint32_t nodeId) const;
+  ReticulumPeerInfo* findRnsPeerByDestHash(const uint8_t destHash[core::reticulum::kTruncHashLen]);
+  ReticulumPeerInfo* upsertRnsPeer(const uint8_t destHash[core::reticulum::kTruncHashLen],
+                                   const uint8_t idHash[core::reticulum::kTruncHashLen],
+                                   const uint8_t xPub[32],
+                                   const uint8_t edPub[32],
+                                   const uint8_t* ratchetPub);
+  bool enqueueRnsTx(const uint8_t* rnsRaw, size_t len, uint32_t msgSeqId = 0);
+  void pumpRnsTx();
+  void handleReticulumRx(const radio::RadioPacket& pkt);
+  void handleReticulumPacket(const uint8_t* raw, size_t len, float rssiDbm, float snrDb);
+  void deliverIncomingLxmf(const core::reticulum::LxmfParsed& lx,
+                           float rssiDbm,
+                           float snrDb,
+                           uint8_t hops);
+  void trackRnsProof(uint32_t msgSeqId, uint32_t peerNodeId, const uint8_t packetHash[32]);
   void ensureDefaultChannels();
   void loadChannelsFromFs();
   void saveChannelsToFs();
@@ -435,6 +505,26 @@ class MeshService {
   core::meshcore::DecodedPacket mcDecScratch_{};
   core::MeshChannel oldChScratch_[kMaxChannels]{};
   core::MeshChannel nextChScratch_[kMaxChannels]{};
+
+  // Native standalone Reticulum + LXMF state (Phase 2)
+  core::reticulum::ReticulumIdentity rnsId_{};
+  volatile bool rnsHasDestStamp_ = false;
+  volatile bool rnsStampDirtyNvs_ = false;
+  uint8_t rnsDestStamp_[core::reticulum::kDestStampLen]{};
+  ReticulumPeerInfo rnsPeers_[kMaxRnsPeers]{};
+  ReticulumLinkSlot rnsLinks_[kMaxRnsLinks]{};
+  PendingRnsTx rnsTxQueue_[kRnsTxQueueCap]{};
+  size_t rnsTxHead_ = 0;
+  size_t rnsTxTail_ = 0;
+  size_t rnsTxCount_ = 0;
+  uint8_t rnsTxStage_ = 0;  // 0=idle, 1=split part 1 in flight, 2=final part in flight
+  uint32_t rnsTxStartedMs_ = 0;
+  uint32_t rnsActiveTxMsgSeq_ = 0;
+  core::rnode::AirReassembler rnsReassembler_{};
+  core::rnode::AirSplitFrames rnsActiveSplit_{};
+  PendingRnsProof pendingRnsProofs_[kPendingRnsProofCap]{};
+  uint8_t rnsScratch_[core::reticulum::kMtu]{};
+  uint8_t rnsDecScratch_[core::reticulum::kMtu]{};
   bool initialized_ = false;
 };
 

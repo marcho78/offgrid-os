@@ -205,7 +205,8 @@ void onRadioRx(const lily::radio::RadioPacket& pkt, void*) {
   if (gCompanion != nullptr) {
     gCompanion->onRawRadioPacket(pkt);
   }
-  if (gRadio.config().profile == lily::core::RadioProfile::Reticulum) {
+  if (gRadio.config().profile == lily::core::RadioProfile::Reticulum &&
+      gCompanion != nullptr && gCompanion->rnodeOnline()) {
     if (gLuaRt != nullptr && gLuaRt->isRunning()) {
       gLuaRt->dispatchRadioRx(pkt);
     }

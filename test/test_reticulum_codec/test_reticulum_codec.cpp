@@ -1,0 +1,253 @@
+#include <unity.h>
+#include <cstring>
+#include "lily/core/reticulum_codec.hpp"
+
+using namespace lily::core;
+using namespace lily::core::reticulum;
+
+namespace {
+
+size_t hexToBytes(const char* hex, uint8_t* out, size_t maxOut) {
+  return crypto::hexDecode(hex, out, maxOut);
+}
+
+void makeTestIdentities(ReticulumIdentity& alice, ReticulumIdentity& bob) {
+  uint8_t alicePrv[64], bobPrv[64];
+  for (size_t i = 0; i < 64; ++i) {
+    alicePrv[i] = static_cast<uint8_t>(0x11U + (i % 200U));
+    bobPrv[i] = static_cast<uint8_t>(0x55U + (i % 180U));
+  }
+  deriveReticulumIdentity(alicePrv, alicePrv + 32, alice);
+  deriveReticulumIdentity(bobPrv, bobPrv + 32, bob);
+}
+
+}  // namespace
+
+void test_identity_matches_official_rns_1_6_2() {
+  ReticulumIdentity alice{}, bob{};
+  makeTestIdentities(alice, bob);
+
+  uint8_t expAlicePub[64], expAliceId[16], expAliceDest[16];
+  uint8_t expBobPub[64], expBobId[16], expBobDest[16];
+  TEST_ASSERT_EQUAL_UINT(
+      64, hexToBytes("4d27bcee3135c4944b28d27dd809b07be10c35160d20131caa7e85575498d07c"
+                     "6c28fd058c18c88c6cce2af981d2d11c851b123ed5b69b7876773ed099ea3f83",
+                     expAlicePub, 64));
+  TEST_ASSERT_EQUAL_UINT(16, hexToBytes("7dd878baa805b7b2f74d70d83913b97d", expAliceId, 16));
+  TEST_ASSERT_EQUAL_UINT(16, hexToBytes("243f53656fcdbb0f07b143659db01fe0", expAliceDest, 16));
+
+  TEST_ASSERT_EQUAL_UINT(
+      64, hexToBytes("5c914f0f2835f62117ad4a3fe4e44319a61205f5b0461b41da5595f7bb48ef28"
+                     "67dd304ec7431917b953824feb33875749ad7495c5037426ea3f6ed3e019f68f",
+                     expBobPub, 64));
+  TEST_ASSERT_EQUAL_UINT(16, hexToBytes("b9afd6581eb88b410f1a11763ec0f995", expBobId, 16));
+  TEST_ASSERT_EQUAL_UINT(16, hexToBytes("8141f13843ddb7ac7ad493bd389c33aa", expBobDest, 16));
+
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(expAlicePub, alice.x25519Pub, 32);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(expAlicePub + 32, alice.ed25519Pub, 32);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(expAliceId, alice.identityHash, 16);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(expAliceDest, alice.lxmfDestHash, 16);
+
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(expBobPub, bob.x25519Pub, 32);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(expBobPub + 32, bob.ed25519Pub, 32);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(expBobId, bob.identityHash, 16);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(expBobDest, bob.lxmfDestHash, 16);
+}
+
+void test_decode_official_rns_announce_with_ratchet() {
+  uint8_t raw[300]{};
+  const size_t len = hexToBytes(
+      "2100243f53656fcdbb0f07b143659db01fe0004d27bcee3135c4944b28d27dd809b07be10c35160d20131caa7e85"
+      "575498d07c6c28fd058c18c88c6cce2af981d2d11c851b123ed5b69b7876773ed099ea3f836ec60bc318e2c0f0d9"
+      "080120b2a13f006b382a3c704774ce26d4cab7ef64f40eb3f90f4be9f55d6d786f9942a978f6606f74e1703a9609"
+      "c1cd59728d9a046df424e59bcd696aa51d9bd78afe39dc3aece7ab43c4d5625de99fded61ff006c4bb019c5cd67c"
+      "5112e1fff1bd4655489588c516d00092c40c436f6c756d626150686f6e65c0",
+      raw, sizeof(raw));
+  TEST_ASSERT_GREATER_THAN_UINT(150, len);
+
+  PacketView pkt{};
+  TEST_ASSERT_TRUE(parsePacket(raw, len, pkt));
+  TEST_ASSERT_EQUAL_UINT8(kPktAnnounce, pkt.packetType);
+  TEST_ASSERT_EQUAL_UINT8(1, pkt.contextFlag);
+
+  uint8_t expHash[32];
+  TEST_ASSERT_EQUAL_UINT(
+      32, hexToBytes("6d79ec2e7f28281ed67e9de089d81dc5449947346caeac9ac8295ddbb57488ea", expHash,
+                     32));
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(expHash, pkt.packetHash, 32);
+
+  AnnounceView ann{};
+  TEST_ASSERT_TRUE(parseAndVerifyAnnounce(pkt, ann));
+  TEST_ASSERT_TRUE(ann.signatureValid);
+  TEST_ASSERT_TRUE(ann.hasRatchet);
+  TEST_ASSERT_TRUE(ann.isLxmfDelivery);
+  TEST_ASSERT_EQUAL_STRING("ColumbaPhone", ann.displayName);
+
+  // Tamper one byte -> signature check must fail!
+  raw[len - 3] ^= 0x01U;
+  TEST_ASSERT_TRUE(parsePacket(raw, len, pkt));
+  TEST_ASSERT_FALSE(parseAndVerifyAnnounce(pkt, ann));
+}
+
+void test_decode_official_rns_token_and_stamped_lxmf_packet() {
+  ReticulumIdentity alice{}, bob{};
+  makeTestIdentities(alice, bob);
+
+  // 1. Official RNS Identity.encrypt token
+  uint8_t tok[160]{};
+  const size_t tokLen = hexToBytes(
+      "b6cb39f9cc43927f78597de7aa70f7d6c151e60da48484c8ce50f9be58d992160a4e3e3546197192de454869e885"
+      "d1567052dc0fe6d98435549e705acba34a813f8130156a03b0d63d1ae513e9bf6dfe0849ce486593e000bf390923"
+      "7bb3d7cc4882c67a3c771fa4069f07870e1a6017",
+      tok, sizeof(tok));
+  uint8_t plain[128]{};
+  size_t plainLen = 0;
+  TEST_ASSERT_TRUE(
+      identityDecrypt(bob.identityHash, bob.x25519Priv, tok, tokLen, plain, sizeof(plain), plainLen));
+  TEST_ASSERT_EQUAL_UINT(22, plainLen);
+  TEST_ASSERT_EQUAL_MEMORY("Hello Reticulum Token!", plain, 22);
+
+  // 2. Official LXMF 1.3.2 opportunistic packet WITH 5-element PoW stamp array
+  uint8_t raw[320]{};
+  const size_t rawLen = hexToBytes(
+      "00008141f13843ddb7ac7ad493bd389c33aa0067f5be967f3d60ca124e82681d3a7b8c9979bf7b0495a7131a207f"
+      "54066f753da7b80986c8f36b2a0e134cf5a327aa9a601ff772b4d311f1c099390fac8ee3b8267a50b546e6331c43"
+      "784eda6630f908891774d73b10032fe05ffcf1212795776d942a31ce3e6a4dacae436d7115b15f78ce43eb19fc5d"
+      "ff561304723d263872397ae6273631536b89bee6d0ea89f42e6dc05b013e8e501a8d74b2d8c9d510f850085d1127"
+      "7aa46fdfd4e496a3bbb4e08406ab2283b620e61ea84c3be921b9349f15e7e143dccd960ee3e605bdd5d2dba52e130"
+      "bff6ed6571ac16e2a8d156194",
+      raw, sizeof(raw));
+
+  PacketView pkt{};
+  TEST_ASSERT_TRUE(parsePacket(raw, rawLen, pkt));
+  uint8_t expPktHash[32];
+  TEST_ASSERT_EQUAL_UINT(
+      32, hexToBytes("c2812dc603df48d18ffe229cd39b05da12ce3929eaf38b580971f1bf341ed564", expPktHash,
+                     32));
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(expPktHash, pkt.packetHash, 32);
+
+  uint8_t dec[320]{};
+  size_t decLen = 0;
+  TEST_ASSERT_TRUE(identityDecrypt(bob.identityHash, bob.x25519Priv, pkt.data, pkt.dataLen, dec,
+                                   sizeof(dec), decLen));
+
+  LxmfParsed lx{};
+  TEST_ASSERT_TRUE(parseLxmfPlaintext(bob.lxmfDestHash, dec, decLen, false, alice.ed25519Pub, lx));
+  TEST_ASSERT_TRUE(lx.hasStamp);
+  TEST_ASSERT_TRUE(lx.signatureChecked);
+  TEST_ASSERT_TRUE(lx.signatureValid);
+  TEST_ASSERT_EQUAL_UINT32(1735700000U, lx.timestampSec);
+  TEST_ASSERT_EQUAL_STRING("Test", lx.title);
+  TEST_ASSERT_EQUAL_STRING("Hello from real RNS 1.6.2!", lx.text);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(alice.lxmfDestHash, lx.sourceHash, 16);
+}
+
+void test_decode_official_link_request_and_build_proof() {
+  ReticulumIdentity alice{}, bob{};
+  makeTestIdentities(alice, bob);
+
+  uint8_t raw[128]{};
+  const size_t rawLen = hexToBytes(
+      "02008141f13843ddb7ac7ad493bd389c33aa004d27bcee3135c4944b28d27dd809b07be10c35160d20131caa7e85"
+      "575498d07c6c28fd058c18c88c6cce2af981d2d11c851b123ed5b69b7876773ed099ea3f832001f4",
+      raw, sizeof(raw));
+
+  PacketView pkt{};
+  TEST_ASSERT_TRUE(parsePacket(raw, rawLen, pkt));
+  TEST_ASSERT_EQUAL_UINT8(kPktLinkRequest, pkt.packetType);
+
+  LinkRequestView req{};
+  TEST_ASSERT_TRUE(parseLinkRequest(raw, rawLen, pkt, req));
+  uint8_t expLinkId[16];
+  TEST_ASSERT_EQUAL_UINT(16, hexToBytes("e548f9d839f237a60d9528c725e91d4c", expLinkId, 16));
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(expLinkId, req.linkId, 16);
+  TEST_ASSERT_EQUAL_UINT32(500U, req.mtu);
+  TEST_ASSERT_EQUAL_UINT8(kLinkModeAes256Cbc, req.mode);
+
+  uint8_t ephPriv[32];
+  for (size_t i = 0; i < 32; ++i) ephPriv[i] = static_cast<uint8_t>(0x77U + i);
+  uint8_t derived[64]{};
+  size_t derivedLen = 0;
+  uint8_t proofRaw[256]{};
+  const size_t proofLen = buildLinkProofAndDeriveKey(bob, req, ephPriv, derived, derivedLen,
+                                                     proofRaw, sizeof(proofRaw));
+  TEST_ASSERT_EQUAL_UINT(64, derivedLen);
+  TEST_ASSERT_EQUAL_UINT(kHeader1Len + 64 + 32 + 3, proofLen);
+
+  PacketView proofPkt{};
+  TEST_ASSERT_TRUE(parsePacket(proofRaw, proofLen, proofPkt));
+  TEST_ASSERT_EQUAL_UINT8(kPktProof, proofPkt.packetType);
+  TEST_ASSERT_EQUAL_UINT8(kDestLink, proofPkt.destType);
+  TEST_ASSERT_EQUAL_UINT8(kCtxLrProof, proofPkt.context);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(req.linkId, proofPkt.destHash, 16);
+}
+
+void test_roundtrip_announce_lxmf_and_proof() {
+  ReticulumIdentity alice{}, bob{};
+  makeTestIdentities(alice, bob);
+
+  // 1. Alice builds announce -> Bob validates
+  const uint8_t rand5[5] = {1, 2, 3, 4, 5};
+  uint8_t annRaw[300]{};
+  const size_t annLen =
+      buildLxmfAnnounce(alice, "Marcho T-Deck", rand5, 1735700123ULL, annRaw, sizeof(annRaw));
+  TEST_ASSERT_GREATER_THAN_UINT(150, annLen);
+
+  PacketView annPkt{};
+  TEST_ASSERT_TRUE(parsePacket(annRaw, annLen, annPkt));
+  AnnounceView ann{};
+  TEST_ASSERT_TRUE(parseAndVerifyAnnounce(annPkt, ann));
+  TEST_ASSERT_TRUE(ann.signatureValid);
+  TEST_ASSERT_TRUE(ann.isLxmfDelivery);
+  TEST_ASSERT_EQUAL_STRING("Marcho T-Deck", ann.displayName);
+
+  // 2. Bob sends opportunistic LXMF -> Alice decrypts, verifies, and proves
+  uint8_t ephPriv[32], iv[16];
+  for (size_t i = 0; i < 32; ++i) ephPriv[i] = static_cast<uint8_t>(0xA1U + i);
+  for (size_t i = 0; i < 16; ++i) iv[i] = static_cast<uint8_t>(0x33U + i);
+
+  uint8_t pktRaw[kMtu]{};
+  uint8_t pktHash[32]{};
+  const size_t pktLen = buildLxmfOpportunisticPacket(
+      bob, ann.destHash, ann.identityHash, ann.x25519Pub, 1735700200U, "",
+      "Hello standalone T-Deck over Reticulum!", ephPriv, iv, pktRaw, sizeof(pktRaw), pktHash);
+  TEST_ASSERT_GREATER_THAN_UINT(160, pktLen);
+  TEST_ASSERT_LESS_OR_EQUAL_UINT(kMtu, pktLen);
+
+  PacketView rxPkt{};
+  TEST_ASSERT_TRUE(parsePacket(pktRaw, pktLen, rxPkt));
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(pktHash, rxPkt.packetHash, 32);
+
+  uint8_t dec[kMtu]{};
+  size_t decLen = 0;
+  TEST_ASSERT_TRUE(identityDecrypt(alice.identityHash, alice.x25519Priv, rxPkt.data, rxPkt.dataLen,
+                                   dec, sizeof(dec), decLen));
+
+  LxmfParsed lx{};
+  TEST_ASSERT_TRUE(
+      parseLxmfPlaintext(alice.lxmfDestHash, dec, decLen, false, bob.ed25519Pub, lx));
+  TEST_ASSERT_TRUE(lx.signatureChecked);
+  TEST_ASSERT_TRUE(lx.signatureValid);
+  TEST_ASSERT_EQUAL_STRING("Hello standalone T-Deck over Reticulum!", lx.text);
+
+  // 3. Alice sends implicit Delivery Proof -> Bob verifies
+  uint8_t proofRaw[128]{};
+  const size_t proofLen =
+      buildSinglePacketProof(alice, rxPkt.packetHash, proofRaw, sizeof(proofRaw), true);
+  TEST_ASSERT_EQUAL_UINT(kHeader1Len + 64, proofLen);
+
+  PacketView proofPkt{};
+  TEST_ASSERT_TRUE(parsePacket(proofRaw, proofLen, proofPkt));
+  TEST_ASSERT_TRUE(verifyPacketProof(alice.ed25519Pub, pktHash, proofPkt));
+  TEST_ASSERT_FALSE(verifyPacketProof(bob.ed25519Pub, pktHash, proofPkt));
+}
+
+int main() {
+  UNITY_BEGIN();
+  RUN_TEST(test_identity_matches_official_rns_1_6_2);
+  RUN_TEST(test_decode_official_rns_announce_with_ratchet);
+  RUN_TEST(test_decode_official_rns_token_and_stamped_lxmf_packet);
+  RUN_TEST(test_decode_official_link_request_and_build_proof);
+  RUN_TEST(test_roundtrip_announce_lxmf_and_proof);
+  return UNITY_END();
+}

@@ -1188,12 +1188,22 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           </div>
         </div>
 
-        <div class="sec-label">Reticulum RNode Interface (TCP :7633 · BLE NUS · USB)</div>
+        <div class="sec-label">Reticulum Standalone LXMF &amp; RNode Bridge (TCP :7633 · BLE NUS · USB)</div>
         <div class="group">
           <div class="row">
             <div class="row-info">
+              <div class="row-title">Standalone LXMF Address</div>
+              <div class="row-sub mono" id="rnsAddrSub">Loading Reticulum identity…</div>
+            </div>
+            <div class="row-ctrl">
+              <button class="btn btn-sm" onclick="copyRnsAddress()">Copy Address</button>
+              <button class="btn btn-sm btn-primary" onclick="sendMeshAction('announce')">Announce</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info">
               <div class="row-title">RNode KISS Bridge</div>
-              <div class="row-sub num" id="rnodeConnSub">Listening on TCP :7633 · Compatible with Reticulum MeshChat, rnsd &amp; Sideband</div>
+              <div class="row-sub num" id="rnodeConnSub">Listening on TCP :7633 · Compatible with Columba, Reticulum MeshChat, rnsd &amp; Sideband</div>
             </div>
             <div class="row-ctrl">
               <button class="btn btn-sm" onclick="copyRnodeConfig('tcp')">Copy TCP Config</button>
@@ -2757,6 +2767,10 @@ function render(s){
     const hostIp=c.wifi.connected?c.wifi.ip:(c.wifi.softApActive?c.wifi.softApIp:location.hostname);
     $('rnodeConnSub').textContent=`${rnsStateTxt} · tcp://${hostIp}:7633 · RX ${c.companion.rnodeRx||0} / TX ${c.companion.rnodeTx||0} pkts`;
   }
+  if($('rnsAddrSub')&&s.mesh&&s.mesh.reticulumHash){
+    const stampTxt=s.mesh.reticulumStampReady?'23.5b Stamp Ready':'Mining RNS 1.6 stamp…';
+    $('rnsAddrSub').textContent=`<${s.mesh.reticulumHash}> · ${stampTxt} · ${s.mesh.reticulumPeerCount||0} peers`;
+  }
   $('ovHealthList').innerHTML=`
     <div>Web Console: <strong class="mono">http://${esc(c.web.hostname)}.local/</strong></div>
     <div>MicroSD: <strong>${d.sdReady?d.sdFreeMb+' MB free':'Not mounted'}</strong> · LittleFS <strong>${d.littlefsFreeKb} KB</strong></div>
@@ -3087,6 +3101,13 @@ async function quickSwitch(prof){
 async function sendMeshAction(kind){
   try{await api('/api/v1/radio/ping',{kind});toast(kind==='announce'?'Mesh announce sent':'Test LoRa ping sent','ok');}
   catch(e){toast(e.message,'err');}
+}
+function copyRnsAddress(){
+  const h=(S&&S.mesh&&S.mesh.reticulumHash)?S.mesh.reticulumHash:'';
+  if(!h){toast('Reticulum identity not ready','err');return;}
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(h).then(()=>toast('Copied LXMF address','ok')).catch(()=>prompt('LXMF Address:',h));
+  }else{prompt('LXMF Address:',h);}
 }
 function copyRnodeConfig(mode){
   const ip=(S&&S.connectivity&&S.connectivity.wifi.connected)?S.connectivity.wifi.ip:location.hostname;
@@ -3525,7 +3546,8 @@ function fmtAgo(sec){
   if(age<86400)return Math.floor(age/3600)+'h ago';
   return Math.floor(age/86400)+'d ago';
 }
-function protoName(p){return p===1?'MeshCore':'Meshtastic';}
+function protoName(p){return p===2?'Reticulum':(p===1?'MeshCore':'Meshtastic');}
+function meshProtoToRadioProfile(p){return p===2?3:(p===1?1:0);}
 
 function setMeshSub(sub){
   meshSub=sub;
@@ -3568,9 +3590,14 @@ async function loadMeshState(force=false){
     next.hints=Array.isArray(next.hints)?next.hints:[];
     M=next;
     meshRev=M.revision||0;
-    if(!selThread&&M.channels.length){
-      const def=M.channels.find(c=>c.protocol===M.activeProtocol)||M.channels[0];
-      selThread={protocol:def.protocol,isChannel:true,channelId:def.id,peerNodeId:0};
+    if(!selThread){
+      if(M.activeProtocol===2){
+        const rnsP=M.peers.find(p=>p.protocol===2);
+        if(rnsP)selThread={protocol:2,isChannel:false,channelId:0,peerNodeId:rnsP.nodeId};
+      }else if(M.channels.length){
+        const def=M.channels.find(c=>c.protocol===M.activeProtocol)||M.channels[0];
+        selThread={protocol:def.protocol,isChannel:true,channelId:def.id,peerNodeId:0};
+      }
     }
     setAddChProto(M.activeProtocol);
     renderMeshUi();
@@ -3777,7 +3804,7 @@ async function sendChatMsg(){
   if(!text)return;
   if(selThread.protocol!==M.activeProtocol){
     if(confirm(`This conversation is on ${protoName(selThread.protocol)}. Switch radio to ${protoName(selThread.protocol)} and send?`)){
-      await quickSwitch(selThread.protocol);
+      await quickSwitch(meshProtoToRadioProfile(selThread.protocol));
       await loadMeshState(true);
     }else return;
   }

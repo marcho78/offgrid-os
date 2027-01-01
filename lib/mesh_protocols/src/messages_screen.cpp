@@ -277,13 +277,24 @@ class MessagesScreen final : public IScreen {
 
  private:
   void toggleNetworkProfile() {
-    const uint8_t next = (mesh_.activeProtocol() == core::MeshProtocol::MeshCore) ? 0U : 1U;
+    uint8_t next = 1U;  // Meshtastic -> MeshCore -> Reticulum -> Meshtastic
+    if (mesh_.activeProtocol() == core::MeshProtocol::MeshCore) {
+      next = 3U;
+    } else if (mesh_.activeProtocol() == core::MeshProtocol::Reticulum) {
+      next = 0U;
+    }
     if (mgr_ != nullptr && mgr_->hooks().onRadioProfileSwitched != nullptr) {
       mgr_->hooks().onRadioProfileSwitched(next, mgr_->hooks().radioCtx);
     } else {
-      radio_.switchProfile(next == 1U ? core::RadioProfile::MeshCore
-                                      : core::RadioProfile::Meshtastic);
+      const auto p = (next == 1U) ? core::RadioProfile::MeshCore
+                                  : ((next == 3U) ? core::RadioProfile::Reticulum
+                                                  : core::RadioProfile::Meshtastic);
+      radio_.switchProfile(p);
       mesh_.syncDefaultMeshtasticChannel();
+    }
+    if (next == 3U) {
+      gShowChannelsTab = false;
+      tabs_.setSelected(1, false);
     }
     rebuild();
   }
@@ -299,10 +310,13 @@ class MessagesScreen final : public IScreen {
     } else if (err != core::Error::Ok) {
       mgr_->showToast("Announce failed", ToastTone::Warn);
     } else {
-      mgr_->showToast(mesh_.activeProtocol() == core::MeshProtocol::MeshCore
-                          ? "MeshCore ADVERT sent"
-                          : "NodeInfo broadcast sent",
-                      ToastTone::Success, 1800);
+      const char* msg = "NodeInfo broadcast sent";
+      if (mesh_.activeProtocol() == core::MeshProtocol::MeshCore) {
+        msg = "MeshCore ADVERT sent";
+      } else if (mesh_.activeProtocol() == core::MeshProtocol::Reticulum) {
+        msg = "Reticulum LXMF announce sent";
+      }
+      mgr_->showToast(msg, ToastTone::Success, 1800);
     }
   }
 
@@ -334,9 +348,11 @@ class MessagesScreen final : public IScreen {
     const core::MeshProtocol proto = mesh_.activeProtocol();
     const auto& rc = radio_.config();
 
+    const char* protoStr = "Meshtastic";
+    if (proto == core::MeshProtocol::MeshCore) protoStr = "MeshCore";
+    else if (proto == core::MeshProtocol::Reticulum) protoStr = "Reticulum";
     char subBuf[40];
-    snprintf(subBuf, sizeof(subBuf), "%s · %lu.%03lu [M]",
-             proto == core::MeshProtocol::MeshCore ? "MeshCore" : "Meshtastic",
+    snprintf(subBuf, sizeof(subBuf), "%s · %lu.%03lu [M]", protoStr,
              static_cast<unsigned long>(rc.freqKhz / 1000U),
              static_cast<unsigned long>(rc.freqKhz % 1000U));
     lv_label_set_text(protoLbl_, subBuf);
@@ -373,6 +389,46 @@ class MessagesScreen final : public IScreen {
   }
 
   void buildChannelsTab(core::MeshProtocol proto) {
+    if (proto == core::MeshProtocol::Reticulum) {
+      char rnsHex[33]{};
+      mesh_.formatReticulumDestHex(rnsHex);
+      lv_obj_t* card = lv_obj_create(listBox_);
+      clearChrome(card);
+      lv_obj_set_size(card, layout::kScreenW - 20, LV_SIZE_CONTENT);
+      lv_obj_set_style_margin_left(card, 10, 0);
+      lv_obj_set_style_margin_top(card, 8, 0);
+      lv_obj_set_style_radius(card, 12, 0);
+      lv_obj_set_style_bg_color(card, lv_color_hex(colors::kGroup), 0);
+      lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+      lv_obj_set_style_pad_all(card, 10, 0);
+      lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+      lv_obj_set_style_pad_row(card, 4, 0);
+
+      lv_obj_t* t = lv_label_create(card);
+      lv_label_set_text(t, "Reticulum LXMF Standalone");
+      lv_obj_set_style_text_font(t, Theme::fontBody13(), 0);
+      lv_obj_set_style_text_color(t, lv_color_hex(colors::kPrimary), 0);
+
+      char addrBuf[48];
+      snprintf(addrBuf, sizeof(addrBuf), "Addr: %.32s", rnsHex);
+      lv_obj_t* a = lv_label_create(card);
+      lv_label_set_text(a, addrBuf);
+      lv_label_set_long_mode(a, LV_LABEL_LONG_WRAP);
+      lv_obj_set_width(a, layout::kScreenW - 44);
+      lv_obj_set_style_text_font(a, Theme::fontLabel10(), 0);
+      lv_obj_set_style_text_color(a, lv_color_hex(colors::kTextPrimary), 0);
+
+      char stBuf[64];
+      snprintf(stBuf, sizeof(stBuf), "Stamp: %s · Press [A] Announce · [2] Direct DMs",
+               mesh_.reticulumStampReady() ? "Ready" : "Mining...");
+      lv_obj_t* sub = lv_label_create(card);
+      lv_label_set_text(sub, stBuf);
+      lv_label_set_long_mode(sub, LV_LABEL_LONG_WRAP);
+      lv_obj_set_width(sub, layout::kScreenW - 44);
+      lv_obj_set_style_text_font(sub, Theme::fontLabel10(), 0);
+      lv_obj_set_style_text_color(sub, lv_color_hex(colors::kTextSecondary), 0);
+      return;
+    }
     size_t shown = 0;
     for (size_t i = 0; i < mesh_.channelCount(); ++i) {
       const core::MeshChannel* ch = mesh_.channelAt(i);

@@ -834,6 +834,8 @@ void WebConsoleServer::handleStatus() {
               static_cast<unsigned>(sp.preambleLen), static_cast<unsigned>(sp.syncWord),
               static_cast<unsigned>(sp.channelSlot));
   }
+  char rnsHex[33]{};
+  mesh_->formatReticulumDestHex(rnsHex);
   j.append("]},\"mesh\":{");
   j.append("\"meshtasticId\":");
   j.appendQuoted(mtIdStr);
@@ -841,8 +843,13 @@ void WebConsoleServer::handleStatus() {
   j.appendQuoted(edHex);
   j.append(",\"x25519PubHex\":");
   j.appendQuoted(xHex);
-  j.appendf(",\"channelCount\":%u,\"peerCount\":%u,\"msgCount\":%u,\"unread\":%u,"
+  j.append(",\"reticulumHash\":");
+  j.appendQuoted(rnsHex);
+  j.appendf(",\"reticulumStampReady\":%s,\"reticulumPeerCount\":%u,"
+            "\"channelCount\":%u,\"peerCount\":%u,\"msgCount\":%u,\"unread\":%u,"
             "\"revision\":%lu,\"activeProtocol\":%u},",
+            mesh_->reticulumStampReady() ? "true" : "false",
+            static_cast<unsigned>(mesh_->reticulumPeerCount()),
             static_cast<unsigned>(mesh_->channelCount()), static_cast<unsigned>(mesh_->peerCount()),
             static_cast<unsigned>(mesh_->messageCount()),
             static_cast<unsigned>(mesh_->totalUnreadCount()),
@@ -2507,6 +2514,13 @@ void WebConsoleServer::handleMeshState() {
     j.appendQuoted(p->shortName);
     j.append(",\"longName\":");
     j.appendQuoted(p->longName);
+    if (p->protocol == core::MeshProtocol::Reticulum) {
+      char rnsPeerHex[33]{};
+      if (mesh_->formatReticulumPeerHashHex(p->nodeId, rnsPeerHex)) {
+        j.append(",\"rnsHash\":");
+        j.appendQuoted(rnsPeerHex);
+      }
+    }
     j.appendf(",\"role\":%u,\"roleLabel\":", static_cast<unsigned>(p->nodeRole));
     j.appendQuoted(peerRoleLabel(p->nodeRole));
     j.appendf(",\"isRepeater\":%s,\"pinned\":%s,\"hasPubKey\":%s,\"rssi\":%.1f,\"snr\":%.1f,\"hops\":%u,"
@@ -2645,7 +2659,9 @@ void WebConsoleServer::handleMeshRead() {
   core::web::jsonGetInt(s, n, "peerNodeId", peerId);
 
   core::ThreadKey key{};
-  key.protocol = (proto == 1) ? core::MeshProtocol::MeshCore : core::MeshProtocol::Meshtastic;
+  key.protocol = (proto == 2) ? core::MeshProtocol::Reticulum
+                              : ((proto == 1) ? core::MeshProtocol::MeshCore
+                                              : core::MeshProtocol::Meshtastic);
   key.isChannel = isChannel;
   key.channelId = static_cast<uint8_t>(chId & 0xFF);
   key.peerNodeId = static_cast<uint32_t>(peerId);
@@ -2669,7 +2685,9 @@ void WebConsoleServer::handleMeshPin() {
     return;
   }
   core::web::jsonGetBool(s, n, "pinned", pinned);
-  const auto p = (proto == 1) ? core::MeshProtocol::MeshCore : core::MeshProtocol::Meshtastic;
+  const auto p = (proto == 2) ? core::MeshProtocol::Reticulum
+                              : ((proto == 1) ? core::MeshProtocol::MeshCore
+                                              : core::MeshProtocol::Meshtastic);
   if (!mesh_->setPeerPinned(p, static_cast<uint32_t>(nodeId), pinned)) {
     sendErrJson(409, "PIN_FAILED", "Could not update peer pin state");
     return;
@@ -3266,6 +3284,13 @@ void WebConsoleServer::handleMapMeta() {
     j.appendQuoted(p->shortName);
     j.append(",\"longName\":");
     j.appendQuoted(p->longName);
+    if (p->protocol == core::MeshProtocol::Reticulum) {
+      char rnsPeerHex[33]{};
+      if (mesh_->formatReticulumPeerHashHex(p->nodeId, rnsPeerHex)) {
+        j.append(",\"rnsHash\":");
+        j.appendQuoted(rnsPeerHex);
+      }
+    }
     j.appendf(",\"isRepeater\":%s,\"lat\":%.6f,\"lon\":%.6f,\"altM\":%ld,"
               "\"rssi\":%.1f,\"snr\":%.1f,\"hops\":%u,\"lastHeardSec\":%lu}",
               isRep ? "true" : "false", static_cast<double>(p->latE7) / 1e7,
