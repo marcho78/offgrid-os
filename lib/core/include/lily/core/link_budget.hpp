@@ -55,7 +55,7 @@ inline LinkBudgetEstimate computeLinkBudget(uint32_t bwHz,
   if (crDenom > 8) crDenom = 8;
   if (preambleLen < 4) preambleLen = 8;
   if (txPowerDbm < -9) txPowerDbm = -9;
-  if (txPowerDbm > 22) txPowerDbm = 22;
+  if (txPowerDbm > 30) txPowerDbm = 30;
 
   const double bw = static_cast<double>(bwHz);
   const double twoPowSf = static_cast<double>(1U << sf);

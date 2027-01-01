@@ -4,6 +4,9 @@
 #include <Preferences.h>
 #include <cstdio>
 #include <cstring>
+#if defined(LILYOS_HAS_LORA_FEM)
+#include <driver/rtc_io.h>
+#endif
 #include "lily/bsp/pins.hpp"
 
 namespace lily::radio {
@@ -237,8 +240,101 @@ core::Error RadioService::switchProfile(core::RadioProfile target) {
   return applyConfig(nextCfg, true);
 }
 
+void RadioService::femInit() {
+#if defined(LILYOS_HAS_LORA_FEM)
+  if (bsp::pins::kLoraPaPower < 0 || bsp::pins::kLoraPaEn < 0) {
+    femType_ = core::LoraFemType::None;
+    return;
+  }
+  rtc_gpio_hold_dis(static_cast<gpio_num_t>(bsp::pins::kLoraPaPower));
+  pinMode(bsp::pins::kLoraPaPower, OUTPUT);
+  digitalWrite(bsp::pins::kLoraPaPower, HIGH);
+  delay(2);
+
+  // Auto-detect Heltec V4.3 (KCT8103L, external pull-up on CSD=GPIO2) vs
+  // Heltec V4.0/V4.2 (GC1109, no pull-up on CSD=GPIO2), matching Meshtastic LoRaFEMInterface.
+  rtc_gpio_hold_dis(static_cast<gpio_num_t>(bsp::pins::kLoraPaEn));
+  pinMode(bsp::pins::kLoraPaEn, INPUT);
+  delay(2);
+
+  if (digitalRead(bsp::pins::kLoraPaEn) == HIGH && bsp::pins::kLoraKct8103lCtx >= 0) {
+    femType_ = core::LoraFemType::Kct8103l;
+    rtc_gpio_hold_dis(static_cast<gpio_num_t>(bsp::pins::kLoraKct8103lCtx));
+    pinMode(bsp::pins::kLoraPaEn, OUTPUT);
+    digitalWrite(bsp::pins::kLoraPaEn, HIGH);
+    pinMode(bsp::pins::kLoraKct8103lCtx, OUTPUT);
+    digitalWrite(bsp::pins::kLoraKct8103lCtx, LOW);  // RX LNA enabled by default
+  } else {
+    femType_ = core::LoraFemType::Gc1109;
+    pinMode(bsp::pins::kLoraPaEn, OUTPUT);
+    digitalWrite(bsp::pins::kLoraPaEn, HIGH);
+    if (bsp::pins::kLoraGc1109TxEn >= 0) {
+      pinMode(bsp::pins::kLoraGc1109TxEn, OUTPUT);
+      digitalWrite(bsp::pins::kLoraGc1109TxEn, LOW);
+    }
+  }
+  Serial.printf("[RADIO] LoRa FEM detected: %s (max %d dBm)\n",
+                core::loraFemName(femType_), static_cast<int>(maxTxPowerDbm()));
+#else
+  femType_ = core::LoraFemType::None;
+#endif
+}
+
+void RadioService::femSetTxMode() {
+#if defined(LILYOS_HAS_LORA_FEM)
+  if (femType_ == core::LoraFemType::Gc1109) {
+    digitalWrite(bsp::pins::kLoraPaEn, HIGH);
+    if (bsp::pins::kLoraGc1109TxEn >= 0) {
+      digitalWrite(bsp::pins::kLoraGc1109TxEn, HIGH);
+    }
+  } else if (femType_ == core::LoraFemType::Kct8103l) {
+    digitalWrite(bsp::pins::kLoraPaEn, HIGH);
+    if (bsp::pins::kLoraKct8103lCtx >= 0) {
+      digitalWrite(bsp::pins::kLoraKct8103lCtx, HIGH);
+    }
+  }
+#endif
+}
+
+void RadioService::femSetRxMode() {
+#if defined(LILYOS_HAS_LORA_FEM)
+  if (femType_ == core::LoraFemType::Gc1109) {
+    digitalWrite(bsp::pins::kLoraPaEn, HIGH);
+    if (bsp::pins::kLoraGc1109TxEn >= 0) {
+      digitalWrite(bsp::pins::kLoraGc1109TxEn, LOW);
+    }
+  } else if (femType_ == core::LoraFemType::Kct8103l) {
+    digitalWrite(bsp::pins::kLoraPaEn, HIGH);
+    if (bsp::pins::kLoraKct8103lCtx >= 0) {
+      digitalWrite(bsp::pins::kLoraKct8103lCtx, LOW);  // LNA active
+    }
+  }
+#endif
+}
+
+void RadioService::femSetSleepMode() {
+#if defined(LILYOS_HAS_LORA_FEM)
+  if (femType_ == core::LoraFemType::Gc1109) {
+    digitalWrite(bsp::pins::kLoraPaEn, LOW);
+    if (bsp::pins::kLoraGc1109TxEn >= 0) {
+      digitalWrite(bsp::pins::kLoraGc1109TxEn, LOW);
+    }
+  } else if (femType_ == core::LoraFemType::Kct8103l) {
+    digitalWrite(bsp::pins::kLoraPaEn, LOW);
+    if (bsp::pins::kLoraKct8103lCtx >= 0) {
+      digitalWrite(bsp::pins::kLoraKct8103lCtx, LOW);
+    }
+  }
+#endif
+}
+
+int8_t RadioService::effectiveSx1262PowerDbm(int8_t requestedDbm) const {
+  return core::femConvertTxPowerDbm(femType_, requestedDbm);
+}
+
 core::Error RadioService::init(bsp::Bsp& bsp) {
   bsp_ = &bsp;
+  femInit();
   loadConfigFromNvs();
 
   for (size_t i = 0; i < kRssiHistoryLen; ++i) {
@@ -257,11 +353,12 @@ core::Error RadioService::init(bsp::Bsp& bsp) {
   gDio1Flag = false;
   const float freqMhz = static_cast<float>(config_.freqKhz) / 1000.0f;
   const float bwKhz = static_cast<float>(config_.bwHz) / 1000.0f;
+  const int8_t sxPower = effectiveSx1262PowerDbm(config_.txPowerDbm);
 
-  // T-Deck Plus SX1262: 1.8V TCXO on DIO3, DC-DC buck regulator (useRegulatorLDO=false)
+  // SX1262: 1.8V TCXO on DIO3, DC-DC buck regulator (useRegulatorLDO=false)
   const int16_t state =
       radio_->begin(freqMhz, bwKhz, config_.sf, config_.crDenom, config_.syncWord,
-                    config_.txPowerDbm, config_.preambleLen, 1.8f, false);
+                    sxPower, config_.preambleLen, 1.8f, false);
   metrics_.lastDriverCode = state;
   if (state != RADIOLIB_ERR_NONE) {
     metrics_.initialized = false;
@@ -315,7 +412,8 @@ bool RadioService::tryResetAgc(uint32_t nowMs, bool force) {
   auto* drv = static_cast<DiagSx1262*>(radio_);
   const float freqMhz = static_cast<float>(config_.freqKhz) / 1000.0f;
   uint8_t regVal = 0;
-  const int16_t st = drv->diagResetAgc(freqMhz, config_.bwHz, config_.txPowerDbm,
+  const int16_t st = drv->diagResetAgc(freqMhz, config_.bwHz,
+                                       effectiveSx1262PowerDbm(config_.txPowerDbm),
                                        config_.boostedRxGain, regVal);
   metrics_.lastDriverCode = st;
   metrics_.reg08B5 = regVal;
@@ -358,7 +456,7 @@ core::Error RadioService::configureHardware(const core::RadioConfig& cfg) {
     st = radio_->setSyncWord(cfg.syncWord);
   }
   if (st == RADIOLIB_ERR_NONE) {
-    st = radio_->setOutputPower(cfg.txPowerDbm);
+    st = radio_->setOutputPower(effectiveSx1262PowerDbm(cfg.txPowerDbm));
   }
   if (st == RADIOLIB_ERR_NONE) {
     // Official MeshCore v1.14+ uses 32-symbol preambles for SF <= 8 so duty-cycled repeaters catch TX
@@ -392,6 +490,7 @@ core::Error RadioService::startRxMode() {
   if (!metrics_.initialized || !metrics_.enabled || radio_ == nullptr) {
     return core::Error::NotInitialized;
   }
+  femSetRxMode();
   gDio1Flag = false;
   int16_t st = RADIOLIB_ERR_NONE;
   if (config_.powerSaveRx) {
@@ -426,6 +525,7 @@ core::Error RadioService::applyConfig(const core::RadioConfig& cfg, bool saveToN
     return startRxMode();
   }
   radio_->sleep(true);
+  femSetSleepMode();
   return core::Error::Ok;
 }
 
@@ -442,6 +542,7 @@ core::Error RadioService::setEnabled(bool on) {
     metrics_.transmitting = false;
     metrics_.listening = false;
     radio_->sleep(true);
+    femSetSleepMode();
     return core::Error::Ok;
   }
   radio_->standby();
@@ -488,6 +589,7 @@ core::Error RadioService::transmit(const uint8_t* data, size_t len) {
 
   gDio1Flag = false;
   txStartMs_ = millis();
+  femSetTxMode();
   // RadioLib startTransmit takes non-const pointer in some versions; copy to member buffer
   std::memcpy(txScratch_, data, len);
   const int16_t st = radio_->startTransmit(txScratch_, len);

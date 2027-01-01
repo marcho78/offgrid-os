@@ -74,7 +74,7 @@ uint32_t CompanionBridge::currentEpochSec() const {
   if (nowT >= static_cast<time_t>(kMinValidEpochSec)) {
     return static_cast<uint32_t>(nowT);
   }
-#if !defined(LILYOS_HEADLESS)
+#if defined(LILYOS_HAS_GPS)
   if (gps_ != nullptr && gps_->snapshot().epochSec >= kMinValidEpochSec) {
     return gps_->snapshot().epochSec;
   }
@@ -283,11 +283,14 @@ void CompanionBridge::onIncomingMeshMessage(const core::MeshMessage& msg) {
             : nullptr;
     const uint8_t* pubKey =
         (senderPeer != nullptr && senderPeer->hasPubKey) ? senderPeer->pubKey : nullptr;
+    const auto* rt = (msg.seqId != 0U) ? mesh_->messageRouteBySeq(msg.seqId)
+                                       : mesh_->messageRouteByPacketId(msg.packetId);
+    const uint32_t replyId = (rt != nullptr) ? rt->replyToPacketId : 0U;
     const size_t n = mt::encodeFromRadioTextPacket(
         nextMtSeq(), msg.peerNodeId, toNode, chSlot, pktId,
         validEpochOr(msg.timestampSec, currentEpochSec()), msg.snrDb,
         static_cast<int32_t>(std::lround(msg.rssiDbm)), msg.text, txScratch_, sizeof(txScratch_),
-        msg.pkiEncrypted, pubKey);
+        msg.pkiEncrypted, pubKey, replyId);
     if (n > 0) {
       sendMeshtasticBroadcast(txScratch_, n);
     }
@@ -466,7 +469,7 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
       const auto& rc = radio_->config();
       int32_t latE6 = mcHasManualPos_ ? mcManualLatE6_ : 0;
       int32_t lonE6 = mcHasManualPos_ ? mcManualLonE6_ : 0;
-#if !defined(LILYOS_HEADLESS)
+#if defined(LILYOS_HAS_GPS)
       if (gps_ != nullptr && gps_->snapshot().hasFix) {
         latE6 = gps_->snapshot().latE7 / 10;
         lonE6 = gps_->snapshot().lonE7 / 10;
@@ -476,7 +479,8 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
                                   ? static_cast<uint8_t>(core::meshcore::NodeRole::Repeater)
                                   : static_cast<uint8_t>(core::meshcore::NodeRole::Chat);
       const size_t n = mc::encodeSelfInfo(
-          advRole, static_cast<uint8_t>(rc.txPowerDbm > 0 ? rc.txPowerDbm : 22), 22,
+          advRole, static_cast<uint8_t>(rc.txPowerDbm > 0 ? rc.txPowerDbm : 22),
+          static_cast<uint8_t>(radio_->maxTxPowerDbm()),
           mesh_->identity().ed25519Pub, latE6, lonE6, rc.freqKhz, rc.bwHz, rc.sf, rc.crDenom,
           bsp_->settings().nodeName, txScratch_, sizeof(txScratch_), mcMultiAcks_, mcAdvLocPolicy_,
           mcTelemetryModes_, mcManualAddContacts_);
@@ -676,7 +680,8 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
       if (len >= 2) {
         int8_t pwr = static_cast<int8_t>(data[1]);
         if (pwr < 2) pwr = 2;
-        if (pwr > 22) pwr = 22;
+        const int8_t maxPwr = radio_->maxTxPowerDbm();
+        if (pwr > maxPwr) pwr = maxPwr;
         auto cfg = radio_->config();
         cfg.txPowerDbm = pwr;
         radio_->applyConfig(cfg, true);
@@ -998,7 +1003,7 @@ void CompanionBridge::handleMeshCoreFrame(const uint8_t* data, size_t len, bool 
         bool hasPos = mcHasManualPos_;
         int32_t latE7 = mcManualLatE6_ * 10;
         int32_t lonE7 = mcManualLonE6_ * 10;
-#if !defined(LILYOS_HEADLESS)
+#if defined(LILYOS_HAS_GPS)
         if (gps_ != nullptr && gps_->snapshot().hasFix) {
           hasPos = true;
           latE7 = gps_->snapshot().latE7;
@@ -1768,7 +1773,9 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
       size_t n = mt::encodeFromRadioMyInfo(nextMtSeq(), id.meshtasticNodeId, 1, txScratch_,
                                            sizeof(txScratch_),
                                            static_cast<uint32_t>(1U + mtPeerCount), id.x25519Pub,
-#if defined(LILYOS_TARGET_HELTEC_V3)
+#if defined(LILYOS_TARGET_HELTEC_V4)
+                                           "heltec-v4"
+#elif defined(LILYOS_TARGET_HELTEC_V3)
                                            "heltec-v3"
 #else
                                            "t-deck"
@@ -1783,7 +1790,7 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
       int32_t selfLatE7 = 0;
       int32_t selfLonE7 = 0;
       int32_t selfAltM = 0;
-#if !defined(LILYOS_HEADLESS)
+#if defined(LILYOS_HAS_GPS)
       if (gps_ != nullptr && gps_->snapshot().hasFix) {
         selfPos = true;
         selfLatE7 = gps_->snapshot().latE7;
@@ -1848,13 +1855,14 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
         const auto* ch = findMeshtasticChannelBySlot(parsed.channelIdx);
         if (ch == nullptr) ch = findMeshtasticChannelBySlot(0);
         if (ch != nullptr) {
-          txErr = mesh_->sendChannelMessage(ch->id, parsed.text, parsed.packetId, parsed.wantAck);
+          txErr = mesh_->sendChannelMessage(ch->id, parsed.text, parsed.packetId, parsed.wantAck,
+                                            parsed.replyId);
         } else {
           txErr = core::Error::NotFound;
         }
       } else {
         txErr = mesh_->sendDirectMessage(parsed.toNode, parsed.text, parsed.packetId,
-                                         parsed.wantAck);
+                                         parsed.wantAck, parsed.replyId);
       }
     }
     const size_t nQ = mt::encodeFromRadioQueueStatus(

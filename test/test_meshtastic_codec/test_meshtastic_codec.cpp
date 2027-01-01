@@ -67,6 +67,15 @@ void test_meshtastic_channel_text_nodeinfo_ack_roundtrip() {
   TEST_ASSERT_EQUAL_STRING("LoRa only", dec.text);
   TEST_ASSERT_EQUAL_UINT32(0U, dec.bitfield);
 
+  // 1c. Text Message threaded reply (Data.reply_id = field 7, fixed32)
+  const size_t nReply = encodeTextPacket(0xAABBCCDD, kBroadcastAddr, 0x1234567B, ch,
+                                         "Copy that!", true, wire, sizeof(wire),
+                                         kBitfieldOkToMqtt, 0xDEADBEEFU);
+  TEST_ASSERT_TRUE(nReply > kHeaderSize);
+  TEST_ASSERT_TRUE(decodePacket(wire, nReply, 0x11223344, nullptr, nullptr, 0, &ch, 1, dec));
+  TEST_ASSERT_EQUAL_STRING("Copy that!", dec.text);
+  TEST_ASSERT_EQUAL_UINT32(0xDEADBEEFU, dec.replyId);
+
   // 2. NodeInfo roundtrip (with X25519 public key)
   uint8_t priv[32]{0x11, 0x22, 0x33}, pub[32]{};
   crypto::x25519PublicFromPrivate(pub, priv);
@@ -120,6 +129,18 @@ void test_meshtastic_2_5_pki_dm_roundtrip_and_tamper_rejection() {
   TEST_ASSERT_EQUAL(PortNum::TextMessage, dec.port);
   TEST_ASSERT_EQUAL_STRING("Private PKI DM!", dec.text);
   TEST_ASSERT_EQUAL_UINT32(kBitfieldOkToMqtt, dec.bitfield);
+  TEST_ASSERT_EQUAL_UINT32(0U, dec.replyId);
+
+  // PKI DM with native Meshtastic reply_id
+  const size_t nPkiReply =
+      encodePkiTextPacket(0x10101010, 0x20202020, 0x55667789, 0xCAFEBABE, alicePriv, bobPub,
+                          "Got it!", true, wire, sizeof(wire), kBitfieldOkToMqtt, 0x55667788U);
+  TEST_ASSERT_TRUE(nPkiReply > kHeaderSize + kPkiOverhead);
+  TEST_ASSERT_TRUE(
+      decodePacket(wire, nPkiReply, 0x20202020, bobPriv, &bobKnowsAlice, 1, nullptr, 0, dec));
+  TEST_ASSERT_TRUE(dec.pkiEncrypted);
+  TEST_ASSERT_EQUAL_STRING("Got it!", dec.text);
+  TEST_ASSERT_EQUAL_UINT32(0x55667788U, dec.replyId);
 
   // Tampering with ciphertext must fail AES-256-CCM auth tag verification
   wire[kHeaderSize + 1] ^= 0x04U;

@@ -71,8 +71,8 @@ uint16_t BoardPower::sampleHardwareMillivolts() {
   }
 
   const uint16_t dividerMv = core::trimmedMean16(rawSamples);
-#if defined(LILYOS_TARGET_HELTEC_V3)
-  // Heltec V3 uses a 390k / 100k divider: multiplier = 490 / 100 = 4.90
+#if defined(LILYOS_BOARD_HELTEC)
+  // Heltec V3 / V4 use a 390k / 100k divider: multiplier = 490 / 100 = 4.90
   return static_cast<uint16_t>((static_cast<uint32_t>(dividerMv) * 490U + 50U) / 100U);
 #else
   // T-Deck Plus uses a 100k / 100k divider: multiplier = 2.0

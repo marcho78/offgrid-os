@@ -566,6 +566,43 @@ void test_companion_peer_ranking_favorite_sync_and_utf8_safety() {
     if (chTxt[i] == 0x88U && chTxt[i + 1] == 0x01U) foundPkiOnChannel = true;
   }
   TEST_ASSERT_FALSE(foundPkiOnChannel);
+
+  // 6. Verify ToRadio Data.reply_id parsing & FromRadioTextPacket Data.reply_id encoding
+  uint8_t dBuf[40]{};
+  size_t dPos = 0;
+  pbd::pbWriteVarintField(dBuf, sizeof(dBuf), dPos, 1, 1U);  // TextMessage
+  pbd::pbWriteStringField(dBuf, sizeof(dBuf), dPos, 2, "Roger!");
+  pbd::pbWriteFixed32Field(dBuf, sizeof(dBuf), dPos, 7, 0x98765432U);  // reply_id
+  uint8_t pBuf[64]{};
+  size_t pPos = 0;
+  pbd::pbWriteFixed32Field(pBuf, sizeof(pBuf), pPos, 2, 0xFFFFFFFFU);
+  pbd::pbWriteBytesField(pBuf, sizeof(pBuf), pPos, 4, dBuf, dPos);
+  pbd::pbWriteFixed32Field(pBuf, sizeof(pBuf), pPos, 6, 0x11112222U);
+  uint8_t trBuf[80]{};
+  size_t trPos = 0;
+  pbd::pbWriteBytesField(trBuf, sizeof(trBuf), trPos, 1, pBuf, pPos);
+
+  mt::ToRadioParsed parsed{};
+  TEST_ASSERT_TRUE(mt::parseToRadio(trBuf, trPos, parsed));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(mt::ToRadioKind::TextPacket),
+                          static_cast<uint8_t>(parsed.kind));
+  TEST_ASSERT_EQUAL_STRING("Roger!", parsed.text);
+  TEST_ASSERT_EQUAL_UINT32(0x11112222U, parsed.packetId);
+  TEST_ASSERT_EQUAL_UINT32(0x98765432U, parsed.replyId);
+
+  uint8_t frReply[256]{};
+  const size_t nFrReply = mt::encodeFromRadioTextPacket(
+      22, 0x2C910E98U, 0xFFFFFFFFU, 0, 0x55AA1236U, 1798540231U, 6.0f, -75, "Roger!", frReply,
+      sizeof(frReply), false, nullptr, 0x98765432U);
+  // Data.reply_id tag = (7<<3)|5 = 0x3D followed by 0x32 0x54 0x76 0x98 (LE)
+  bool foundReplyField = false;
+  for (size_t i = 0; i + 4 < nFrReply; ++i) {
+    if (frReply[i] == 0x3DU && frReply[i + 1] == 0x32U && frReply[i + 2] == 0x54U &&
+        frReply[i + 3] == 0x76U && frReply[i + 4] == 0x98U) {
+      foundReplyField = true;
+    }
+  }
+  TEST_ASSERT_TRUE(foundReplyField);
 }
 
 int main() {

@@ -567,13 +567,25 @@ bool WebConsoleServer::isAuthenticated() {
   return false;
 }
 
+void WebConsoleServer::noteClientActivity() {
+  lastClientActivityMs_ = millis();
+  if (lastClientActivityMs_ == 0U) {
+    lastClientActivityMs_ = 1U;
+  }
+  if (wifi_ != nullptr && wifi_->isPowerSaveActive()) {
+    wifi_->setPowerSave(false);
+  }
+}
+
 bool WebConsoleServer::requireAuth() {
+  noteClientActivity();
   if (isAuthenticated()) return true;
   sendErrJson(401, "UNAUTHORIZED", "PIN required");
   return false;
 }
 
 void WebConsoleServer::sendJson(int code, const char* body) {
+  noteClientActivity();
   server_.sendHeader("Cache-Control", "no-store");
   server_.send(code, "application/json", body);
 }
@@ -742,12 +754,17 @@ void WebConsoleServer::handleStatus() {
   j.appendQuoted(core::kBoardId);
   j.append(",\"boardName\":");
   j.appendQuoted(core::kBoardName);
+#if defined(LILYOS_HAS_GPS)
+  const bool runtimeHasGps = core::kHasGps || (gps_ != nullptr && gps_->isDetected());
+#else
+  const bool runtimeHasGps = core::kHasGps;
+#endif
   j.appendf(",\"capabilities\":{\"touchUi\":%s,\"mirror\":%s,\"audio\":%s,\"gps\":%s,"
-            "\"sdCard\":%s,\"keyboard\":%s,\"lua\":%s}",
+            "\"sdCard\":%s,\"keyboard\":%s,\"lua\":%s,\"maxTxPowerDbm\":%d}",
             core::kHasTouchUi ? "true" : "false", core::kHasMirror ? "true" : "false",
-            core::kHasAudio ? "true" : "false", core::kHasGps ? "true" : "false",
+            core::kHasAudio ? "true" : "false", runtimeHasGps ? "true" : "false",
             core::kHasSdCard ? "true" : "false", core::kHasKeyboard ? "true" : "false",
-            core::kHasLua ? "true" : "false");
+            core::kHasLua ? "true" : "false", static_cast<int>(radio_->maxTxPowerDbm()));
   j.append(",\"otaSlot\":");
   j.appendQuoted(runPart ? runPart->label : "app0");
   j.appendf(",\"otaPending\":%s,\"nodeName\":",
@@ -780,14 +797,17 @@ void WebConsoleServer::handleStatus() {
   j.appendf(",\"preset\":%u,\"presetName\":", static_cast<unsigned>(rc.preset));
   j.appendQuoted(core::presetInfo(rc.preset).shortName);
   j.appendf(",\"freqKhz\":%lu,\"bwHz\":%lu,\"sf\":%u,\"crDenom\":%u,\"txPowerDbm\":%d,"
-            "\"preambleLen\":%u,\"syncWord\":%u,\"channelSlot\":%u,"
+            "\"maxTxPowerDbm\":%d,\"femType\":",
+            static_cast<unsigned long>(rc.freqKhz), static_cast<unsigned long>(rc.bwHz),
+            static_cast<unsigned>(rc.sf), static_cast<unsigned>(rc.crDenom),
+            static_cast<int>(rc.txPowerDbm), static_cast<int>(radio_->maxTxPowerDbm()));
+  j.appendQuoted(radio_->femName());
+  j.appendf(",\"preambleLen\":%u,\"syncWord\":%u,\"channelSlot\":%u,"
             "\"crcEnabled\":%s,\"invertIq\":%s,\"boostedRxGain\":%s,\"powerSaveRx\":%s,"
             "\"okToMqtt\":%s,\"rxPatchApplied\":%s,\"reg08B5\":%u,\"agcResetCount\":%lu,"
             "\"rxCount\":%lu,\"txCount\":%lu,\"crcErrCount\":%lu,"
             "\"instantRssiDbm\":%.1f,\"lastRssiDbm\":%.1f,\"lastSnrDb\":%.1f,\"rssiHistory\":[",
-            static_cast<unsigned long>(rc.freqKhz), static_cast<unsigned long>(rc.bwHz),
-            static_cast<unsigned>(rc.sf), static_cast<unsigned>(rc.crDenom),
-            static_cast<int>(rc.txPowerDbm), static_cast<unsigned>(rc.preambleLen),
+            static_cast<unsigned>(rc.preambleLen),
             static_cast<unsigned>(rc.syncWord), static_cast<unsigned>(rc.channelSlot),
             rc.crcEnabled ? "true" : "false", rc.invertIq ? "true" : "false",
             rc.boostedRxGain ? "true" : "false", rc.powerSaveRx ? "true" : "false",
@@ -830,7 +850,7 @@ void WebConsoleServer::handleStatus() {
             static_cast<unsigned>(mesh_->activeProtocol()));
 
   j.append("\"gps\":{");
-#if !defined(LILYOS_HEADLESS)
+#if defined(LILYOS_HAS_GPS)
   if (gps_ != nullptr) {
     const auto& gc = gps_->config();
     const auto& gs = gps_->snapshot();
@@ -890,10 +910,11 @@ void WebConsoleServer::handleStatus() {
   j.appendQuoted(wifi_->connectedSsid());
   j.append(",\"ip\":");
   j.appendQuoted(wifi_->ipAddress());
-  j.appendf(",\"rssi\":%d,\"autoConnect\":%s,\"ntpSynced\":%s,\"powerSave\":%s,\"status\":",
+  j.appendf(",\"rssi\":%d,\"autoConnect\":%s,\"ntpSynced\":%s,\"powerSave\":%s,\"powerSavePref\":%s,\"status\":",
             static_cast<int>(wifi_->rssiDbm()), wifi_->config().autoConnect ? "true" : "false",
             wifi_->ntpSynced() ? "true" : "false",
-            wifi_->isPowerSaveActive() ? "true" : "false");
+            wifi_->isPowerSaveActive() ? "true" : "false",
+            wifi_->powerSavePref() ? "true" : "false");
   j.appendQuoted(wifi_->statusText());
   j.appendf(",\"softApActive\":%s,\"softApSsid\":", wifi_->isSoftApActive() ? "true" : "false");
   j.appendQuoted(wifi_->softApSsid());
@@ -1205,7 +1226,7 @@ void WebConsoleServer::handleRadioConfig() {
   if (core::web::jsonGetInt(s, n, "crDenom", iv) && iv >= 5 && iv <= 8) {
     cfg.crDenom = static_cast<uint8_t>(iv);
   }
-  if (core::web::jsonGetInt(s, n, "txPowerDbm", iv) && iv >= -9 && iv <= 22) {
+  if (core::web::jsonGetInt(s, n, "txPowerDbm", iv) && iv >= -9 && iv <= radio_->maxTxPowerDbm()) {
     cfg.txPowerDbm = static_cast<int8_t>(iv);
   }
   if (core::web::jsonGetInt(s, n, "preambleLen", iv) && iv >= 4 && iv <= 64) {
@@ -1496,7 +1517,7 @@ void WebConsoleServer::handleAudioSettings() {
 void WebConsoleServer::handleGpsSettings() {
   ++reqCount_;
   if (!requireAuth()) return;
-#if defined(LILYOS_HEADLESS)
+#if !defined(LILYOS_HAS_GPS)
   sendErrJson(404, "FEATURE_UNAVAILABLE", "GPS hardware not present on this board");
   return;
 #else
@@ -1975,6 +1996,11 @@ void WebConsoleServer::handleWifiAction() {
     bool ac = true;
     if (core::web::jsonGetBool(s, n, "autoConnect", ac)) {
       wifi_->setAutoConnect(ac);
+    }
+  } else if (std::strcmp(act, "powerSave") == 0) {
+    bool ps = false;
+    if (core::web::jsonGetBool(s, n, "enabled", ps)) {
+      wifi_->setPowerSavePref(ps);
     }
   } else if (std::strcmp(act, "ntpSync") == 0) {
     wifi_->syncNtpNow();
@@ -2501,10 +2527,11 @@ void WebConsoleServer::handleMeshState() {
   for (size_t i = 0; i < mCount; ++i) {
     const auto* m = mesh_->messageAt(i);
     if (m == nullptr) continue;
-    j.appendf("%s{\"seqId\":%lu,\"protocol\":%u,\"isChannel\":%s,\"channelId\":%u,"
+    j.appendf("%s{\"seqId\":%lu,\"packetId\":%lu,\"protocol\":%u,\"isChannel\":%s,\"channelId\":%u,"
               "\"viaMqtt\":%s,\"peerNodeId\":%lu,\"outgoing\":%s,\"delivered\":%s,\"failed\":%s,"
               "\"pki\":%s,\"ts\":%lu,\"rssi\":%.1f,\"snr\":%.1f,\"hops\":%u,\"sender\":",
               (i > 0) ? "," : "", static_cast<unsigned long>(m->seqId),
+              static_cast<unsigned long>(m->packetId),
               static_cast<unsigned>(m->protocol), m->isChannel ? "true" : "false",
               static_cast<unsigned>(m->channelId), m->viaMqtt ? "true" : "false",
               static_cast<unsigned long>(m->peerNodeId), m->outgoing ? "true" : "false",
@@ -2516,6 +2543,9 @@ void WebConsoleServer::handleMeshState() {
     j.append(",\"text\":");
     j.appendQuoted(m->text);
     const auto* rt = mesh_->messageRouteAt(i);
+    if (rt != nullptr && rt->replyToPacketId != 0U) {
+      j.appendf(",\"replyId\":%lu", static_cast<unsigned long>(rt->replyToPacketId));
+    }
     if (rt != nullptr && rt->hopHashCount > 0U) {
       j.append(",\"hopPath\":[");
       for (uint8_t hi = 0; hi < rt->hopHashCount; ++hi) {
@@ -2544,6 +2574,13 @@ void WebConsoleServer::handleMeshSend() {
     return;
   }
 
+  int64_t replyIdVal = 0;
+  uint32_t replyId = 0;
+  if (core::web::jsonGetInt(s, n, "replyId", replyIdVal) && replyIdVal > 0 &&
+      replyIdVal <= 0xFFFFFFFFLL) {
+    replyId = static_cast<uint32_t>(replyIdVal);
+  }
+
   core::Error err = core::Error::InvalidArg;
   if (isChannel) {
     int64_t chId = 0;
@@ -2551,14 +2588,14 @@ void WebConsoleServer::handleMeshSend() {
       sendErrJson(422, "VALIDATION_ERROR", "Missing channelId");
       return;
     }
-    err = mesh_->sendChannelMessage(static_cast<uint8_t>(chId), text);
+    err = mesh_->sendChannelMessage(static_cast<uint8_t>(chId), text, 0U, false, replyId);
   } else {
     int64_t peerId = 0;
     if (!core::web::jsonGetInt(s, n, "peerNodeId", peerId) || peerId <= 0) {
       sendErrJson(422, "VALIDATION_ERROR", "Missing peerNodeId");
       return;
     }
-    err = mesh_->sendDirectMessage(static_cast<uint32_t>(peerId), text);
+    err = mesh_->sendDirectMessage(static_cast<uint32_t>(peerId), text, 0U, true, replyId);
   }
 
   if (err == core::Error::Ok) {
@@ -3175,7 +3212,7 @@ void WebConsoleServer::handleMapMeta() {
               st.hasCenter ? "true" : "false", st.centerLat, st.centerLon);
   }
 
-#if !defined(LILYOS_HEADLESS)
+#if defined(LILYOS_HAS_GPS)
   if (gps_ != nullptr) {
     const auto& gc = gps_->config();
     const auto& gs = gps_->snapshot();
@@ -3359,7 +3396,7 @@ void WebConsoleServer::handleMapTile() {
 void WebConsoleServer::handleMapBroadcast() {
   ++reqCount_;
   if (!requireAuth()) return;
-#if defined(LILYOS_HEADLESS)
+#if !defined(LILYOS_HAS_GPS)
   sendErrJson(404, "FEATURE_UNAVAILABLE", "GPS hardware not present on this board");
   return;
 #else
@@ -3507,7 +3544,7 @@ bool parseRadioProfileJson(const char* s,
   if (core::web::jsonGetInt(s, n, "crDenom", iv) && iv >= 5 && iv <= 8) {
     out.crDenom = static_cast<uint8_t>(iv);
   }
-  if (core::web::jsonGetInt(s, n, "txPowerDbm", iv) && iv >= -9 && iv <= 22) {
+  if (core::web::jsonGetInt(s, n, "txPowerDbm", iv) && iv >= -9 && iv <= core::kMaxTxPowerDbm) {
     out.txPowerDbm = static_cast<int8_t>(iv);
   }
   if (core::web::jsonGetInt(s, n, "preambleLen", iv) && iv >= 4 && iv <= 64) {
@@ -4021,6 +4058,7 @@ void WebConsoleServer::handleFsWrite() {
 void WebConsoleServer::handleFsUploadData() {
   HTTPUpload& up = server_.upload();
   if (up.status == UPLOAD_FILE_START) {
+    server_.client().setTimeout(15000);
     if (wifi_ != nullptr) wifi_->setPowerSave(false);
     uploadOk_ = false;
     uploadBytes_ = 0;
@@ -4115,8 +4153,11 @@ void WebConsoleServer::handleFsUploadData() {
         }
       }
     }
-  } else if (up.status == UPLOAD_FILE_END) {
-    if (uploadOk_ && std::strncmp(uploadPath_, "/apps/", 6) == 0 && hooks_.onLuaRescan != nullptr) {
+    vTaskDelay(1);
+  } else if (up.status == UPLOAD_FILE_END || up.status == UPLOAD_FILE_ABORTED) {
+    server_.client().setTimeout(HTTP_MAX_SEND_WAIT);
+    if (up.status == UPLOAD_FILE_END && uploadOk_ &&
+        std::strncmp(uploadPath_, "/apps/", 6) == 0 && hooks_.onLuaRescan != nullptr) {
       hooks_.onLuaRescan(hooks_.ctx);
     }
   }
@@ -4242,7 +4283,7 @@ void WebConsoleServer::handleBackupExport() {
   j.append(",\"radioRaw\":");
   writeRadioProfileJson(j, rcRaw);
 
-#if !defined(LILYOS_HEADLESS)
+#if defined(LILYOS_HAS_GPS)
   if (gps_ != nullptr) {
     const auto& gc = gps_->config();
     j.appendf(",\"gps\":{\"enabled\":%s,\"constellationMask\":%u,\"powerMode\":%u,"
@@ -4375,7 +4416,7 @@ void WebConsoleServer::handleBackupRestore() {
   if (core::web::jsonGetBool(s, n, "radioEnabled", bv)) radio_->setEnabled(bv);
   mesh_->syncDefaultMeshtasticChannel();
 
-#if !defined(LILYOS_HEADLESS)
+#if defined(LILYOS_HAS_GPS)
   // 3. GPS Config
   if (gps_ != nullptr && core::web::jsonGetObject(s, n, "gps", sub, subLen)) {
     auto gc = gps_->config();
@@ -4399,7 +4440,9 @@ void WebConsoleServer::handleBackupRestore() {
     gps_->applyConfig(gc, true);
     ++restoredSections;
   }
+#endif
 
+#if !defined(LILYOS_HEADLESS)
   // 4. Audio Config
   if (audio_ != nullptr && core::web::jsonGetObject(s, n, "audio", sub, subLen)) {
     auto ac = audio_->config();
@@ -4606,7 +4649,12 @@ void WebConsoleServer::handleOtaStatus() {
   j.append(",\"buildDate\":");
   j.appendQuoted(otherBootable && hasOtherMeta ? otherMeta.buildDate : "");
   j.append(",\"state\":");
-  j.appendQuoted(otherBootable ? otaStateLabel(otherState) : "EMPTY");
+  const char* otherStateStr =
+      otherBootable ? otaStateLabel(otherState)
+                    : ((otherState == ESP_OTA_IMG_ABORTED || otherState == ESP_OTA_IMG_INVALID)
+                           ? otaStateLabel(otherState)
+                           : "EMPTY");
+  j.appendQuoted(otherStateStr);
   j.append(",\"elfSha\":");
   j.appendQuoted(otherElfHex);
   j.append(",\"sha256\":");
@@ -4658,14 +4706,46 @@ void WebConsoleServer::handleOtaStatus() {
   sendJson(200, jsonBuf_);
 }
 
+void WebConsoleServer::releaseOtaStageBuf() {
+  if (otaStageBuf_ != nullptr) {
+    free(otaStageBuf_);
+    otaStageBuf_ = nullptr;
+  }
+  otaStageCap_ = 0;
+  otaStageLen_ = 0;
+}
+
+bool WebConsoleServer::flushOtaStageBuf() {
+  if (otaStageLen_ == 0) return true;
+  const esp_err_t werr = esp_ota_write(otaHandle_, otaStageBuf_, otaStageLen_);
+  if (werr != ESP_OK) {
+    abortAndWipeOtaSlot(otaHandle_, otaTarget_);
+    otaBegun_ = false;
+    releaseOtaStageBuf();
+    otaOk_ = false;
+    snprintf(otaErr_, sizeof(otaErr_), "Flash write failed (0x%x)",
+             static_cast<unsigned>(werr));
+    return false;
+  }
+  otaSha_.update(otaStageBuf_, otaStageLen_);
+  otaBytes_ += otaStageLen_;
+  otaStageLen_ = 0;
+  // Yield a full RTOS tick after every 4 KB flash write so Core 0 (Wi-Fi/LwIP/IDLE0)
+  // never starves the 5-second Task Watchdog during multi-megabyte uploads.
+  vTaskDelay(1);
+  return true;
+}
+
 void WebConsoleServer::handleOtaUploadData() {
   HTTPUpload& up = server_.upload();
   if (up.status == UPLOAD_FILE_START) {
+    server_.client().setTimeout(15000);
     if (wifi_ != nullptr) wifi_->setPowerSave(false);
     if (otaBegun_) {
       abortAndWipeOtaSlot(otaHandle_, otaTarget_);
       otaBegun_ = false;
     }
+    releaseOtaStageBuf();
     otaOk_ = false;
     otaFinished_ = false;
     otaHandle_ = 0;
@@ -4685,14 +4765,24 @@ void WebConsoleServer::handleOtaUploadData() {
     {
       String fnLow = up.filename;
       fnLow.toLowerCase();
-#if defined(LILYOS_TARGET_HELTEC_V3)
-      if (fnLow.indexOf("tdeck") >= 0 || fnLow.indexOf("t-deck") >= 0) {
-        snprintf(otaErr_, sizeof(otaErr_), "Wrong board: T-Deck image cannot be flashed to Heltec V3");
+#if defined(LILYOS_TARGET_HELTEC_V4)
+      if (fnLow.indexOf("tdeck") >= 0 || fnLow.indexOf("t-deck") >= 0 ||
+          fnLow.indexOf("heltec-v3") >= 0 || fnLow.indexOf("heltec_v3") >= 0) {
+        snprintf(otaErr_, sizeof(otaErr_),
+                 "Wrong board: image cannot be flashed to Heltec V4");
+        return;
+      }
+#elif defined(LILYOS_TARGET_HELTEC_V3)
+      if (fnLow.indexOf("tdeck") >= 0 || fnLow.indexOf("t-deck") >= 0 ||
+          fnLow.indexOf("heltec-v4") >= 0 || fnLow.indexOf("heltec_v4") >= 0) {
+        snprintf(otaErr_, sizeof(otaErr_),
+                 "Wrong board: image cannot be flashed to Heltec V3");
         return;
       }
 #else
       if (fnLow.indexOf("heltec") >= 0) {
-        snprintf(otaErr_, sizeof(otaErr_), "Wrong board: Heltec image cannot be flashed to T-Deck Plus");
+        snprintf(otaErr_, sizeof(otaErr_),
+                 "Wrong board: Heltec image cannot be flashed to T-Deck Plus");
         return;
       }
 #endif
@@ -4714,20 +4804,29 @@ void WebConsoleServer::handleOtaUploadData() {
       return;
     }
     releaseMirrorResources();
+    // Stage writes in a 4 KB internal DRAM buffer so esp_ota_write() executes
+    // sector-aligned chunks (~3x fewer Core-0 IPC cache freezes, zero PSRAM bounce).
+    constexpr size_t kOtaStageBytes = 4096U;
+    otaStageBuf_ = static_cast<uint8_t*>(
+        heap_caps_malloc(kOtaStageBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    otaStageCap_ = (otaStageBuf_ != nullptr) ? kOtaStageBytes : 0U;
+    otaStageLen_ = 0U;
     otaOk_ = true;
-    Serial.printf("[OTA] Upload start (%s) -> target=%s (max %lu KB)\n",
+    Serial.printf("[OTA] Upload start (%s) -> target=%s (max %lu KB, stage=%u B)\n",
                   up.filename.c_str(), otaTarget_->label,
-                  static_cast<unsigned long>(otaTarget_->size / 1024U));
+                  static_cast<unsigned long>(otaTarget_->size / 1024U),
+                  static_cast<unsigned>(otaStageCap_));
     return;
   }
 
   if (up.status == UPLOAD_FILE_WRITE && otaOk_) {
     if (up.currentSize == 0) return;
-    if (otaTarget_ == nullptr || (otaBytes_ + up.currentSize) > otaTarget_->size) {
+    if (otaTarget_ == nullptr || (otaBytes_ + otaStageLen_ + up.currentSize) > otaTarget_->size) {
       if (otaBegun_) {
         abortAndWipeOtaSlot(otaHandle_, otaTarget_);
         otaBegun_ = false;
       }
+      releaseOtaStageBuf();
       otaOk_ = false;
       snprintf(otaErr_, sizeof(otaErr_), "Firmware image exceeds partition capacity");
       return;
@@ -4750,6 +4849,7 @@ void WebConsoleServer::handleOtaUploadData() {
 
       const auto probe = core::web::probeEsp32S3FirmwareHeader(otaHdrBuf_, otaHdrLen_);
       if (!probe.valid) {
+        releaseOtaStageBuf();
         otaOk_ = false;
         snprintf(otaErr_, sizeof(otaErr_), "%.95s", probe.error);
         Serial.printf("[OTA] Header rejected: %s\n", otaErr_);
@@ -4758,6 +4858,7 @@ void WebConsoleServer::handleOtaUploadData() {
 
       const esp_err_t berr = esp_ota_begin(otaTarget_, OTA_WITH_SEQUENTIAL_WRITES, &otaHandle_);
       if (berr != ESP_OK) {
+        releaseOtaStageBuf();
         otaOk_ = false;
         snprintf(otaErr_, sizeof(otaErr_), "esp_ota_begin failed (0x%x)",
                  static_cast<unsigned>(berr));
@@ -4765,20 +4866,40 @@ void WebConsoleServer::handleOtaUploadData() {
       }
       otaBegun_ = true;
 
-      const esp_err_t werr0 = esp_ota_write(otaHandle_, otaHdrBuf_, otaHdrLen_);
-      if (werr0 != ESP_OK) {
-        abortAndWipeOtaSlot(otaHandle_, otaTarget_);
-        otaBegun_ = false;
-        otaOk_ = false;
-        snprintf(otaErr_, sizeof(otaErr_), "Flash write failed (0x%x)",
-                 static_cast<unsigned>(werr0));
-        return;
+      if (otaStageBuf_ != nullptr && otaStageCap_ >= otaHdrLen_) {
+        std::memcpy(otaStageBuf_, otaHdrBuf_, otaHdrLen_);
+        otaStageLen_ = otaHdrLen_;
+      } else {
+        uint8_t hdrDram[core::web::kOtaHeaderProbeBytes];
+        std::memcpy(hdrDram, otaHdrBuf_, otaHdrLen_);
+        const esp_err_t werr0 = esp_ota_write(otaHandle_, hdrDram, otaHdrLen_);
+        if (werr0 != ESP_OK) {
+          abortAndWipeOtaSlot(otaHandle_, otaTarget_);
+          otaBegun_ = false;
+          otaOk_ = false;
+          snprintf(otaErr_, sizeof(otaErr_), "Flash write failed (0x%x)",
+                   static_cast<unsigned>(werr0));
+          return;
+        }
+        otaSha_.update(hdrDram, otaHdrLen_);
+        otaBytes_ += otaHdrLen_;
+        vTaskDelay(1);
       }
-      otaSha_.update(otaHdrBuf_, otaHdrLen_);
-      otaBytes_ += otaHdrLen_;
     }
 
-    if (rem > 0) {
+    if (otaStageBuf_ != nullptr && otaStageCap_ > 0) {
+      while (rem > 0) {
+        const size_t space = otaStageCap_ - otaStageLen_;
+        const size_t take = (rem < space) ? rem : space;
+        std::memcpy(otaStageBuf_ + otaStageLen_, ptr, take);
+        otaStageLen_ += take;
+        ptr += take;
+        rem -= take;
+        if (otaStageLen_ == otaStageCap_) {
+          if (!flushOtaStageBuf()) return;
+        }
+      }
+    } else if (rem > 0) {
       const esp_err_t werr = esp_ota_write(otaHandle_, ptr, rem);
       if (werr != ESP_OK) {
         abortAndWipeOtaSlot(otaHandle_, otaTarget_);
@@ -4790,16 +4911,18 @@ void WebConsoleServer::handleOtaUploadData() {
       }
       otaSha_.update(ptr, rem);
       otaBytes_ += rem;
+      vTaskDelay(1);
     }
-    yield();
     return;
   }
 
   if (up.status == UPLOAD_FILE_ABORTED) {
+    server_.client().setTimeout(HTTP_MAX_SEND_WAIT);
     if (otaBegun_) {
       abortAndWipeOtaSlot(otaHandle_, otaTarget_);
       otaBegun_ = false;
     }
+    releaseOtaStageBuf();
     otaOk_ = false;
     snprintf(otaErr_, sizeof(otaErr_), "Upload aborted");
     Serial.println("[OTA] Upload aborted by client");
@@ -4807,13 +4930,20 @@ void WebConsoleServer::handleOtaUploadData() {
   }
 
   if (up.status == UPLOAD_FILE_END) {
+    server_.client().setTimeout(HTTP_MAX_SEND_WAIT);
     if (!otaOk_) {
       if (otaBegun_) {
         abortAndWipeOtaSlot(otaHandle_, otaTarget_);
         otaBegun_ = false;
       }
+      releaseOtaStageBuf();
       return;
     }
+    if (otaBegun_ && otaStageLen_ > 0) {
+      if (!flushOtaStageBuf()) return;
+    }
+    releaseOtaStageBuf();
+
     if (!otaBegun_ || otaBytes_ < core::web::kOtaMinImageBytes) {
       if (otaBegun_) {
         abortAndWipeOtaSlot(otaHandle_, otaTarget_);
@@ -4839,8 +4969,10 @@ void WebConsoleServer::handleOtaUploadData() {
       return;
     }
 
+    vTaskDelay(1);
     const esp_err_t eerr = esp_ota_end(otaHandle_);
     otaBegun_ = false;
+    vTaskDelay(1);
     if (eerr != ESP_OK) {
       if (otaTarget_ != nullptr) {
         esp_partition_erase_range(otaTarget_, 0, 4096U);
@@ -4870,7 +5002,7 @@ void WebConsoleServer::handleOtaUploadData() {
     }
     otaFinished_ = true;
     pendingReboot_ = true;
-    rebootAtMs_ = millis() + 900U;
+    rebootAtMs_ = millis() + 1200U;
     Serial.printf("[OTA] Flash OK! slot=%s bytes=%lu sha256=%.16s... rebooting\n",
                   otaTarget_->label, static_cast<unsigned long>(otaBytes_), otaShaHex_);
   }
@@ -4992,7 +5124,7 @@ void WebConsoleServer::handleOtaFromSd() {
         }
         sha.update(otaSdBuf_, nRead);
         written += nRead;
-        yield();
+        vTaskDelay(1);
       }
       f.close();
     }

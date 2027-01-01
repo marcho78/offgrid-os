@@ -781,6 +781,7 @@ struct ToRadioParsed {
   uint32_t toNode = core::meshtastic::kBroadcastAddr;
   uint8_t channelIdx = 0;
   uint32_t packetId = 0;
+  uint32_t replyId = 0;
   bool wantAck = false;
   bool wantResponse = false;
   uint32_t portNum = 0;
@@ -961,6 +962,9 @@ inline bool parseToRadio(const uint8_t* buf, size_t len, ToRadioParsed& out) {
               uint64_t wr = 0;
               if (!core::meshtastic::detail::pbReadVarint(dBuf, dataLen, dPos, wr)) break;
               out.wantResponse = (wr != 0);
+            } else if (df == 7U && dwt == 5U && dPos + 4 <= dataLen) {
+              out.replyId = detail::readLe32(dBuf + dPos);
+              dPos += 4;
             } else {
               if (!core::meshtastic::detail::pbSkipField(dBuf, dataLen, dPos, dwt)) break;
             }
@@ -1949,16 +1953,20 @@ inline size_t encodeFromRadioTextPacket(uint32_t seqId,
                                         uint8_t* out,
                                         size_t cap,
                                         bool pkiEncrypted = false,
-                                        const uint8_t* publicKey32 = nullptr) {
+                                        const uint8_t* publicKey32 = nullptr,
+                                        uint32_t replyId = 0) {
   char safeText[184]{};
   core::sanitizeUtf8Copy(text ? text : "", safeText, sizeof(safeText));
 
-  uint8_t dataBuf[200]{};
+  uint8_t dataBuf[208]{};
   size_t dpos = 0;
   core::meshtastic::detail::pbWriteVarintField(
       dataBuf, sizeof(dataBuf), dpos, 1,
       static_cast<uint64_t>(core::meshtastic::PortNum::TextMessage));
   core::meshtastic::detail::pbWriteStringField(dataBuf, sizeof(dataBuf), dpos, 2, safeText);
+  if (replyId != 0U) {
+    core::meshtastic::detail::pbWriteFixed32Field(dataBuf, sizeof(dataBuf), dpos, 7, replyId);
+  }
 
   uint8_t pktBuf[296]{};
   size_t ppos = 0;

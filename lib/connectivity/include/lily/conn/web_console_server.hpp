@@ -6,17 +6,20 @@
 #include <esp_ota_ops.h>
 #if !defined(LILYOS_HEADLESS)
 #include "lily/audio/audio_service.hpp"
-#include "lily/gps/gps_service.hpp"
 #include "lily/ui/lvgl_bridge.hpp"
 #else
 namespace lily::audio {
 class AudioService;
 }
-namespace lily::gps {
-class GpsService;
-}
 namespace lily::ui {
 class LvglBridge;
+}
+#endif
+#if defined(LILYOS_HAS_GPS)
+#include "lily/gps/gps_service.hpp"
+#else
+namespace lily::gps {
+class GpsService;
 }
 #endif
 #include "lily/bsp/bsp.hpp"
@@ -98,6 +101,9 @@ class WebConsoleServer {
   bool isRunning() const { return running_; }
   bool isMdnsActive() const { return mdnsActive_; }
   bool isOtaActive() const { return otaBegun_; }
+  bool hasRecentClient(uint32_t nowMs, uint32_t windowMs = 120000U) const {
+    return lastClientActivityMs_ != 0U && (nowMs - lastClientActivityMs_) < windowMs;
+  }
   void formatUrl(char* out, size_t outCap) const;
   void formatMdnsUrl(char* out, size_t outCap) const;
   void syncThemeFromNvs();
@@ -118,6 +124,7 @@ class WebConsoleServer {
 
   bool isAuthenticated();
   bool requireAuth();
+  void noteClientActivity();
   void sendJson(int code, const char* body);
   void sendOkJson();
   void sendErrJson(int code, const char* errCode, const char* msg);
@@ -198,6 +205,8 @@ class WebConsoleServer {
   void handleAgentLogDownload();
   void handleAgentClearLog();
   void releaseMirrorResources();
+  bool flushOtaStageBuf();
+  void releaseOtaStageBuf();
 
   struct MapStyleEntry {
     char id[24]{};
@@ -235,6 +244,7 @@ class WebConsoleServer {
   char sessionToken_[core::web::kSessionTokenLen + 1]{};
   uint32_t reqCount_ = 0;
   uint32_t revision_ = 1;
+  uint32_t lastClientActivityMs_ = 0;
   uint32_t lastMdnsAnnounceMs_ = 0;
   bsp::StorageStats cachedStorage_{};
   uint32_t lastStorageStatMs_ = 0;
@@ -290,6 +300,9 @@ class WebConsoleServer {
   char otaExpectedSha_[65]{};
   char otaErr_[96]{};
   uint8_t otaSdBuf_[kOtaSdBufCap]{};
+  uint8_t* otaStageBuf_ = nullptr;
+  size_t otaStageCap_ = 0;
+  size_t otaStageLen_ = 0;
 
   // Large JSON serialization, secure note & Agent Mode scratch buffers
   char secTextBuf_[kSecTextBufCap]{};

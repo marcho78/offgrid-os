@@ -780,6 +780,18 @@ const MessageRoute* MeshService::messageRouteBySeq(uint32_t seqId) const {
   return nullptr;
 }
 
+const MessageRoute* MeshService::messageRouteByPacketId(uint32_t packetId) const {
+  if (packetId == 0U) return nullptr;
+  const size_t start = (msgHead_ + kMaxMessages - msgCount_) % kMaxMessages;
+  for (size_t i = msgCount_; i > 0; --i) {
+    const size_t idx = (start + i - 1U) % kMaxMessages;
+    if (messages_[idx].packetId == packetId) {
+      return &msgRoutes_[idx];
+    }
+  }
+  return nullptr;
+}
+
 uint16_t MeshService::totalUnreadCount() const {
   uint16_t sum = 0;
   for (size_t i = 0; i < channelCount_; ++i) sum += channels_[i].unread;
@@ -1797,23 +1809,6 @@ void MeshService::handleMeshCoreRx(const radio::RadioPacket& pkt) {
     if (isDuplicate(fnv1a32(mcDecScratch_.senderName), mcDecScratch_.timestampSec)) {
       return;
     }
-    core::MeshMessage msg{};
-    msg.protocol = core::MeshProtocol::MeshCore;
-    msg.isChannel = true;
-    msg.channelId = mcDecScratch_.matchedChannelId;
-    msg.packetId = mcDecScratch_.timestampSec;
-    const uint32_t nowSec = currentEpochSec();
-    msg.timestampSec = (nowSec >= 1700000000U)
-                           ? nowSec
-                           : (mcDecScratch_.timestampSec >= 1700000000U
-                                  ? mcDecScratch_.timestampSec
-                                  : nowSec);
-    msg.rssiDbm = pkt.rssiDbm;
-    msg.snrDb = pkt.snrDb;
-    msg.hops = fv.hopCount;
-    msg.outgoing = false;
-    copyStr(msg.senderName, mcDecScratch_.senderName);
-    copyStr(msg.text, mcDecScratch_.text);
     MessageRoute mcRoute{};
     if (fv.path != nullptr && fv.hopCount > 0U && fv.pathHashSize > 0U) {
       const size_t cnt = (fv.hopCount < 8U) ? fv.hopCount : 8U;
@@ -1823,6 +1818,62 @@ void MeshService::handleMeshCoreRx(const radio::RadioPacket& pkt) {
         mcRoute.hopHashes[mcRoute.hopHashCount++] = fv.path[off];
       }
     }
+
+    // Detect a MeshCore repeater echoing our own recent outgoing channel broadcast
+    // back over RF: upgrade the original outgoing message to delivered=true with
+    // repeater hop/route metadata instead of appending a duplicate incoming bubble.
+    const uint32_t nowSec = currentEpochSec();
+    const uint32_t rxTs = (nowSec >= 1700000000U)
+                              ? nowSec
+                              : (mcDecScratch_.timestampSec >= 1700000000U
+                                     ? mcDecScratch_.timestampSec
+                                     : nowSec);
+    const size_t start = (msgHead_ + kMaxMessages - msgCount_) % kMaxMessages;
+    for (size_t rev = 0; rev < msgCount_; ++rev) {
+      const size_t idx = (start + msgCount_ - 1U - rev) % kMaxMessages;
+      auto& existing = messages_[idx];
+      if (!existing.outgoing || !existing.isChannel ||
+          existing.protocol != core::MeshProtocol::MeshCore ||
+          existing.channelId != mcDecScratch_.matchedChannelId) {
+        continue;
+      }
+      const bool pktMatch =
+          (existing.packetId != 0U && existing.packetId == mcDecScratch_.timestampSec);
+      const uint32_t dt = (rxTs >= existing.timestampSec)
+                              ? (rxTs - existing.timestampSec)
+                              : (existing.timestampSec - rxTs);
+      const bool sameSenderAndText =
+          (std::strcmp(existing.senderName, mcDecScratch_.senderName) == 0) &&
+          (std::strcmp(existing.text, mcDecScratch_.text) == 0);
+      if (sameSenderAndText && (pktMatch || dt <= 180U)) {
+        existing.delivered = true;
+        if (fv.hopCount > 0U && (existing.hops == 0U || fv.hopCount < existing.hops)) {
+          existing.hops = fv.hopCount;
+          existing.rssiDbm = pkt.rssiDbm;
+          existing.snrDb = pkt.snrDb;
+          msgRoutes_[idx] = mcRoute;
+        }
+        dirtyMessages_ = true;
+        ++revision_;
+        Serial.printf("[MC GRP ECHO] Repeater confirmed seq=%lu hops=%u rssi=%.0f\n",
+                      static_cast<unsigned long>(existing.seqId),
+                      static_cast<unsigned>(fv.hopCount), static_cast<double>(pkt.rssiDbm));
+        return;
+      }
+    }
+
+    core::MeshMessage msg{};
+    msg.protocol = core::MeshProtocol::MeshCore;
+    msg.isChannel = true;
+    msg.channelId = mcDecScratch_.matchedChannelId;
+    msg.packetId = mcDecScratch_.timestampSec;
+    msg.timestampSec = rxTs;
+    msg.rssiDbm = pkt.rssiDbm;
+    msg.snrDb = pkt.snrDb;
+    msg.hops = fv.hopCount;
+    msg.outgoing = false;
+    copyStr(msg.senderName, mcDecScratch_.senderName);
+    copyStr(msg.text, mcDecScratch_.text);
     appendMessage(msg, &mcRoute);
 
     core::MeshChannel* ch = findChannelMut(msg.channelId);
@@ -2234,6 +2285,7 @@ void MeshService::handleMeshtasticRx(const radio::RadioPacket& pkt) {
     copyStr(msg.senderName, peer->longName);
     copyStr(msg.text, meshDecScratch_.text);
     MessageRoute mtRoute{};
+    mtRoute.replyToPacketId = meshDecScratch_.replyId;
     if (hops > 0U && meshDecScratch_.header.relayNode != 0U) {
       mtRoute.hopHashes[0] = meshDecScratch_.header.relayNode;
       mtRoute.hopHashCount = 1U;
@@ -2437,6 +2489,7 @@ bool MeshService::handleMeshtasticMqttRx(const core::mqtt::ServiceEnvelopeParsed
     copyStr(msg.senderName, peer->longName);
     copyStr(msg.text, meshDecScratch_.text);
     MessageRoute mtRoute{};
+    mtRoute.replyToPacketId = meshDecScratch_.replyId;
     if (hops > 0U && meshDecScratch_.header.relayNode != 0U) {
       mtRoute.hopHashes[0] = meshDecScratch_.header.relayNode;
       mtRoute.hopHashCount = 1U;
@@ -2472,7 +2525,8 @@ bool MeshService::handleMeshtasticMqttRx(const core::mqtt::ServiceEnvelopeParsed
 core::Error MeshService::sendChannelMessage(uint8_t channelId,
                                             const char* text,
                                             uint32_t externalPacketId,
-                                            bool wantAck) {
+                                            bool wantAck,
+                                            uint32_t replyToPacketId) {
   if (!initialized_ || radio_ == nullptr) return core::Error::NotInitialized;
   if (text == nullptr || text[0] == '\0') return core::Error::InvalidArg;
   core::MeshChannel* ch = findChannelMut(channelId);
@@ -2486,7 +2540,7 @@ core::Error MeshService::sendChannelMessage(uint8_t channelId,
         radio_->okToMqtt() ? core::meshtastic::kBitfieldOkToMqtt : 0U;
     wireLen = core::meshtastic::encodeTextPacket(
         id_.meshtasticNodeId, core::meshtastic::kBroadcastAddr, pktId, *ch, text, wantAck, txWire_,
-        sizeof(txWire_), mtBitfield);
+        sizeof(txWire_), mtBitfield, replyToPacketId);
   } else {
     pktId = currentEpochSec();
     wireLen = core::meshcore::encodeGrpTxtPacket(*ch, pktId, bsp_->settings().nodeName, text,
@@ -2511,7 +2565,11 @@ core::Error MeshService::sendChannelMessage(uint8_t channelId,
   msg.outgoing = true;
   copyStr(msg.senderName, bsp_->settings().nodeName);
   copyStr(msg.text, text);
-  appendMessage(msg);
+  MessageRoute txRoute{};
+  if (ch->protocol == core::MeshProtocol::Meshtastic) {
+    txRoute.replyToPacketId = replyToPacketId;
+  }
+  appendMessage(msg, &txRoute);
   pendingTxMsgSeq_ = nextSeqId_ - 1U;
   if (ch->protocol == core::MeshProtocol::Meshtastic) {
     trackMeshtasticTx(pktId, pendingTxMsgSeq_, wantAck, txWire_, wireLen);
@@ -2528,7 +2586,8 @@ core::Error MeshService::sendChannelMessage(uint8_t channelId,
 core::Error MeshService::sendDirectMessage(uint32_t peerNodeId,
                                            const char* text,
                                            uint32_t externalPacketId,
-                                           bool wantAck) {
+                                           bool wantAck,
+                                           uint32_t replyToPacketId) {
   if (!initialized_ || radio_ == nullptr) return core::Error::NotInitialized;
   if (text == nullptr || text[0] == '\0') return core::Error::InvalidArg;
 
@@ -2545,7 +2604,7 @@ core::Error MeshService::sendDirectMessage(uint32_t peerNodeId,
       const uint32_t extraNonce = esp_random();
       wireLen = core::meshtastic::encodePkiTextPacket(
           id_.meshtasticNodeId, peerNodeId, pktId, extraNonce, id_.x25519Priv, peer->pubKey, text,
-          wantAck, txWire_, sizeof(txWire_), mtBitfield);
+          wantAck, txWire_, sizeof(txWire_), mtBitfield, replyToPacketId);
       usedPki = (wireLen > 0);
     }
     if (!usedPki) {
@@ -2553,7 +2612,7 @@ core::Error MeshService::sendDirectMessage(uint32_t peerNodeId,
       if (defCh == nullptr) return core::Error::NotFound;
       wireLen = core::meshtastic::encodeTextPacket(id_.meshtasticNodeId, peerNodeId, pktId, *defCh,
                                                    text, wantAck, txWire_, sizeof(txWire_),
-                                                   mtBitfield);
+                                                   mtBitfield, replyToPacketId);
     }
   } else {
     if (!peer->hasPubKey) return core::Error::NotFound;
@@ -2584,7 +2643,11 @@ core::Error MeshService::sendDirectMessage(uint32_t peerNodeId,
   msg.pkiEncrypted = usedPki;
   copyStr(msg.senderName, bsp_->settings().nodeName);
   copyStr(msg.text, text);
-  appendMessage(msg);
+  MessageRoute txRoute{};
+  if (peer->protocol == core::MeshProtocol::Meshtastic) {
+    txRoute.replyToPacketId = replyToPacketId;
+  }
+  appendMessage(msg, &txRoute);
   pendingTxMsgSeq_ = nextSeqId_ - 1U;
   if (peer->protocol == core::MeshProtocol::Meshtastic) {
     trackMeshtasticTx(pktId, pendingTxMsgSeq_, wantAck, txWire_, wireLen);

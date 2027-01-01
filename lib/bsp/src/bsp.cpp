@@ -19,7 +19,7 @@ bool waitRadioNotBusy(uint32_t timeoutMs) {
   return true;
 }
 
-#if !defined(LILYOS_TARGET_HELTEC_V3)
+#if defined(LILYOS_HAS_GPS)
 GpsProbeResult tryGpsBaud(uint32_t baud, uint32_t listenMs) {
   GpsProbeResult res{};
   Serial1.end();
@@ -121,17 +121,46 @@ Sx1262ProbeResult Bsp::probeSx1262() {
 }
 
 GpsProbeResult Bsp::probeGps() {
-#if defined(LILYOS_TARGET_HELTEC_V3)
+#if !defined(LILYOS_HAS_GPS)
   return GpsProbeResult{};
 #else
-  // u-blox MIA-M10Q defaults to 38400; Quectel L76K defaults to 9600
-  GpsProbeResult res = tryGpsBaud(38400U, 750U);
+  // On boards with an optional plug-in GNSS socket (Heltec V4 L76K), power on
+  // and pulse hardware reset before probing, and power back off if absent.
+  if (pins::kGpsEn >= 0) {
+    pinMode(pins::kGpsEn, OUTPUT);
+    digitalWrite(pins::kGpsEn, pins::kGpsEnActiveLow ? LOW : HIGH);
+    if (pins::kGpsStandby >= 0) {
+      pinMode(pins::kGpsStandby, OUTPUT);
+      digitalWrite(pins::kGpsStandby, HIGH);
+    }
+    if (pins::kGpsRst >= 0) {
+      pinMode(pins::kGpsRst, OUTPUT);
+      digitalWrite(pins::kGpsRst, LOW);
+      delay(120);
+      digitalWrite(pins::kGpsRst, HIGH);
+    }
+    delay(280);
+  }
+
+  // Heltec V4 socket targets Quectel L76K (9600 default); T-Deck Plus targets MIA-M10Q (38400 default)
+  const uint32_t firstBaud = (pins::kGpsEn >= 0) ? 9600U : 38400U;
+  const uint32_t secondBaud = (pins::kGpsEn >= 0) ? 38400U : 9600U;
+  GpsProbeResult res = tryGpsBaud(firstBaud, 750U);
   if (res.detected) {
     return res;
   }
-  GpsProbeResult fallback = tryGpsBaud(9600U, 750U);
+  GpsProbeResult fallback = tryGpsBaud(secondBaud, 750U);
   if (fallback.detected) {
     return fallback;
+  }
+
+  if (pins::kGpsEn >= 0) {
+    // No external GPS module plugged in -> turn GNSS rail off (0 mA idle draw)
+    Serial1.end();
+    digitalWrite(pins::kGpsEn, pins::kGpsEnActiveLow ? HIGH : LOW);
+    if (pins::kGpsStandby >= 0) {
+      digitalWrite(pins::kGpsStandby, LOW);
+    }
   }
   // Return whichever baud saw more raw bytes for diagnostics
   return fallback.bytesSeen > res.bytesSeen ? fallback : res;
@@ -162,7 +191,7 @@ BspDiagReport Bsp::init() {
   settings_ = cfgRes.ok() ? cfgRes.value : core::defaultSettings();
 
   // 4. Display & input peripherals
-#if defined(LILYOS_TARGET_HELTEC_V3)
+#if defined(LILYOS_BOARD_HELTEC)
   report.displayOk = (display_.init(i2c_, settings_.displayBrightnessPct) == core::Error::Ok);
   auto scanRes = i2c_.scan();
   if (scanRes.ok()) {

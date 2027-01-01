@@ -1,3 +1,4 @@
+#if !defined(LILYOS_HEADLESS)
 #include "lily/gps/gps_screens.hpp"
 
 #include <Arduino.h>
@@ -972,3 +973,4 @@ ui::IScreen* createGpsMapScreen(GpsService& gps,
 }  // namespace detail
 
 }  // namespace lily::gps
+#endif  // !LILYOS_HEADLESS

@@ -21,11 +21,22 @@ core::Error GpsService::init(bsp::Bsp& bsp, uint32_t detectedBaud, bool detected
   if (initialized_) return core::Error::Ok;
   bsp_ = &bsp;
   detected_ = detected;
-  baudRate_ = (detected && detectedBaud > 0) ? detectedBaud : 38400U;
+  baudRate_ = (detected && detectedBaud > 0)
+                  ? detectedBaud
+                  : (bsp::pins::kGpsEn >= 0 ? 9600U : 38400U);
 
   loadConfigFromNvs();
   parser_.reset();
   linePos_ = 0;
+
+  // On boards with an optional plug-in GNSS socket (Heltec V4), keep the rail
+  // powered down when no GPS module was detected at boot.
+  if (bsp::pins::kGpsEn >= 0 && !detected_) {
+    sendHardwareSleep();
+    initialized_ = true;
+    ++revision_;
+    return core::Error::Ok;
+  }
 
   Serial1.end();
   Serial1.setRxBufferSize(1024);
@@ -67,6 +78,15 @@ void GpsService::saveConfigToNvs() const {
 }
 
 void GpsService::sendHardwareWake() {
+  if (bsp::pins::kGpsEn >= 0) {
+    pinMode(bsp::pins::kGpsEn, OUTPUT);
+    digitalWrite(bsp::pins::kGpsEn, bsp::pins::kGpsEnActiveLow ? LOW : HIGH);
+    if (bsp::pins::kGpsStandby >= 0) {
+      pinMode(bsp::pins::kGpsStandby, OUTPUT);
+      digitalWrite(bsp::pins::kGpsStandby, HIGH);
+    }
+    return;
+  }
   if (!isUbloxM10()) return;
   // Wake MIA-M10Q from backup mode via dummy byte on UART RX
   const uint8_t wake[4] = {0xFF, 0xFF, 0xFF, 0xFF};
@@ -75,6 +95,15 @@ void GpsService::sendHardwareWake() {
 }
 
 void GpsService::sendHardwareSleep() {
+  if (bsp::pins::kGpsEn >= 0) {
+    pinMode(bsp::pins::kGpsEn, OUTPUT);
+    digitalWrite(bsp::pins::kGpsEn, bsp::pins::kGpsEnActiveLow ? HIGH : LOW);
+    if (bsp::pins::kGpsStandby >= 0) {
+      pinMode(bsp::pins::kGpsStandby, OUTPUT);
+      digitalWrite(bsp::pins::kGpsStandby, LOW);
+    }
+    return;
+  }
   if (!isUbloxM10()) return;
   uint8_t frame[32]{};
   const size_t n = core::gnss::buildUbxSleepFrame(frame, sizeof(frame));

@@ -9,7 +9,7 @@
 #include "lily/core/companion_protocol.hpp"
 #include "lily/core/mesh_types.hpp"
 #include "lily/core/result.hpp"
-#if !defined(LILYOS_HEADLESS)
+#if defined(LILYOS_HAS_GPS)
 #include "lily/gps/gps_service.hpp"
 #else
 namespace lily::gps {

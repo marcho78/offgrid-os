@@ -1,5 +1,6 @@
 #include <unity.h>
 
+#include "lily/core/lora_fem.hpp"
 #include "lily/core/radio_regions.hpp"
 #include "lily/core/radio_types.hpp"
 
@@ -14,7 +15,7 @@ void test_all_21_regions_have_valid_bounds_and_codes() {
     TEST_ASSERT_TRUE(r.freqStartKhz >= 150000U);
     TEST_ASSERT_TRUE(r.freqEndKhz <= 960000U);
     TEST_ASSERT_TRUE(r.freqEndKhz > r.freqStartKhz);
-    TEST_ASSERT_TRUE(r.maxPowerDbm >= 10 && r.maxPowerDbm <= 22);
+    TEST_ASSERT_TRUE(r.maxPowerDbm >= 10 && r.maxPowerDbm <= 30);
   }
 }
 
@@ -174,6 +175,44 @@ void test_parse_frequency_khz_handles_exact_khz_and_rejects_invalid() {
   TEST_ASSERT_FALSE(parseFrequencyKhz("-908.750", khz));
 }
 
+void test_lora_fem_power_conversion_and_board_tx_caps() {
+  // Bare SX1262 (T-Deck Plus / Heltec V3): pass-through clamped to -9..22 dBm
+  TEST_ASSERT_EQUAL_INT8(22, loraFemMaxOutputDbm(LoraFemType::None));
+  TEST_ASSERT_EQUAL_INT8(22, femConvertTxPowerDbm(LoraFemType::None, 28));
+  TEST_ASSERT_EQUAL_INT8(14, femConvertTxPowerDbm(LoraFemType::None, 14));
+  TEST_ASSERT_EQUAL_INT8(-9, femConvertTxPowerDbm(LoraFemType::None, -20));
+
+  // Heltec V4.0/V4.2 GC1109 FEM: calibrated gain table up to 28 dBm (max 21 dBm SX1262 drive)
+  TEST_ASSERT_EQUAL_INT8(28, loraFemMaxOutputDbm(LoraFemType::Gc1109));
+  TEST_ASSERT_EQUAL_INT8(21, femConvertTxPowerDbm(LoraFemType::Gc1109, 28));
+  TEST_ASSERT_EQUAL_INT8(21, femConvertTxPowerDbm(LoraFemType::Gc1109, 30));  // clamped safely
+  TEST_ASSERT_EQUAL_INT8(11, femConvertTxPowerDbm(LoraFemType::Gc1109, 22));
+  TEST_ASSERT_EQUAL_INT8(16, femConvertTxPowerDbm(LoraFemType::Gc1109, 26));
+  TEST_ASSERT_EQUAL_INT8(-1, femConvertTxPowerDbm(LoraFemType::Gc1109, 10));
+
+  // Heltec V4.3 KCT8103L FEM: higher small-signal gain (13 dB) tapering to 7 dB at 28 dBm
+  TEST_ASSERT_EQUAL_INT8(28, loraFemMaxOutputDbm(LoraFemType::Kct8103l));
+  TEST_ASSERT_EQUAL_INT8(21, femConvertTxPowerDbm(LoraFemType::Kct8103l, 28));
+  TEST_ASSERT_EQUAL_INT8(9, femConvertTxPowerDbm(LoraFemType::Kct8103l, 22));
+
+  // Board ceiling + regional legal cap interaction:
+  RadioConfig usHigh = defaultRadioConfig();
+  usHigh.region = RegionId::US;
+  usHigh.txPowerDbm = 28;
+  TEST_ASSERT_EQUAL_INT8(22, sanitizeRadioConfig(usHigh, 22).txPowerDbm);  // V3/T-Deck cap
+  TEST_ASSERT_EQUAL_INT8(28, sanitizeRadioConfig(usHigh, 28).txPowerDbm);  // Heltec V4 allowed
+
+  RadioConfig euHigh = defaultRadioConfig();
+  euHigh.region = RegionId::EU_868;
+  euHigh.txPowerDbm = 28;
+  TEST_ASSERT_EQUAL_INT8(27, sanitizeRadioConfig(euHigh, 28).txPowerDbm);  // EU_868 500 mW ERP cap
+
+  RadioConfig jpHigh = defaultRadioConfig();
+  jpHigh.region = RegionId::JP;
+  jpHigh.txPowerDbm = 28;
+  TEST_ASSERT_EQUAL_INT8(13, sanitizeRadioConfig(jpHigh, 28).txPowerDbm);  // JP legal cap enforced
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_all_21_regions_have_valid_bounds_and_codes);
@@ -182,5 +221,6 @@ int main() {
   RUN_TEST(test_meshtastic_presets_use_0x2b_syncword_and_exact_modulation);
   RUN_TEST(test_sanitize_and_staged_diff_counter);
   RUN_TEST(test_parse_frequency_khz_handles_exact_khz_and_rejects_invalid);
+  RUN_TEST(test_lora_fem_power_conversion_and_board_tx_caps);
   return UNITY_END();
 }

@@ -82,10 +82,12 @@ struct TraceResult {
   char error[64]{};
 };
 
-// Lightweight parallel route sidecar for MeshCore repeater hop IDs (keeps MeshMessage ABI intact)
+// Lightweight parallel sidecar for repeater hop IDs & Meshtastic Data.reply_id
+// (RAM-only, keeps sizeof(MeshMessage) ABI 100% intact for LittleFS/NVS compatibility)
 struct MessageRoute {
   uint8_t hopHashCount = 0;
   uint8_t hopHashes[8]{};
+  uint32_t replyToPacketId = 0;
 };
 
 class MeshService {
@@ -142,11 +144,13 @@ class MeshService {
   core::Error sendChannelMessage(uint8_t channelId,
                                  const char* text,
                                  uint32_t externalPacketId = 0,
-                                 bool wantAck = false);
+                                 bool wantAck = false,
+                                 uint32_t replyToPacketId = 0);
   core::Error sendDirectMessage(uint32_t peerNodeId,
                                 const char* text,
                                 uint32_t externalPacketId = 0,
-                                bool wantAck = true);
+                                bool wantAck = true,
+                                uint32_t replyToPacketId = 0);
   core::Error sendAnnounce(bool zeroHop = false);
   core::Error sendPosition(int32_t latE7, int32_t lonE7, int32_t altMeters, uint32_t epochSec);
   core::Error sendTraceroute(core::MeshProtocol proto, uint32_t targetNodeId);
@@ -207,6 +211,7 @@ class MeshService {
   const core::MeshMessage* messageAt(size_t chronoIdx) const;
   const MessageRoute* messageRouteAt(size_t chronoIdx) const;
   const MessageRoute* messageRouteBySeq(uint32_t seqId) const;
+  const MessageRoute* messageRouteByPacketId(uint32_t packetId) const;
 
   size_t heardHintCount() const { return hintCount_; }
   const core::HeardChannelHint* heardHintAt(size_t idx) const {

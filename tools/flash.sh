@@ -20,11 +20,12 @@ usage() {
 Off Grid OS — USB Firmware Flasher
 
 Usage:
-  ./tools/flash.sh --board <tdeck_plus|heltec_v3> (--release <latest|vX.Y.Z> | --file <factory.bin>) [options]
+  ./tools/flash.sh --board <tdeck_plus|heltec_v3|heltec_v4> (--release <latest|vX.Y.Z> | --file <factory.bin>) [options]
 
 Required:
   --board <name>        Target hardware: tdeck_plus (aliases: tdeck, t-deck)
                                       or heltec_v3  (aliases: heltec, heltec-v3)
+                                      or heltec_v4  (aliases: heltec-v4, v4)
   --release <tag>       Download prebuilt factory binary from GitHub Releases (e.g. latest or v0.18.0)
   --file <path>         Flash a local prebuilt *-factory.bin image instead of downloading
 
@@ -67,8 +68,13 @@ case "${BOARD,,}" in
     BOARD_NAME="Heltec WiFi LoRa 32 V3 (8 MB Flash / OLED)"
     BOOT_HINT="Hold PRG button (GPIO 0) while tapping RST."
     ;;
+  heltec_v4|heltec-v4|v4)
+    BOARD_SLUG="heltec-v4"
+    BOARD_NAME="Heltec WiFi LoRa 32 V4 (16 MB Flash / 2 MB PSRAM / 28 dBm PA)"
+    BOOT_HINT="Hold PRG button (GPIO 0) while tapping RST (native USB-C)."
+    ;;
   *)
-    echo "Error: --board must be tdeck_plus or heltec_v3." >&2
+    echo "Error: --board must be tdeck_plus, heltec_v3, or heltec_v4." >&2
     usage
     exit 1
     ;;
@@ -103,7 +109,7 @@ fi
 # Auto-detect serial port if omitted
 if [[ -z "$PORT" ]]; then
   CANDIDATES=()
-  if [[ "$BOARD_SLUG" == "tdeck-plus" ]]; then
+  if [[ "$BOARD_SLUG" == "tdeck-plus" || "$BOARD_SLUG" == "heltec-v4" ]]; then
     for p in /dev/ttyACM* /dev/cu.usbmodem* /dev/ttyUSB* /dev/cu.usbserial*; do
       [[ -e "$p" ]] && CANDIDATES+=("$p")
     done

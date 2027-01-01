@@ -1,3 +1,4 @@
+#if !defined(LILYOS_HEADLESS)
 #include "lily/gps/map_tile_cache.hpp"
 
 #include <Arduino.h>
@@ -417,3 +418,4 @@ bool MapTileCache::blitTileOrFallback(uint16_t* dstBuf,
 }
 
 }  // namespace lily::gps
+#endif  // !LILYOS_HEADLESS

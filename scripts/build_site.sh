@@ -80,6 +80,8 @@ def download_release_assets(rel, dest_dir):
         f"offgrid-os-{rel_tag}-tdeck-plus-ota.bin":     "offgrid-os-tdeck-plus-ota.bin",
         f"offgrid-os-{rel_tag}-heltec-v3-factory.bin":  "offgrid-os-heltec-v3-factory.bin",
         f"offgrid-os-{rel_tag}-heltec-v3-ota.bin":      "offgrid-os-heltec-v3-ota.bin",
+        f"offgrid-os-{rel_tag}-heltec-v4-factory.bin":  "offgrid-os-heltec-v4-factory.bin",
+        f"offgrid-os-{rel_tag}-heltec-v4-ota.bin":      "offgrid-os-heltec-v4-ota.bin",
     }
     for src_name, dst_name in mapping.items():
         asset = assets.get(src_name)
@@ -115,6 +117,12 @@ def board_info(board_slug, active_tag, fw_dir_path, url_prefix):
     return info
 
 def write_manifest(path, ver, tag, channel, prerelease, published, rel_url, notes, fw_dir_path, url_prefix):
+    all_boards = {
+        "tdeck_plus": board_info("tdeck-plus", tag, fw_dir_path, url_prefix),
+        "heltec_v3": board_info("heltec-v3", tag, fw_dir_path, url_prefix),
+        "heltec_v4": board_info("heltec-v4", tag, fw_dir_path, url_prefix),
+    }
+    present_boards = {k: v for k, v in all_boards.items() if v["size"] > 0}
     manifest = {
         "version": ver,
         "tag": tag,
@@ -123,10 +131,7 @@ def write_manifest(path, ver, tag, channel, prerelease, published, rel_url, note
         "publishedAt": published,
         "releaseUrl": rel_url,
         "notes": notes,
-        "boards": {
-            "tdeck_plus": board_info("tdeck-plus", tag, fw_dir_path, url_prefix),
-            "heltec_v3": board_info("heltec-v3", tag, fw_dir_path, url_prefix),
-        },
+        "boards": present_boards if present_boards else all_boards,
     }
     with open(path, "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2)
@@ -172,6 +177,8 @@ if use_local:
         os.path.join(root_dir, ".pio", "build", "tdeck_plus", "firmware.bin"):         "offgrid-os-tdeck-plus-ota.bin",
         os.path.join(root_dir, ".pio", "build", "heltec_v3",  "firmware.factory.bin"): "offgrid-os-heltec-v3-factory.bin",
         os.path.join(root_dir, ".pio", "build", "heltec_v3",  "firmware.bin"):         "offgrid-os-heltec-v3-ota.bin",
+        os.path.join(root_dir, ".pio", "build", "heltec_v4",  "firmware.factory.bin"): "offgrid-os-heltec-v4-factory.bin",
+        os.path.join(root_dir, ".pio", "build", "heltec_v4",  "firmware.bin"):         "offgrid-os-heltec-v4-ota.bin",
     }
     for src_path, dst_name in local_map.items():
         if os.path.isfile(src_path):
@@ -199,7 +206,7 @@ for path in stamp_targets:
     if updated != txt:
         open(path, "w", encoding="utf-8").write(updated)
 
-for mf in ("manifest-tdeck-plus.json", "manifest-heltec-v3.json"):
+for mf in ("manifest-tdeck-plus.json", "manifest-heltec-v3.json", "manifest-heltec-v4.json"):
     p = os.path.join(out_dir, "flasher", mf)
     if os.path.isfile(p):
         d = json.load(open(p, encoding="utf-8"))

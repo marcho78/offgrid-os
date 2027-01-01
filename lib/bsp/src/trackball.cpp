@@ -1,4 +1,4 @@
-#if !defined(LILYOS_TARGET_HELTEC_V3)
+#if !defined(LILYOS_BOARD_HELTEC)
 #include "lily/bsp/trackball.hpp"
 
 #include <Arduino.h>

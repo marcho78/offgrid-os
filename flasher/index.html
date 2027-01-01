@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Off-Grid OS — Browser USB Web Flasher</title>
-<meta name="description" content="Flash verified dual-protocol MeshCore + Meshtastic Off-Grid OS firmware with Agentic AI Mode onto LILYGO T-Deck Plus or Heltec WiFi LoRa 32 V3 in 30 seconds from Chrome, Edge, or Brave.">
+<meta name="description" content="Flash verified dual-protocol MeshCore + Meshtastic Off-Grid OS firmware with Agentic AI Mode onto LILYGO T-Deck Plus, Heltec V4, or Heltec V3 in 30 seconds from Chrome, Edge, or Brave.">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <meta name="theme-color" content="#000000">
 <link rel="canonical" href="https://offgrid.devsecai.sh/flasher/">
@@ -146,6 +146,35 @@
         <div class="links">
           <a href="https://github.com/marcho78/offgrid-os/blob/main/boards/heltec-v3/README.md" rel="noopener noreferrer">Board Guide ›</a>
           <a href="./firmware/offgrid-os-heltec-v3-ota.bin">Download OTA .bin</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-top">
+        <div>
+          <h2>Heltec WiFi LoRa 32 V4</h2>
+          <div class="sub"><code>heltec_v4</code> · ESP32-S3R2 · 16 MB Flash · 2 MB PSRAM · 28 dBm PA</div>
+        </div>
+        <span class="badge">High-Power Node</span>
+      </div>
+      <ul>
+        <li>Auto-detects V4.0/V4.2 (<code>GC1109</code>) &amp; V4.3 (<code>KCT8103L</code>) up to <strong>28 dBm</strong></li>
+        <li>2 MB PSRAM: simultaneous <strong>Wi-Fi + BLE</strong> &amp; full 160-node / AI Agent capacity</li>
+        <li>Plug-and-play <strong>L76K GPS</strong> auto-detect on the 8-pin SH1.25 GNSS socket</li>
+        <li>Solar panel charging input, 128×64 OLED, <code>/chat</code> PWA &amp; Wi-Fi OTA</li>
+      </ul>
+      <div class="hint">
+        <strong>Board revision note:</strong> For standard Heltec V4 / V4.2 / V4.3 (2 MB PSRAM, native USB-C; <em>not</em> V4-R8). Hold <strong>PRG</strong> + tap <code>RST</code> if the port does not appear.
+      </div>
+      <div class="actions">
+        <esp-web-install-button manifest="./manifest-heltec-v4.json">
+          <button slot="activate" class="btn">Install on Heltec V4</button>
+          <span slot="unsupported">WebSerial requires desktop Chrome, Edge, or Brave over HTTPS/localhost.</span>
+          <span slot="not-allowed">WebSerial requires HTTPS or localhost.</span>
+        </esp-web-install-button>
+        <div class="links">
+          <a href="./firmware/offgrid-os-heltec-v4-ota.bin">Download OTA .bin</a>
         </div>
       </div>
     </section>

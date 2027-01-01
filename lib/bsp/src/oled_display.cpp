@@ -1,6 +1,6 @@
 #include "lily/bsp/oled_display.hpp"
 
-#if defined(LILYOS_TARGET_HELTEC_V3)
+#if defined(LILYOS_BOARD_HELTEC)
 
 #include <Arduino.h>
 #include <cstring>
@@ -322,4 +322,4 @@ core::Error HeltecOled::flush() {
 
 }  // namespace lily::bsp
 
-#endif  // LILYOS_TARGET_HELTEC_V3
+#endif  // LILYOS_BOARD_HELTEC

@@ -65,6 +65,7 @@ void StatusBar::create(lv_obj_t* parent, VoidCallback onTap, void* tapCtx) {
   lastBatCharging_ = false;
   lastSigBars_ = 0xFF;
   lastGpsState_ = 0xFF;
+  lastAgentState_ = 0xFF;
   lastPillMode_ = 0xFF;
   lastPillText_[0] = '\0';
 
@@ -82,10 +83,48 @@ void StatusBar::create(lv_obj_t* parent, VoidCallback onTap, void* tapCtx) {
   lv_obj_set_clickable(root_, true);
   lv_obj_add_event_cb(root_, onClicked, LV_EVENT_CLICKED, this);
 
-  timeLabel_ = lv_label_create(root_);
+  // Left cluster: clock + dedicated persistent AI Agent badge (never shadowed by unread/RX-only)
+  lv_obj_t* leftCluster = lv_obj_create(root_);
+  clearContainerChrome(leftCluster);
+  lv_obj_set_size(leftCluster, LV_SIZE_CONTENT, layout::kStatusBarH);
+  lv_obj_set_flex_flow(leftCluster, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(leftCluster, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
+                        LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(leftCluster, 6, 0);
+  lv_obj_set_event_bubble(leftCluster, true);
+
+  timeLabel_ = lv_label_create(leftCluster);
   lv_label_set_text(timeLabel_, "10:24");
   lv_obj_set_style_text_font(timeLabel_, Theme::fontLabel10(), 0);
   lv_obj_set_style_text_color(timeLabel_, lv_color_hex(colors::kTextPrimary), 0);
+
+  agentPill_ = lv_obj_create(leftCluster);
+  clearContainerChrome(agentPill_);
+  lv_obj_set_height(agentPill_, 15);
+  lv_obj_set_width(agentPill_, LV_SIZE_CONTENT);
+  lv_obj_set_style_radius(agentPill_, 8, 0);
+  lv_obj_set_style_bg_color(agentPill_, lv_color_hex(colors::kPrimary), 0);
+  lv_obj_set_style_bg_opa(agentPill_, LV_OPA_COVER, 0);
+  lv_obj_set_style_pad_left(agentPill_, 5, 0);
+  lv_obj_set_style_pad_right(agentPill_, 6, 0);
+  lv_obj_set_flex_flow(agentPill_, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(agentPill_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                        LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(agentPill_, 4, 0);
+  lv_obj_set_hidden(agentPill_, true);
+  lv_obj_set_event_bubble(agentPill_, true);
+
+  agentDot_ = lv_obj_create(agentPill_);
+  clearContainerChrome(agentDot_);
+  lv_obj_set_size(agentDot_, 5, 5);
+  lv_obj_set_style_radius(agentDot_, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_color(agentDot_, lv_color_hex(colors::kOnPrimary), 0);
+  lv_obj_set_style_bg_opa(agentDot_, LV_OPA_COVER, 0);
+
+  agentLabel_ = lv_label_create(agentPill_);
+  lv_label_set_text(agentLabel_, "AI");
+  lv_obj_set_style_text_font(agentLabel_, Theme::fontLabel10(), 0);
+  lv_obj_set_style_text_color(agentLabel_, lv_color_hex(colors::kOnPrimary), 0);
 
   // Center dynamic live pill (RX / TX / Msg)
   pill_ = lv_obj_create(root_);
@@ -192,9 +231,10 @@ void StatusBar::applyTheme(bool wallpaperActive) {
   if (batLabel_ != nullptr) {
     lv_obj_set_style_text_color(batLabel_, lv_color_hex(colors::kTextPrimary), 0);
   }
-  // Force next refreshStatusBar() to repaint signal/GPS/battery/pill colors
+  // Force next refreshStatusBar() to repaint signal/GPS/battery/agent/pill colors
   lastSigBars_ = 0xFF;
   lastGpsState_ = 0xFF;
+  lastAgentState_ = 0xFF;
   lastBatPct_ = 0xFF;
   lastPillMode_ = 0xFF;
 }
@@ -257,6 +297,23 @@ void StatusBar::setGpsState(bool enabled, bool hasFix) {
   lv_obj_set_hidden(gpsIcon_, false);
   lv_obj_set_style_image_recolor(
       gpsIcon_, lv_color_hex(hasFix ? colors::kPrimary : colors::kControlBorder), 0);
+}
+
+void StatusBar::setAgentActive(bool active) {
+  if (agentPill_ == nullptr) return;
+  const uint8_t st = active ? 1U : 0U;
+  if (st == lastAgentState_) return;
+  lastAgentState_ = st;
+  lv_obj_set_hidden(agentPill_, !active);
+  if (active) {
+    lv_obj_set_style_bg_color(agentPill_, lv_color_hex(colors::kPrimary), 0);
+    if (agentDot_ != nullptr) {
+      lv_obj_set_style_bg_color(agentDot_, lv_color_hex(colors::kOnPrimary), 0);
+    }
+    if (agentLabel_ != nullptr) {
+      lv_obj_set_style_text_color(agentLabel_, lv_color_hex(colors::kOnPrimary), 0);
+    }
+  }
 }
 
 void StatusBar::setLivePill(LivePillMode mode, const char* text) {
