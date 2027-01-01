@@ -91,10 +91,10 @@ class CompanionBridge {
 
   // Opt-in Reticulum TCP Hub Client (HDLC TCPClientInterface, OFF by default)
   struct RnsHubConfig {
-    uint16_t version = 1;
+    uint16_t version = 2;
     bool enabled = false;
-    uint16_t port = 4965;
-    char host[64] = "dublin.connect.reticulum.network";
+    uint16_t port = 4242;
+    char host[64] = "rmap.world";
   };
 
   const RnsHubConfig& rnsHubConfig() const { return rnsHubCfg_; }

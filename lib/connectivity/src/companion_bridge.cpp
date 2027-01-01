@@ -2462,7 +2462,7 @@ void CompanionBridge::handleRNodeEvent(const core::rnode::KissEvent& ev, RNodeTr
 
 // ============================================================================
 // Opt-in Reticulum TCP Hub Client (HDLC TCPClientInterface, OFF by default)
-// Connects over Wi-Fi to public Reticulum hubs (e.g. dublin.connect.reticulum.network:4965)
+// Connects over Wi-Fi to public Reticulum hubs (e.g. rmap.world:4242, rns.beleth.net:4242)
 // or a local rnsd instance. Strictly isolated from LoRa RF (never floods TCP -> LoRa).
 // ============================================================================
 
@@ -2472,13 +2472,13 @@ void CompanionBridge::loadRnsHubConfigFromNvs() {
   if (!prefs.begin("lilyos", true)) return;
   RnsHubConfig raw{};
   if (prefs.isKey("rns_tcp_v1") &&
-      prefs.getBytes("rns_tcp_v1", &raw, sizeof(raw)) == sizeof(raw) && raw.version == 1U) {
+      prefs.getBytes("rns_tcp_v1", &raw, sizeof(raw)) == sizeof(raw) && raw.version == 2U) {
     rnsHubCfg_ = raw;
     rnsHubCfg_.host[sizeof(rnsHubCfg_.host) - 1U] = '\0';
     if (rnsHubCfg_.host[0] == '\0') {
-      snprintf(rnsHubCfg_.host, sizeof(rnsHubCfg_.host), "dublin.connect.reticulum.network");
+      snprintf(rnsHubCfg_.host, sizeof(rnsHubCfg_.host), "rmap.world");
     }
-    if (rnsHubCfg_.port == 0U) rnsHubCfg_.port = 4965U;
+    if (rnsHubCfg_.port == 0U) rnsHubCfg_.port = 4242U;
   }
   prefs.end();
   snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "%s", rnsHubCfg_.enabled ? "Waiting Wi-Fi" : "Off");
@@ -2493,12 +2493,12 @@ void CompanionBridge::saveRnsHubConfigToNvs() const {
 
 core::Error CompanionBridge::setRnsHubConfig(const RnsHubConfig& cfg, bool saveToNvs) {
   RnsHubConfig clean = cfg;
-  clean.version = 1U;
+  clean.version = 2U;
   clean.host[sizeof(clean.host) - 1U] = '\0';
   if (clean.host[0] == '\0') {
-    snprintf(clean.host, sizeof(clean.host), "dublin.connect.reticulum.network");
+    snprintf(clean.host, sizeof(clean.host), "rmap.world");
   }
-  if (clean.port == 0U) clean.port = 4965U;
+  if (clean.port == 0U) clean.port = 4242U;
 
   const bool reconnectNeeded =
       (clean.enabled != rnsHubCfg_.enabled) || (clean.port != rnsHubCfg_.port) ||

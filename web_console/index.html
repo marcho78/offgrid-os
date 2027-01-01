@@ -1235,18 +1235,18 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <label class="switch"><input type="checkbox" id="rnsHubEn" onchange="saveRnsHubConfig(this.checked)"><span class="slider"></span></label>
           </div>
           <div class="row">
-            <div class="row-info"><div class="row-title">Quick Hub Presets</div><div class="row-sub">Official Reticulum community testnet hubs</div></div>
+            <div class="row-info"><div class="row-title">Quick Hub Presets</div><div class="row-sub">Verified public Reticulum community hubs</div></div>
             <div class="row-ctrl">
-              <button class="btn btn-sm" onclick="loadRnsHubPreset('dublin')">Dublin</button>
-              <button class="btn btn-sm" onclick="loadRnsHubPreset('amsterdam')">Amsterdam</button>
-              <button class="btn btn-sm" onclick="loadRnsHubPreset('frankfurt')">Frankfurt</button>
+              <button class="btn btn-sm" onclick="loadRnsHubPreset('rmap')">RMAP World</button>
+              <button class="btn btn-sm" onclick="loadRnsHubPreset('beleth')">Beleth (US)</button>
+              <button class="btn btn-sm" onclick="loadRnsHubPreset('intr')">Interloper (EU)</button>
             </div>
           </div>
           <div class="row">
-            <div class="row-info"><div class="row-title">Hub Host &amp; Port</div><div class="row-sub">TCPClientInterface endpoint (default 4965)</div></div>
+            <div class="row-info"><div class="row-title">Hub Host &amp; Port</div><div class="row-sub">TCPClientInterface endpoint (default 4242)</div></div>
             <div class="row-ctrl">
-              <input class="input input-sm mono" id="rnsHubHost" style="width:210px" placeholder="dublin.connect.reticulum.network" oninput="rnsHubDirty=true">
-              <input class="input input-sm num" id="rnsHubPort" type="number" min="1" max="65535" style="width:78px" placeholder="4965" oninput="rnsHubDirty=true">
+              <input class="input input-sm mono" id="rnsHubHost" style="width:210px" placeholder="rmap.world" oninput="rnsHubDirty=true">
+              <input class="input input-sm num" id="rnsHubPort" type="number" min="1" max="65535" style="width:78px" placeholder="4242" oninput="rnsHubDirty=true">
             </div>
           </div>
           <div class="row">
@@ -2829,8 +2829,8 @@ function render(s){
       ? `RX ${rh.rxPackets||0} · TX ${rh.txPackets||0} frames · Isolated from LoRa RF (never floods internet announces onto air)`
       : `${rh.status||'Off'} · Connect over Wi-Fi to a public Reticulum testnet hub or local rnsd`;
     if(!rnsHubDirty){
-      if(document.activeElement!==$('rnsHubHost'))$('rnsHubHost').value=rh.host||'dublin.connect.reticulum.network';
-      if(document.activeElement!==$('rnsHubPort'))$('rnsHubPort').value=rh.port||4965;
+      if(document.activeElement!==$('rnsHubHost'))$('rnsHubHost').value=rh.host||'rmap.world';
+      if(document.activeElement!==$('rnsHubPort'))$('rnsHubPort').value=rh.port||4242;
     }
   }
   $('ovHealthList').innerHTML=`
@@ -3301,15 +3301,15 @@ async function mqttAction(action){
 let rnsHubDirty=false;
 function loadRnsHubPreset(kind){
   rnsHubDirty=true;
-  if(kind==='dublin'){$('rnsHubHost').value='dublin.connect.reticulum.network';$('rnsHubPort').value=4965;}
-  else if(kind==='amsterdam'){$('rnsHubHost').value='amsterdam.connect.reticulum.network';$('rnsHubPort').value=4965;}
-  else if(kind==='frankfurt'){$('rnsHubHost').value='frankfurt.connect.reticulum.network';$('rnsHubPort').value=5377;}
+  if(kind==='rmap'){$('rnsHubHost').value='rmap.world';$('rnsHubPort').value=4242;}
+  else if(kind==='beleth'){$('rnsHubHost').value='rns.beleth.net';$('rnsHubPort').value=4242;}
+  else if(kind==='intr'){$('rnsHubHost').value='intr.cx';$('rnsHubPort').value=4242;}
   toast('Loaded Reticulum hub preset — click Save & Apply','ok');
 }
 async function saveRnsHubConfig(forceEnable){
   const enabled=(forceEnable!==undefined)?!!forceEnable:$('rnsHubEn').checked;
-  const host=($('rnsHubHost').value||'').trim()||'dublin.connect.reticulum.network';
-  const port=+$('rnsHubPort').value||4965;
+  const host=($('rnsHubHost').value||'').trim()||'rmap.world';
+  const port=+$('rnsHubPort').value||4242;
   try{
     await api('/api/v1/connectivity/rns_hub',{enabled,host,port});
     rnsHubDirty=false;

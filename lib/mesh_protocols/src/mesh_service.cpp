@@ -431,9 +431,13 @@ core::MeshPeer* MeshService::upsertPeer(core::MeshProtocol proto,
     //   2 = named/PKI peer with no DM history (unpinned, no unread)
     //   3 = unpinned peer with DM history (no unread)
     //   4 = protected (pinned or unread > 0) — never evicted unless entire table is protected
-    auto evictionTier = [](const core::MeshPeer& p) -> uint8_t {
+    auto evictionTier = [this](const core::MeshPeer& p) -> uint8_t {
       if (p.pinned || p.unread > 0U) return 4U;
       if (core::isAnonymousPeerStub(p)) return 0U;
+      if (p.protocol == core::MeshProtocol::Reticulum && p.lastPreview[0] == '\0' &&
+          isReticulumPeerViaTcp(p.nodeId)) {
+        return 1U;
+      }
       if (p.protocol == core::MeshProtocol::MeshCore && (p.nodeRole == 2U || p.nodeRole == 4U)) {
         return 1U;
       }
@@ -3619,34 +3623,67 @@ core::MeshPeer* MeshService::upsertRnsDisplayPeer(uint32_t nodeId, bool fromTcp)
     return upsertPeer(core::MeshProtocol::Reticulum, nodeId, false);
   }
 
-  // Cap transient TCP Reticulum peers inside peers_[] so Meshtastic/MeshCore/LoRa peers are never evicted
+  // Cap transient TCP Reticulum peers inside peers_[] to kMaxRnsTcpPeers.
+  // Once the cap is reached, recycle ONLY among existing transient TCP Reticulum slots.
+  // Below the cap on a full table, reclaim at most 1 lowest-tier unpinned/unchatted slot
+  // without marking dirtyPeers_ (avoiding flash wear).
   size_t tcpCount = 0;
-  size_t oldestIdx = kMaxPeers;
-  uint32_t oldestTs = 0xFFFFFFFFU;
+  size_t oldestTcpIdx = kMaxPeers;
+  uint32_t oldestTcpTs = 0xFFFFFFFFU;
   for (size_t i = 0; i < peerCount_; ++i) {
     if (peers_[i].protocol != core::MeshProtocol::Reticulum) continue;
     if (peers_[i].pinned || peers_[i].unread > 0U || peers_[i].lastPreview[0] != '\0') continue;
     if (!isReticulumPeerViaTcp(peers_[i].nodeId)) continue;
     ++tcpCount;
-    if (peers_[i].lastHeardSec < oldestTs) {
-      oldestTs = peers_[i].lastHeardSec;
-      oldestIdx = i;
+    if (peers_[i].lastHeardSec < oldestTcpTs) {
+      oldestTcpTs = peers_[i].lastHeardSec;
+      oldestTcpIdx = i;
     }
   }
-  if (tcpCount >= kMaxRnsTcpPeers || peerCount_ >= kMaxPeers) {
-    if (oldestIdx < peerCount_) {
-      peers_[oldestIdx] = core::MeshPeer{};
-      peers_[oldestIdx].protocol = core::MeshProtocol::Reticulum;
-      peers_[oldestIdx].nodeId = nodeId;
-      return &peers_[oldestIdx];
+  if (tcpCount >= kMaxRnsTcpPeers) {
+    if (oldestTcpIdx < peerCount_) {
+      peers_[oldestTcpIdx] = core::MeshPeer{};
+      peers_[oldestTcpIdx].protocol = core::MeshProtocol::Reticulum;
+      peers_[oldestTcpIdx].nodeId = nodeId;
+      return &peers_[oldestTcpIdx];
     }
     return nullptr;
   }
-  core::MeshPeer& p = peers_[peerCount_++];
-  p = core::MeshPeer{};
-  p.protocol = core::MeshProtocol::Reticulum;
-  p.nodeId = nodeId;
-  return &p;
+  if (peerCount_ < kMaxPeers) {
+    core::MeshPeer& p = peers_[peerCount_++];
+    p = core::MeshPeer{};
+    p.protocol = core::MeshProtocol::Reticulum;
+    p.nodeId = nodeId;
+    return &p;
+  }
+
+  // Table is full (e.g. 160/160 MT+MC) and TCP Reticulum peers are still below quota:
+  // gently reclaim one unpinned/unread/unchatted slot (tier 0 anonymous -> tier 1 relay -> tier 2)
+  size_t bestSlot = kMaxPeers;
+  uint8_t bestTier = 255U;
+  uint32_t oldestTs = 0xFFFFFFFFU;
+  for (size_t i = 0; i < kMaxPeers; ++i) {
+    const auto& cur = peers_[i];
+    if (cur.pinned || cur.unread > 0U || cur.lastPreview[0] != '\0') continue;
+    if (cur.protocol == core::MeshProtocol::Reticulum) continue;
+    uint8_t tier = 2U;
+    if (core::isAnonymousPeerStub(cur)) {
+      tier = 0U;
+    } else if (cur.protocol == core::MeshProtocol::MeshCore &&
+               (cur.nodeRole == 2U || cur.nodeRole == 4U)) {
+      tier = 1U;
+    }
+    if (tier < bestTier || (tier == bestTier && cur.lastHeardSec < oldestTs)) {
+      bestTier = tier;
+      oldestTs = cur.lastHeardSec;
+      bestSlot = i;
+    }
+  }
+  if (bestSlot >= kMaxPeers) return nullptr;
+  peers_[bestSlot] = core::MeshPeer{};
+  peers_[bestSlot].protocol = core::MeshProtocol::Reticulum;
+  peers_[bestSlot].nodeId = nodeId;
+  return &peers_[bestSlot];
 }
 
 bool MeshService::sendReticulumAnnounceOverTcp() {
