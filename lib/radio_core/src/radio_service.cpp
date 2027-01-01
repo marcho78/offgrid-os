@@ -235,7 +235,7 @@ core::Error RadioService::saveProfileConfig(core::RadioProfile profile,
 
 core::Error RadioService::switchProfile(core::RadioProfile target) {
   const size_t curIdx = static_cast<size_t>(config_.profile);
-  if (curIdx < kProfileCount) {
+  if (curIdx < kProfileCount && !rnodeEphemeralActive_) {
     savedProfiles_[curIdx] = config_;
   }
   const size_t nextIdx = static_cast<size_t>(target);
@@ -517,6 +517,7 @@ core::Error RadioService::startRxMode() {
 
 core::Error RadioService::applyConfig(const core::RadioConfig& cfg, bool saveToNvs) {
   exactFreqHz_ = 0U;
+  rnodeEphemeralActive_ = false;
   config_ = core::sanitizeRadioConfig(cfg, maxTxPowerDbm());
   const size_t idx = static_cast<size_t>(config_.profile);
   if (idx < kProfileCount) {
@@ -549,7 +550,7 @@ core::Error RadioService::applyRNodeRfConfig(uint32_t freqHz,
                                              uint16_t preambleSymbols,
                                              bool radioOn) {
   const size_t prevIdx = static_cast<size_t>(config_.profile);
-  if (prevIdx < kProfileCount) {
+  if (prevIdx < kProfileCount && !rnodeEphemeralActive_) {
     savedProfiles_[prevIdx] = config_;
   }
 
@@ -576,8 +577,8 @@ core::Error RadioService::applyRNodeRfConfig(uint32_t freqHz,
   next.invertIq = false;
 
   exactFreqHz_ = clampedHz;
+  rnodeEphemeralActive_ = true;
   config_ = core::sanitizeRadioConfig(next, maxPwr);
-  savedProfiles_[static_cast<size_t>(core::RadioProfile::Reticulum)] = config_;
   metrics_.enabled = radioOn;
 
   if (!metrics_.initialized) {

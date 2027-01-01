@@ -153,6 +153,7 @@ class RadioService {
   core::RadioConfig config_ = core::defaultRadioConfig();
   core::RadioConfig savedProfiles_[kProfileCount]{};
   uint32_t exactFreqHz_ = 0;
+  bool rnodeEphemeralActive_ = false;
   RadioMetrics metrics_{};
   core::LoraFemType femType_ = core::LoraFemType::None;
 

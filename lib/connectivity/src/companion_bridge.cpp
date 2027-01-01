@@ -2049,16 +2049,12 @@ void CompanionBridge::restoreAfterRNodeSession() {
   const bool prevEnabled = rnodePrevEnabled_;
   rnodeHadSession_ = false;
   if (radio_->config().profile == core::RadioProfile::Reticulum) {
-    if (prevProfile != core::RadioProfile::Reticulum) {
-      radio_->switchProfile(prevProfile);
-      if (mesh_ != nullptr) {
-        mesh_->syncDefaultMeshtasticChannel();
-      }
-      if (!prevEnabled) {
-        radio_->setEnabled(false);
-      }
-    } else if (prevEnabled && !radio_->metrics().enabled) {
-      radio_->setEnabled(true);
+    radio_->switchProfile(prevProfile);
+    if (prevProfile != core::RadioProfile::Reticulum && mesh_ != nullptr) {
+      mesh_->syncDefaultMeshtasticChannel();
+    }
+    if (!prevEnabled) {
+      radio_->setEnabled(false);
     }
   }
 }

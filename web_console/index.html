@@ -2708,8 +2708,8 @@ function render(s){
   $('ovRssiNow').textContent=`${r.instantRssiDbm.toFixed(1)} dBm`+(r.rxCount?` · Last SNR ${r.lastSnrDb.toFixed(1)} dB`:'');
   drawSpark(r.rssiHistory);
 
-  // Low-TX-Power Guardrail (< 17 dBm while radio is active & not listen-only)
-  const lowTx=!!(r.enabled&&!r.listenOnly&&r.txPowerDbm<17);
+  // Low-TX-Power Guardrail (< 17 dBm while radio is active, not listen-only, and not host-driven RNode)
+  const lowTx=!!(r.enabled&&!r.listenOnly&&!(c.companion&&c.companion.rnodeOnline)&&r.txPowerDbm<17);
   ['ovLowTxBanner','radLowTxBanner'].forEach(id=>{if($(id))$(id).classList.toggle('show',lowTx);});
   const maxTxPwr=(r.maxTxPowerDbm||22);
   if($('ovBoostBtn'))$('ovBoostBtn').textContent=`Boost to ${maxTxPwr} dBm`;
