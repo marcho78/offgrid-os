@@ -416,6 +416,7 @@ void ScreenManager::refreshStatusBar() {
   statusBar_.setBattery(state_.batteryPct, state_.batteryCharging);
   statusBar_.setSignalBars(state_.loraOn ? state_.signalBars : 0);
   statusBar_.setGpsState(state_.gpsOn, state_.gpsFix);
+  statusBar_.setSilent(state_.silent);
   statusBar_.setAgentActive(state_.agentModeOn);
 
   if (transientPillMode_ != LivePillMode::Hidden && transientPillText_[0] != '\0') {

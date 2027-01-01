@@ -65,6 +65,7 @@ void StatusBar::create(lv_obj_t* parent, VoidCallback onTap, void* tapCtx) {
   lastBatCharging_ = false;
   lastSigBars_ = 0xFF;
   lastGpsState_ = 0xFF;
+  lastSilentState_ = 0xFF;
   lastAgentState_ = 0xFF;
   lastPillMode_ = 0xFF;
   lastPillText_[0] = '\0';
@@ -154,15 +155,19 @@ void StatusBar::create(lv_obj_t* parent, VoidCallback onTap, void* tapCtx) {
   lv_obj_set_style_text_font(pillLabel_, Theme::fontLabel10(), 0);
   lv_obj_set_style_text_color(pillLabel_, lv_color_hex(colors::kOnContainer), 0);
 
-  // Right status cluster: signal bars + GPS arrow + battery
+  // Right status cluster: muted bell (when silent) + signal bars + GPS arrow + battery
   lv_obj_t* rightCluster = lv_obj_create(root_);
   clearContainerChrome(rightCluster);
   lv_obj_set_size(rightCluster, LV_SIZE_CONTENT, layout::kStatusBarH);
   lv_obj_set_flex_flow(rightCluster, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(rightCluster, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER,
                         LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_column(rightCluster, 6, 0);
+  lv_obj_set_style_pad_column(rightCluster, 5, 0);
   lv_obj_set_event_bubble(rightCluster, true);
+
+  silentIcon_ = createTintedIcon(rightCluster, &lily_icon_silent, colors::kTx);
+  lv_obj_set_event_bubble(silentIcon_, true);
+  lv_obj_set_hidden(silentIcon_, true);
 
   lv_obj_t* sigWrap = lv_obj_create(rightCluster);
   clearContainerChrome(sigWrap);
@@ -231,9 +236,10 @@ void StatusBar::applyTheme(bool wallpaperActive) {
   if (batLabel_ != nullptr) {
     lv_obj_set_style_text_color(batLabel_, lv_color_hex(colors::kTextPrimary), 0);
   }
-  // Force next refreshStatusBar() to repaint signal/GPS/battery/agent/pill colors
+  // Force next refreshStatusBar() to repaint signal/GPS/silent/battery/agent/pill colors
   lastSigBars_ = 0xFF;
   lastGpsState_ = 0xFF;
+  lastSilentState_ = 0xFF;
   lastAgentState_ = 0xFF;
   lastBatPct_ = 0xFF;
   lastPillMode_ = 0xFF;
@@ -297,6 +303,19 @@ void StatusBar::setGpsState(bool enabled, bool hasFix) {
   lv_obj_set_hidden(gpsIcon_, false);
   lv_obj_set_style_image_recolor(
       gpsIcon_, lv_color_hex(hasFix ? colors::kPrimary : colors::kControlBorder), 0);
+}
+
+void StatusBar::setSilent(bool silent) {
+  if (silentIcon_ == nullptr) {
+    return;
+  }
+  const uint8_t st = silent ? 1U : 0U;
+  if (st == lastSilentState_) return;
+  lastSilentState_ = st;
+  lv_obj_set_hidden(silentIcon_, !silent);
+  if (silent) {
+    lv_obj_set_style_image_recolor(silentIcon_, lv_color_hex(colors::kTx), 0);
+  }
 }
 
 void StatusBar::setAgentActive(bool active) {

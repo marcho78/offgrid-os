@@ -90,6 +90,7 @@ class AudioService {
 
   void loadConfigFromNvs();
   void saveConfigToNvs() const;
+  void saveSilentToNvs(bool silent) const;
   bool initSpeakerI2s();
   bool reconfigSpeakerRate(uint32_t sampleRate);
   bool probeEs7210();

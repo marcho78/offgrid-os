@@ -310,7 +310,9 @@ void onQuickSilentToggle(bool silent, void*) {
   if (gAudio != nullptr) {
     gAudio->setSilent(silent);
   }
-  Serial.printf("[AUDIO] silent=%d\n", silent ? 1 : 0);
+  gShell.state().silent = (gAudio != nullptr) ? gAudio->isSilent() : silent;
+  gShell.refreshStatusBar();
+  Serial.printf("[AUDIO] silent=%d\n", gShell.state().silent ? 1 : 0);
 }
 
 void onQuickVolumeChange(uint8_t pct, void*) {
@@ -319,6 +321,7 @@ void onQuickVolumeChange(uint8_t pct, void*) {
     if (pct > 0 && gShell.state().silent) {
       gShell.state().silent = false;
       gAudio->setSilent(false);
+      gShell.refreshStatusBar();
     }
   }
 }
@@ -731,6 +734,7 @@ void syncStateFromHardware() {
   st.gpsDetected = gDiag.gps.detected;
   st.gpsBaud = gDiag.gps.baudRate;
   st.gpsOn = (gGps != nullptr) ? gGps->config().enabled : gDiag.gps.detected;
+  st.silent = (gAudio != nullptr) && gAudio->isSilent();
   st.wifiOn = (gWifi != nullptr) && gWifi->isEnabled();
   st.bluetoothOn = (gBle != nullptr) && gBle->isEnabled();
   if (gGps != nullptr) {

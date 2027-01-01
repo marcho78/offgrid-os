@@ -86,6 +86,37 @@ class SoundScreen final : public ui::IScreen {
 
     const auto hdr = ui::createAppHeader(root, "Sound", false, goBack, &mgr, group);
 
+    // Compact "Silent" toggle pill in header (shortcut [S])
+    silentBtn_ = lv_button_create(hdr.rightSlot);
+    clearChrome(silentBtn_);
+    lv_obj_set_size(silentBtn_, LV_SIZE_CONTENT, 22);
+    lv_obj_set_style_radius(silentBtn_, 11, 0);
+    lv_obj_set_style_bg_opa(silentBtn_, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_left(silentBtn_, 7, 0);
+    lv_obj_set_style_pad_right(silentBtn_, 7, 0);
+    lv_obj_set_flex_flow(silentBtn_, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(silentBtn_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(silentBtn_, 4, 0);
+    lv_obj_add_style(silentBtn_, ui::Theme::rowFocusStyle(), LV_STATE_FOCUS_KEY);
+    lv_obj_add_style(silentBtn_, ui::Theme::pressedStyle(), LV_STATE_PRESSED);
+
+    silentIcon_ = ui::createTintedIcon(silentBtn_, &lily_icon_silent, ui::colors::kTextSecondary);
+    lv_obj_set_event_bubble(silentIcon_, true);
+
+    silentLbl_ = lv_label_create(silentBtn_);
+    lv_label_set_text(silentLbl_, "Silent");
+    lv_obj_set_style_text_font(silentLbl_, ui::Theme::fontLabel10(), 0);
+    lv_obj_set_event_bubble(silentLbl_, true);
+
+    lv_obj_add_event_cb(
+        silentBtn_,
+        [](lv_event_t* e) { onToggleSilent(lv_event_get_user_data(e)); },
+        LV_EVENT_CLICKED, this);
+    if (group != nullptr) {
+      lv_group_add_obj(group, silentBtn_);
+    }
+
     // Compact "Memos" pill in right header slot (shortcut [M])
     lv_obj_t* memosBtn = lv_button_create(hdr.rightSlot);
     clearChrome(memosBtn);
@@ -197,6 +228,7 @@ class SoundScreen final : public ui::IScreen {
   void onShow(ui::ScreenManager& mgr) override {
     volPill_.setValue(mgr.bsp().settings().volumePct, false);
     if (gAudioSvc != nullptr) {
+      mgr.state().silent = gAudioSvc->isSilent();
       const auto& cfg = gAudioSvc->config();
       if (msgToneVal_ != nullptr) {
         lv_label_set_text(msgToneVal_, core::audio::messageToneName(cfg.msgTone));
@@ -205,6 +237,7 @@ class SoundScreen final : public ui::IScreen {
         lv_label_set_text(chanToneVal_, core::audio::channelToneName(cfg.channelTone));
       }
     }
+    syncSilentPill();
   }
 
   void onHide(ui::ScreenManager& mgr) override {
@@ -215,6 +248,10 @@ class SoundScreen final : public ui::IScreen {
   }
 
   bool onShortcutKey(char ch, ui::ScreenManager& mgr) override {
+    if (ch == 's' || ch == 'S') {
+      onToggleSilent(this);
+      return true;
+    }
     if (ch == 'm' || ch == 'M') {
       mgr.push(core::ScreenId::VoiceMemos);
       return true;
@@ -235,6 +272,34 @@ class SoundScreen final : public ui::IScreen {
   }
 
  private:
+  void syncSilentPill() {
+    if (silentBtn_ == nullptr || mgr_ == nullptr) return;
+    const bool silent = mgr_->state().silent;
+    lv_obj_set_style_bg_color(
+        silentBtn_, lv_color_hex(silent ? ui::colors::kTxBg : ui::colors::kTile), 0);
+    if (silentIcon_ != nullptr) {
+      lv_obj_set_style_image_recolor(
+          silentIcon_, lv_color_hex(silent ? ui::colors::kTx : ui::colors::kTextSecondary), 0);
+    }
+    if (silentLbl_ != nullptr) {
+      lv_label_set_text(silentLbl_, silent ? "Muted" : "Silent");
+      lv_obj_set_style_text_color(
+          silentLbl_, lv_color_hex(silent ? ui::colors::kTxFg : ui::colors::kTextSecondary), 0);
+    }
+  }
+
+  static void onToggleSilent(void* ctx) {
+    auto* self = static_cast<SoundScreen*>(ctx);
+    if (self == nullptr || self->mgr_ == nullptr) return;
+    const bool next = !self->mgr_->state().silent;
+    self->mgr_->state().silent = next;
+    if (gAudioSvc != nullptr) {
+      gAudioSvc->setSilent(next);
+    }
+    self->syncSilentPill();
+    self->mgr_->refreshStatusBar();
+  }
+
   static void onVolChange(int32_t val, void* ctx) {
     auto* self = static_cast<SoundScreen*>(ctx);
     if (self == nullptr || self->mgr_ == nullptr) return;
@@ -246,6 +311,8 @@ class SoundScreen final : public ui::IScreen {
       if (pct > 0 && self->mgr_->state().silent) {
         self->mgr_->state().silent = false;
         gAudioSvc->setSilent(false);
+        self->syncSilentPill();
+        self->mgr_->refreshStatusBar();
       }
     }
   }
@@ -305,6 +372,9 @@ class SoundScreen final : public ui::IScreen {
 
   ui::ScreenManager* mgr_ = nullptr;
   ui::VerticalVolumePill volPill_{};
+  lv_obj_t* silentBtn_ = nullptr;
+  lv_obj_t* silentIcon_ = nullptr;
+  lv_obj_t* silentLbl_ = nullptr;
   lv_obj_t* msgToneVal_ = nullptr;
   lv_obj_t* chanToneVal_ = nullptr;
   bool dirty_ = false;
