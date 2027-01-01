@@ -349,7 +349,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
   .topbar{padding:calc(10px + var(--sat)) 14px 10px}
   .page-h1{font-size:17px}
   .stat-chip.hide-mob{display:none}
-  .net-seg{padding:5px 9px;font-size:12px}
+  .net-seg{padding:5px 7px;font-size:11.5px}
   .content{padding:14px 14px calc(86px + var(--sab))}
   .bento,.bento-4,.net-cards{grid-template-columns:1fr}
   .bento-4{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -368,6 +368,10 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
   .modal-bg{align-items:flex-end;padding:0}
   .modal{max-width:100%;border-radius:22px 22px 0 0;padding:20px 18px calc(20px + var(--sab))}
   .ota-slots{grid-template-columns:1fr}
+}
+@media (max-width:480px){
+  .page-h1{font-size:15px}
+  .net-seg{padding:4px 6px;font-size:11px}
 }
 .ota-slots{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:14px 16px}
 .ota-slot{background:var(--card-2);border:1px solid var(--border);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:5px}
@@ -489,6 +493,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
         <div class="net-switch" role="group" aria-label="Active Mesh Network">
           <button class="net-seg" id="topMcBtn" onclick="quickSwitch(1)">MeshCore</button>
           <button class="net-seg" id="topMtBtn" onclick="quickSwitch(0)">Meshtastic</button>
+          <button class="net-seg" id="topRnsBtn" onclick="quickSwitch(3)">Reticulum</button>
         </div>
         <span class="stat-chip hide-mob num" id="topBatChip">--%</span>
         <button class="btn btn-icon btn-ghost" title="Toggle Theme" onclick="toggleTheme()" aria-label="Toggle Theme">
@@ -2676,6 +2681,7 @@ function render(s){
   // Topbar 1-tap switcher
   $('topMcBtn').classList.toggle('active',r.profile===1);
   $('topMtBtn').classList.toggle('active',r.profile===0);
+  if($('topRnsBtn'))$('topRnsBtn').classList.toggle('active',r.profile===3);
 
   // Overview Hero
   $('ovProtoSub').textContent=`${r.profileName} · ${r.regionName} · ${r.presetName}`;
@@ -3090,7 +3096,9 @@ function copyRnodeConfig(mode){
   const bwHz=(S&&S.radio&&S.radio.savedProfiles&&S.radio.savedProfiles[3])?S.radio.savedProfiles[3].bwHz:125000;
   const sf=(S&&S.radio&&S.radio.savedProfiles&&S.radio.savedProfiles[3])?S.radio.savedProfiles[3].sf:8;
   const cr=(S&&S.radio&&S.radio.savedProfiles&&S.radio.savedProfiles[3])?S.radio.savedProfiles[3].crDenom:5;
-  const pwr=(S&&S.radio&&S.radio.maxTxPowerDbm)?Math.min(17,S.radio.maxTxPowerDbm):17;
+  const savedPwr=(S&&S.radio&&S.radio.savedProfiles&&S.radio.savedProfiles[3])?S.radio.savedProfiles[3].txPowerDbm:22;
+  const maxPwr=(S&&S.radio&&S.radio.maxTxPowerDbm)?S.radio.maxTxPowerDbm:22;
+  const pwr=Math.min(savedPwr||22,maxPwr);
   const cfg=`[[OffGrid RNode]]\n  type = RNodeInterface\n  interface_enabled = True\n${portLine}\n  frequency = ${freqHz}\n  bandwidth = ${bwHz}\n  txpower = ${pwr}\n  spreadingfactor = ${sf}\n  codingrate = ${cr}\n  flow_control = True`;
   if(navigator.clipboard&&navigator.clipboard.writeText){
     navigator.clipboard.writeText(cfg).then(()=>toast(`Copied Reticulum ${mode.toUpperCase()} config`,'ok')).catch(()=>prompt('Copy into ~/.reticulum/config:',cfg));
