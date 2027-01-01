@@ -9,6 +9,7 @@
 #include "lily/core/companion_protocol.hpp"
 #include "lily/core/mesh_types.hpp"
 #include "lily/core/result.hpp"
+#include "lily/core/rnode_protocol.hpp"
 #if defined(LILYOS_HAS_GPS)
 #include "lily/gps/gps_service.hpp"
 #else
@@ -31,8 +32,10 @@ class CompanionBridge {
  public:
 #if defined(LILYOS_COMPACT_RAM)
   static constexpr size_t kMcMsgQueueCap = 8;
+  static constexpr size_t kRNodeTxQueueCap = 2;
 #else
   static constexpr size_t kMcMsgQueueCap = 16;
+  static constexpr size_t kRNodeTxQueueCap = 4;
 #endif
 
   core::Error init(bsp::Bsp& bsp,
@@ -54,19 +57,36 @@ class CompanionBridge {
 
   void tick(uint32_t nowMs);
 
-  // Called from main.cpp whenever RF messages, ACKs, peers, or raw LoRa frames arrive
+  // Called from main.cpp whenever RF messages, ACKs, peers, TX completions, or raw LoRa frames arrive
   void onIncomingMeshMessage(const core::MeshMessage& msg);
   void onMeshtasticRoutingAck(uint32_t requestId, uint32_t errorReason, uint32_t fromNode);
   void onMeshtasticPeerUpdated(const core::MeshPeer& peer);
   void onRawRadioPacket(const radio::RadioPacket& pkt);
+  void onRadioTxDone(uint32_t airtimeMs, bool ok);
+
+  // Feed one USB Serial byte into Reticulum RNode KISS parser (active in Reticulum mode)
+  void feedRNodeSerialByte(uint8_t b);
+  void resetRNodeSession();
 
   bool tcpServerActive() const { return tcpActive_; }
   bool mcTcpConnected() const { return mcTcpConn_; }
   bool mtTcpConnected() const { return mtTcpConn_; }
+  bool rnodeTcpConnected() const { return rnodeTcpConn_; }
+  bool rnodeBleConnected() const;
+  bool rnodeSerialActive() const { return rnodeSerialActive_; }
+  bool rnodeOnline() const { return rnodeOnline_; }
   bool bleCompanionConnected() const;
 
   const char* mcTcpPeerIp() const { return mcPeerIp_; }
   const char* mtTcpPeerIp() const { return mtPeerIp_; }
+  const char* rnodeTcpPeerIp() const { return rnodePeerIp_; }
+
+  uint32_t rnodeRxCount() const { return rnodeRxPkts_; }
+  uint32_t rnodeTxCount() const { return rnodeTxPkts_; }
+  uint32_t rnodeFreqHz() const { return rnodeFreqHz_; }
+  uint32_t rnodeBwHz() const { return rnodeBwHz_; }
+  uint8_t rnodeSf() const { return rnodeSf_; }
+  uint8_t rnodeCr() const { return rnodeCr_; }
 
   uint32_t rxCmdCount() const { return rxCmdCount_; }
   uint32_t txRespCount() const { return txRespCount_; }
@@ -83,10 +103,30 @@ class CompanionBridge {
     char text[204]{};
   };
 
+  enum class RNodeTransport : uint8_t {
+    None = 0,
+    Tcp,
+    Ble,
+    Serial,
+  };
+
+  struct RNodeTxSlot {
+    uint16_t len = 0;
+    uint8_t data[core::rnode::kMtu]{};
+  };
+
   void startTcpServers();
   void stopTcpServers();
   void pollTcpClients();
   void pollBleInbound();
+
+  // Reticulum RNode KISS protocol (TCP :7633 + BLE NUS "RNode XXXX" + USB Serial)
+  void handleRNodeEvent(const core::rnode::KissEvent& ev, RNodeTransport tr);
+  void sendRNodeBytes(const uint8_t* data, size_t len, RNodeTransport tr);
+  void broadcastRNodeBytes(const uint8_t* data, size_t len);
+  void sendRNodeBattery(RNodeTransport tr);
+  void pumpRNodeTx();
+  bool hasAnyRNodeClient() const;
 
   // MeshCore protocol (BLE NUS + TCP :5000)
   void handleMeshCoreFrame(const uint8_t* data, size_t len, bool viaTcp);
@@ -126,15 +166,42 @@ class CompanionBridge {
   WiFiClient mcTcpClient_{};
   WiFiServer mtTcpServer_{core::companion::meshtastic::kTcpPort};
   WiFiClient mtTcpClient_{};
+  WiFiServer rnodeTcpServer_{core::rnode::kTcpPort};
+  WiFiClient rnodeTcpClient_{};
   bool tcpActive_ = false;
   bool mcTcpConn_ = false;
   bool mtTcpConn_ = false;
+  bool rnodeTcpConn_ = false;
   char mcPeerIp_[20] = "";
   char mtPeerIp_[20] = "";
+  char rnodePeerIp_[20] = "";
 
-  // Stream framers (live in PSRAM as class members)
+  // Stream framers (live in PSRAM on PSRAM boards)
   core::companion::meshcore::MeshCoreTcpFramer mcFramer_{};
   core::companion::meshtastic::MeshtasticTcpFramer mtFramer_{};
+  core::rnode::KissStreamDecoder rnodeNetDecoder_{};
+  core::rnode::KissStreamDecoder rnodeSerialDecoder_{};
+  core::rnode::AirReassembler rnodeReassembler_{};
+  core::rnode::AirSplitFrames rnodeActiveSplit_{};
+  RNodeTxSlot rnodeTxQueue_[kRNodeTxQueueCap]{};
+  size_t rnodeTxHead_ = 0;
+  size_t rnodeTxTail_ = 0;
+  size_t rnodeTxCount_ = 0;
+  uint8_t rnodeTxStage_ = 0;  // 0=idle, 1=part1 in flight, 2=final part in flight
+  uint32_t rnodeTxStartedMs_ = 0;
+  uint32_t rnodeLastBatMs_ = 0;
+  bool rnodeSerialActive_ = false;
+  bool rnodeOnline_ = false;
+  bool rnodePromisc_ = false;
+  uint32_t rnodeFreqHz_ = 0;
+  uint32_t rnodeBwHz_ = 0;
+  uint8_t rnodeSf_ = 0;
+  uint8_t rnodeCr_ = 5;
+  uint8_t rnodeTxPower_ = 0xFF;  // 0xFF = unset (radio locked until configured)
+  uint16_t rnodeStAlock_ = 0;
+  uint16_t rnodeLtAlock_ = 0;
+  uint32_t rnodeRxPkts_ = 0;
+  uint32_t rnodeTxPkts_ = 0;
 
   // MeshCore incoming message FIFO for CMD_SYNC_NEXT_MESSAGE
   QueuedMcMsg mcMsgQueue_[kMcMsgQueueCap]{};
@@ -178,6 +245,7 @@ class CompanionBridge {
   uint8_t rxScratch_[512]{};
   uint8_t txScratch_[512]{};
   uint8_t wrapScratch_[520]{};
+  uint8_t rnodeWireScratch_[1040]{};
   uint8_t mtAdminRespScratch_[224]{};
   core::companion::meshtastic::ToRadioParsed mtParsedScratch_{};
   core::companion::meshtastic::AdminParsed mtAdminScratch_{};

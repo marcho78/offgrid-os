@@ -98,6 +98,9 @@ core::ModemPresetId nextPresetForProfile(core::RadioProfile prof, core::ModemPre
     }
     return kList[0];
   }
+  if (prof == core::RadioProfile::Reticulum) {
+    return core::ModemPresetId::ReticulumDefault;
+  }
   static constexpr core::ModemPresetId kRaw[] = {
       core::ModemPresetId::RawLongRange,
       core::ModemPresetId::RawBalanced,
@@ -160,8 +163,9 @@ class RadioConfigScreen final : public IScreen {
 
     // 1. Protocol & Preset
     createSectionHeader(body, "Protocol & Preset");
-    static constexpr SegmentedOption kProfOpts[3] = {{"Meshtastic"}, {"MeshCore"}, {"Raw LoRa"}};
-    profileSeg_.create(body, kProfOpts, 3, static_cast<size_t>(staged_.profile), false,
+    static constexpr SegmentedOption kProfOpts[4] = {
+        {"Meshtastic"}, {"MeshCore"}, {"Raw"}, {"Reticulum"}};
+    profileSeg_.create(body, kProfOpts, 4, static_cast<size_t>(staged_.profile), false,
                        onProfileSelect, this, group);
     lv_obj_set_width(profileSeg_.root(), 300);
 

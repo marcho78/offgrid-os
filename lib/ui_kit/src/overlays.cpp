@@ -464,7 +464,11 @@ void QuickControlsOverlay::syncFromState() {
   lv_label_set_text(timeLbl_, st.clockStr);
   lv_label_set_text(dateLbl_, st.dateStr);
   if (netLbl_ != nullptr) {
-    lv_label_set_text(netLbl_, st.loraProfile == 1U ? "MeshCore" : "Meshtastic");
+    const char* netName = "Meshtastic";
+    if (st.loraProfile == 1U) netName = "MeshCore";
+    else if (st.loraProfile == 2U) netName = "Raw LoRa";
+    else if (st.loraProfile == 3U) netName = "Reticulum";
+    lv_label_set_text(netLbl_, netName);
   }
   if (agentBtn_ != nullptr && agentLbl_ != nullptr) {
     lv_obj_set_style_bg_color(agentBtn_, lv_color_hex(st.agentModeOn ? colors::kPrimary : colors::kTile),

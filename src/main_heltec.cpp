@@ -126,9 +126,12 @@ bool loadBlePref() {
 
 void syncBleProfileToRadio() {
   if (gBle == nullptr) return;
-  const auto want = (gRadio.config().profile == lily::core::RadioProfile::MeshCore)
-                        ? lily::conn::BleProfile::MeshCore
-                        : lily::conn::BleProfile::Meshtastic;
+  lily::conn::BleProfile want = lily::conn::BleProfile::Meshtastic;
+  if (gRadio.config().profile == lily::core::RadioProfile::MeshCore) {
+    want = lily::conn::BleProfile::MeshCore;
+  } else if (gRadio.config().profile == lily::core::RadioProfile::Reticulum) {
+    want = lily::conn::BleProfile::RNode;
+  }
   if (gBle->profile() != want) {
     gBle->setProfile(want);
   }
@@ -248,15 +251,19 @@ void switchToHotspotMode() {
 void switchRadioProfile(lily::core::RadioProfile target) {
   const auto prev = gRadio.config().profile;
   if (prev == target) {
-    drawBootSplash(target == lily::core::RadioProfile::MeshCore ? "Already MeshCore"
-                                                               : "Already Meshtastic");
+    char msg[24];
+    snprintf(msg, sizeof(msg), "Already %.13s", lily::core::profileName(target));
+    drawBootSplash(msg);
     delay(450);
     gOledPage = 0;
     gOledDirty = true;
     return;
   }
-  const char* label =
-      (target == lily::core::RadioProfile::MeshCore) ? "Radio -> MeshCore" : "Radio -> Meshtastic";
+  if (gCompanion != nullptr && target != lily::core::RadioProfile::Reticulum) {
+    gCompanion->resetRNodeSession();
+  }
+  char label[24];
+  snprintf(label, sizeof(label), "Radio -> %.12s", lily::core::profileName(target));
   drawBootSplash(label);
   gRadio.switchProfile(target);
   if (gMesh != nullptr) {
@@ -369,12 +376,12 @@ void drawOledPage() {
       snprintf(hdrRight, sizeof(hdrRight), "%s %u%%", repOn ? "AI+R" : "AI",
                static_cast<unsigned>(bat.percent));
     } else {
-      snprintf(hdrRight, sizeof(hdrRight), "%s %u%%",
-               repOn ? "RPT"
-                     : (rc.profile == lily::core::RadioProfile::MeshCore
-                            ? "MC"
-                            : (rc.profile == lily::core::RadioProfile::Meshtastic ? "MT" : "RL")),
-               static_cast<unsigned>(bat.percent));
+      const char* tag = "RL";
+      if (repOn) tag = "RPT";
+      else if (rc.profile == lily::core::RadioProfile::MeshCore) tag = "MC";
+      else if (rc.profile == lily::core::RadioProfile::Meshtastic) tag = "MT";
+      else if (rc.profile == lily::core::RadioProfile::Reticulum) tag = "RNS";
+      snprintf(hdrRight, sizeof(hdrRight), "%s %u%%", tag, static_cast<unsigned>(bat.percent));
     }
   } else if (gOledPage == 1) {
     snprintf(hdrLeft, sizeof(hdrLeft), "LAST MSG");
@@ -647,6 +654,10 @@ void onRadioRx(const lily::radio::RadioPacket& pkt, void*) {
   if (gCompanion != nullptr) {
     gCompanion->onRawRadioPacket(pkt);
   }
+  if (gRadio.config().profile == lily::core::RadioProfile::Reticulum) {
+    gOledDirty = true;
+    return;
+  }
   if (gMesh != nullptr) {
     gMesh->handleRxPacket(pkt);
   }
@@ -660,6 +671,9 @@ void onRadioRx(const lily::radio::RadioPacket& pkt, void*) {
 
 void onRadioTx(uint32_t airtimeMs, bool ok, void*) {
   pulseLed(50);
+  if (gCompanion != nullptr) {
+    gCompanion->onRadioTxDone(airtimeMs, ok);
+  }
   if (gMesh != nullptr) {
     gMesh->handleTxDone(airtimeMs, ok);
   }
@@ -739,6 +753,8 @@ void handleSerialLine(const char* line) {
     switchRadioProfile(lily::core::RadioProfile::MeshCore);
   } else if (std::strcmp(line, "mt") == 0) {
     switchRadioProfile(lily::core::RadioProfile::Meshtastic);
+  } else if (std::strcmp(line, "rns") == 0) {
+    switchRadioProfile(lily::core::RadioProfile::Reticulum);
   } else if (std::strcmp(line, "rep") == 0 && gMesh != nullptr) {
     auto cfg = gMesh->repeaterConfig();
     cfg.enabled = !cfg.enabled;
@@ -782,6 +798,11 @@ void pollSerialCommands() {
   while (Serial.available() > 0) {
     const int ch = Serial.read();
     if (ch < 0) break;
+    if (gCompanion != nullptr && gRadio.config().profile == lily::core::RadioProfile::Reticulum &&
+        (gCompanion->rnodeSerialActive() || static_cast<uint8_t>(ch) == lily::core::rnode::kFend)) {
+      gCompanion->feedRNodeSerialByte(static_cast<uint8_t>(ch));
+      continue;
+    }
     if (ch == '\r' || ch == '\n') {
       if (gSerialPos > 0) {
         gSerialLine[gSerialPos] = '\0';
@@ -1094,7 +1115,9 @@ void loop() {
     const bool clientBusy =
         (gWebConsole != nullptr &&
          (gWebConsole->isOtaActive() || gWebConsole->hasRecentClient(now, 120000U))) ||
-        (gCompanion != nullptr && (gCompanion->mcTcpConnected() || gCompanion->mtTcpConnected())) ||
+        (gCompanion != nullptr &&
+         (gCompanion->mcTcpConnected() || gCompanion->mtTcpConnected() ||
+          gCompanion->rnodeTcpConnected())) ||
         (gMqtt != nullptr && gMqtt->config().enabled) ||
         (gAgent != nullptr && gAgent->isBusy());
     const bool wantWifiPs =

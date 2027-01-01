@@ -11,6 +11,7 @@ enum class RadioProfile : uint8_t {
   Meshtastic = 0,
   MeshCore,
   RawLoRa,
+  Reticulum,
 };
 
 enum class RegionId : uint8_t {
@@ -67,6 +68,7 @@ enum class ModemPresetId : uint8_t {
   MeshCoreUsWest,  // West Coast / SoCal MeshCore (927.875 MHz, SF7, BW 62.5, CR 4/5)
 
   Custom,
+  ReticulumDefault,  // Appended after Custom to preserve existing NVS enum values
   Count,
 };
 
@@ -121,6 +123,8 @@ inline const char* profileName(RadioProfile p) {
       return "MeshCore";
     case RadioProfile::RawLoRa:
       return "Raw LoRa";
+    case RadioProfile::Reticulum:
+      return "Reticulum";
   }
   return "LoRa";
 }

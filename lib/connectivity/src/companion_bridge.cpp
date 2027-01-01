@@ -66,7 +66,16 @@ core::Error CompanionBridge::init(bsp::Bsp& bsp,
 
 bool CompanionBridge::bleCompanionConnected() const {
   if (ble_ == nullptr || !ble_->isClientConnected()) return false;
-  return ble_->profile() == BleProfile::MeshCore || ble_->profile() == BleProfile::Meshtastic;
+  return ble_->profile() == BleProfile::MeshCore || ble_->profile() == BleProfile::Meshtastic ||
+         ble_->profile() == BleProfile::RNode;
+}
+
+bool CompanionBridge::rnodeBleConnected() const {
+  return ble_ != nullptr && ble_->isClientConnected() && ble_->profile() == BleProfile::RNode;
+}
+
+bool CompanionBridge::hasAnyRNodeClient() const {
+  return rnodeTcpConn_ || rnodeBleConnected() || rnodeSerialActive_;
 }
 
 uint32_t CompanionBridge::currentEpochSec() const {
@@ -91,13 +100,17 @@ void CompanionBridge::startTcpServers() {
   mcTcpServer_.setNoDelay(true);
   mtTcpServer_.begin(mt::kTcpPort);
   mtTcpServer_.setNoDelay(true);
+  rnodeTcpServer_.begin(core::rnode::kTcpPort);
+  rnodeTcpServer_.setNoDelay(true);
   mcFramer_.reset();
   mtFramer_.reset();
+  rnodeNetDecoder_.reset();
   tcpActive_ = true;
   ++revision_;
-  Serial.printf("[COMPANION] TCP APIs listening: Meshtastic %s:%u | MeshCore %s:%u\n",
+  Serial.printf("[COMPANION] TCP APIs listening: Meshtastic %s:%u | MeshCore %s:%u | RNode %s:%u\n",
                 wifi_ ? wifi_->ipAddress() : "0.0.0.0", static_cast<unsigned>(mt::kTcpPort),
-                wifi_ ? wifi_->ipAddress() : "0.0.0.0", static_cast<unsigned>(mc::kTcpPort));
+                wifi_ ? wifi_->ipAddress() : "0.0.0.0", static_cast<unsigned>(mc::kTcpPort),
+                wifi_ ? wifi_->ipAddress() : "0.0.0.0", static_cast<unsigned>(core::rnode::kTcpPort));
 }
 
 void CompanionBridge::stopTcpServers() {
@@ -108,15 +121,22 @@ void CompanionBridge::stopTcpServers() {
   if (mtTcpClient_) {
     mtTcpClient_.stop();
   }
+  if (rnodeTcpClient_) {
+    rnodeTcpClient_.stop();
+  }
   mcTcpServer_.end();
   mtTcpServer_.end();
+  rnodeTcpServer_.end();
   mcFramer_.reset();
   mtFramer_.reset();
+  rnodeNetDecoder_.reset();
   tcpActive_ = false;
   mcTcpConn_ = false;
   mtTcpConn_ = false;
+  rnodeTcpConn_ = false;
   mcPeerIp_[0] = '\0';
   mtPeerIp_[0] = '\0';
+  rnodePeerIp_[0] = '\0';
   ++revision_;
   Serial.println("[COMPANION] TCP APIs stopped");
 }
@@ -193,18 +213,63 @@ void CompanionBridge::pollTcpClients() {
       }
     }
   }
+
+  // --- Reticulum RNode KISS TCP (:7633) ---
+  WiFiClient incomingRn = rnodeTcpServer_.accept();
+  if (incomingRn) {
+    if (rnodeTcpClient_) {
+      rnodeTcpClient_.stop();
+    }
+    rnodeTcpClient_ = incomingRn;
+    rnodeTcpClient_.setNoDelay(true);
+    rnodeNetDecoder_.reset();
+    rnodeTcpConn_ = true;
+    snprintf(rnodePeerIp_, sizeof(rnodePeerIp_), "%s", rnodeTcpClient_.remoteIP().toString().c_str());
+    ++revision_;
+    if (!rnodeSerialActive_) {
+      Serial.printf("[RNODE] TCP client connected: %s\n", rnodePeerIp_);
+    }
+  }
+
+  if (rnodeTcpConn_) {
+    if (!rnodeTcpClient_ || !rnodeTcpClient_.connected()) {
+      rnodeTcpClient_.stop();
+      rnodeTcpConn_ = false;
+      rnodePeerIp_[0] = '\0';
+      rnodeNetDecoder_.reset();
+      ++revision_;
+      if (!rnodeSerialActive_) {
+        Serial.println("[RNODE] TCP client disconnected");
+      }
+    } else {
+      size_t budget = 1024;
+      while (rnodeTcpClient_.available() > 0 && budget-- > 0) {
+        const int b = rnodeTcpClient_.read();
+        if (b < 0) break;
+        if (rnodeNetDecoder_.feedByte(static_cast<uint8_t>(b))) {
+          handleRNodeEvent(rnodeNetDecoder_.event(), RNodeTransport::Tcp);
+        }
+      }
+    }
+  }
 }
 
 void CompanionBridge::pollBleInbound() {
   if (ble_ == nullptr || !ble_->isEnabled()) return;
   size_t len = 0;
-  size_t budget = 6;
+  size_t budget = 8;
   while (budget-- > 0 && ble_->popInboundPacket(rxScratch_, sizeof(rxScratch_), len)) {
     if (len == 0) continue;
     if (ble_->profile() == BleProfile::MeshCore) {
       handleMeshCoreFrame(rxScratch_, len, false);
     } else if (ble_->profile() == BleProfile::Meshtastic) {
       handleMeshtasticToRadio(rxScratch_, len, false);
+    } else if (ble_->profile() == BleProfile::RNode) {
+      for (size_t i = 0; i < len; ++i) {
+        if (rnodeNetDecoder_.feedByte(rxScratch_[i])) {
+          handleRNodeEvent(rnodeNetDecoder_.event(), RNodeTransport::Ble);
+        }
+      }
     }
   }
 }
@@ -221,6 +286,30 @@ void CompanionBridge::tick(uint32_t nowMs) {
 
   pollTcpClients();
   pollBleInbound();
+
+  // Safety watchdog & TX pump for Reticulum RNode split-packet TX state machine
+  if (rnodeTxStage_ != 0U && radio_ != nullptr && !radio_->metrics().transmitting &&
+      (nowMs - rnodeTxStartedMs_) >= 6000U) {
+    rnodeTxStage_ = 0U;
+    uint8_t readyBuf[8]{};
+    const size_t rn = core::rnode::encodeReady(true, readyBuf, sizeof(readyBuf));
+    broadcastRNodeBytes(readyBuf, rn);
+  }
+  pumpRNodeTx();
+
+  // Periodic RNode battery telemetry every 30s while a Reticulum host is attached
+  if (rnodeOnline_ && hasAnyRNodeClient() && (nowMs - rnodeLastBatMs_) >= 30000U) {
+    rnodeLastBatMs_ = nowMs;
+    if (rnodeTcpConn_ && rnodeTcpClient_ && rnodeTcpClient_.connected()) {
+      sendRNodeBattery(RNodeTransport::Tcp);
+    }
+    if (rnodeBleConnected()) {
+      sendRNodeBattery(RNodeTransport::Ble);
+    }
+    if (rnodeSerialActive_) {
+      sendRNodeBattery(RNodeTransport::Serial);
+    }
+  }
 
   const uint32_t postNow = millis();
   if (mtEditActive_ && static_cast<int32_t>(postNow - mtEditStartedMs_) >= 10000) {
@@ -347,7 +436,29 @@ void CompanionBridge::onMeshtasticPeerUpdated(const core::MeshPeer& peer) {
 }
 
 void CompanionBridge::onRawRadioPacket(const radio::RadioPacket& pkt) {
-  if (!initialized_ || radio_ == nullptr || pkt.crcError || pkt.len < 2) return;
+  if (!initialized_ || radio_ == nullptr || pkt.crcError) return;
+
+  // Reticulum RNode mode: strip/reassemble 1-byte RNode air header (up to 508B MTU)
+  // and emit CMD_STAT_RSSI + CMD_STAT_SNR + CMD_DATA over active TCP/BLE/Serial RNode links.
+  if (radio_->config().profile == core::RadioProfile::Reticulum) {
+    if (!hasAnyRNodeClient()) return;
+    if (rnodeReassembler_.feedAirPacket(pkt.data, pkt.len, pkt.rssiDbm, pkt.snrDb, rnodePromisc_)) {
+      ++rnodeRxPkts_;
+      ++txRespCount_;
+      uint8_t statBuf[16]{};
+      size_t sn = core::rnode::encodeStatRssi(rnodeReassembler_.rssiDbm(), statBuf, sizeof(statBuf));
+      if (sn > 0U) broadcastRNodeBytes(statBuf, sn);
+      sn = core::rnode::encodeStatSnr(rnodeReassembler_.snrDb(), statBuf, sizeof(statBuf));
+      if (sn > 0U) broadcastRNodeBytes(statBuf, sn);
+      const size_t dn = core::rnode::encodeKissFrame(
+          core::rnode::kCmdData, rnodeReassembler_.payload(), rnodeReassembler_.payloadLen(),
+          rnodeWireScratch_, sizeof(rnodeWireScratch_), true);
+      if (dn > 0U) broadcastRNodeBytes(rnodeWireScratch_, dn);
+    }
+    return;
+  }
+
+  if (pkt.len < 2) return;
   if (radio_->config().profile != core::RadioProfile::MeshCore) return;
   const bool hasMcClient =
       (mcTcpConn_ && mcTcpClient_ && mcTcpClient_.connected()) ||
@@ -1897,6 +2008,410 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
     mtTcpConn_ = false;
     mtPeerIp_[0] = '\0';
     ++revision_;
+  }
+}
+
+// ============================================================================
+// Reticulum RNode KISS Protocol Engine (TCP :7633 + BLE NUS + USB Serial)
+// Compatible with markqvist/Reticulum RNodeInterface, Sideband & MeshChat.
+// ============================================================================
+
+void CompanionBridge::resetRNodeSession() {
+  rnodeSerialActive_ = false;
+  rnodeOnline_ = false;
+  rnodeTxStage_ = 0U;
+  rnodeTxHead_ = rnodeTxTail_ = rnodeTxCount_ = 0U;
+  rnodeReassembler_.reset();
+  rnodeSerialDecoder_.reset();
+}
+
+void CompanionBridge::feedRNodeSerialByte(uint8_t b) {
+  if (!initialized_) return;
+  if (rnodeSerialDecoder_.feedByte(b)) {
+    handleRNodeEvent(rnodeSerialDecoder_.event(), RNodeTransport::Serial);
+  }
+}
+
+void CompanionBridge::sendRNodeBytes(const uint8_t* data, size_t len, RNodeTransport tr) {
+  if (data == nullptr || len == 0U) return;
+  if (tr == RNodeTransport::Tcp) {
+    if (rnodeTcpConn_ && rnodeTcpClient_ && rnodeTcpClient_.connected()) {
+      rnodeTcpClient_.write(data, len);
+    }
+  } else if (tr == RNodeTransport::Ble) {
+    if (rnodeBleConnected()) {
+      ble_->enqueueRNodeTx(data, len);
+    }
+  } else if (tr == RNodeTransport::Serial) {
+    Serial.write(data, len);
+  }
+}
+
+void CompanionBridge::broadcastRNodeBytes(const uint8_t* data, size_t len) {
+  if (data == nullptr || len == 0U) return;
+  if (rnodeTcpConn_ && rnodeTcpClient_ && rnodeTcpClient_.connected()) {
+    rnodeTcpClient_.write(data, len);
+  }
+  if (rnodeBleConnected()) {
+    ble_->enqueueRNodeTx(data, len);
+  }
+  if (rnodeSerialActive_) {
+    Serial.write(data, len);
+  }
+}
+
+void CompanionBridge::sendRNodeBattery(RNodeTransport tr) {
+  if (bsp_ == nullptr) return;
+  const auto bat = bsp_->power().readBattery();
+  uint8_t state = core::rnode::kBatDischarging;
+  if (bat.chargingGuess) {
+    state = (bat.percent >= 99U) ? core::rnode::kBatCharged : core::rnode::kBatCharging;
+  }
+  uint8_t buf[12]{};
+  const size_t n = core::rnode::encodeStatBattery(state, bat.percent, buf, sizeof(buf));
+  if (n > 0U) sendRNodeBytes(buf, n, tr);
+}
+
+void CompanionBridge::onRadioTxDone(uint32_t, bool ok) {
+  if (!initialized_ || rnodeTxStage_ == 0U || radio_ == nullptr) return;
+
+  if (rnodeTxStage_ == 1U) {
+    if (ok && rnodeActiveSplit_.partCount == 2U && rnodeActiveSplit_.part2Len > 0U) {
+      rnodeTxStage_ = 2U;
+      rnodeTxStartedMs_ = millis();
+      const auto err = radio_->transmit(rnodeActiveSplit_.part2, rnodeActiveSplit_.part2Len);
+      if (err == core::Error::Ok) {
+        return;
+      }
+      ok = false;
+    } else {
+      ok = false;
+    }
+  }
+
+  rnodeTxStage_ = 0U;
+  if (ok) {
+    ++rnodeTxPkts_;
+  } else {
+    uint8_t errBuf[8]{};
+    const size_t en = core::rnode::encodeSingleByteCmd(core::rnode::kCmdError,
+                                                       core::rnode::kErrTxFailed, errBuf,
+                                                       sizeof(errBuf));
+    broadcastRNodeBytes(errBuf, en);
+  }
+
+  uint8_t readyBuf[8]{};
+  const size_t rn =
+      core::rnode::encodeReady(rnodeTxCount_ < kRNodeTxQueueCap, readyBuf, sizeof(readyBuf));
+  broadcastRNodeBytes(readyBuf, rn);
+  pumpRNodeTx();
+}
+
+void CompanionBridge::pumpRNodeTx() {
+  if (!initialized_ || radio_ == nullptr || rnodeTxStage_ != 0U || rnodeTxCount_ == 0U) return;
+  if (radio_->metrics().transmitting) return;
+  if (radio_->config().profile != core::RadioProfile::Reticulum || !rnodeOnline_) return;
+
+  const RNodeTxSlot slot = rnodeTxQueue_[rnodeTxHead_];
+  rnodeTxHead_ = (rnodeTxHead_ + 1U) % kRNodeTxQueueCap;
+  --rnodeTxCount_;
+
+  if (radio_->metrics().listenOnly) {
+    uint8_t readyBuf[8]{};
+    const size_t rn = core::rnode::encodeReady(true, readyBuf, sizeof(readyBuf));
+    broadcastRNodeBytes(readyBuf, rn);
+    return;
+  }
+
+  const uint8_t seq = static_cast<uint8_t>(esp_random() & 0x0FU);
+  if (!core::rnode::buildAirFrames(slot.data, slot.len, seq, rnodePromisc_, rnodeActiveSplit_)) {
+    return;
+  }
+
+  rnodeTxStage_ = (rnodeActiveSplit_.partCount == 2U) ? 1U : 2U;
+  rnodeTxStartedMs_ = millis();
+  const auto err = radio_->transmit(rnodeActiveSplit_.part1, rnodeActiveSplit_.part1Len);
+  if (err != core::Error::Ok) {
+    rnodeTxStage_ = 0U;
+    uint8_t errBuf[8]{};
+    const size_t en = core::rnode::encodeSingleByteCmd(core::rnode::kCmdError,
+                                                       core::rnode::kErrTxFailed, errBuf,
+                                                       sizeof(errBuf));
+    broadcastRNodeBytes(errBuf, en);
+    uint8_t readyBuf[8]{};
+    const size_t rn = core::rnode::encodeReady(true, readyBuf, sizeof(readyBuf));
+    broadcastRNodeBytes(readyBuf, rn);
+  }
+}
+
+void CompanionBridge::handleRNodeEvent(const core::rnode::KissEvent& ev, RNodeTransport tr) {
+  if (!initialized_ || radio_ == nullptr || ev.data == nullptr || ev.len == 0U) return;
+  namespace rn = core::rnode;
+
+  if (tr == RNodeTransport::Serial && !rnodeSerialActive_ &&
+      (ev.cmd == rn::kCmdDetect || ev.cmd == rn::kCmdRadioState || ev.cmd == rn::kCmdFrequency)) {
+    rnodeSerialActive_ = true;
+    ++revision_;
+  }
+  ++rxCmdCount_;
+
+  uint8_t out[24]{};
+  auto sendOut = [&](size_t n) {
+    if (n > 0U) {
+      sendRNodeBytes(out, n, tr);
+      ++txRespCount_;
+    }
+  };
+
+  switch (ev.cmd) {
+    case rn::kCmdDetect:
+      if (ev.data[0] == rn::kDetectReq) {
+        sendOut(rn::encodeDetectResp(out, sizeof(out)));
+      }
+      break;
+
+    case rn::kCmdFwVersion:
+      sendOut(rn::encodeFwVersion(out, sizeof(out)));
+      break;
+
+    case rn::kCmdPlatform:
+      sendOut(rn::encodePlatform(out, sizeof(out)));
+      break;
+
+    case rn::kCmdMcu:
+      sendOut(rn::encodeMcu(out, sizeof(out)));
+      break;
+
+    case rn::kCmdBoard:
+      sendOut(rn::encodeSingleByteCmd(rn::kCmdBoard, 0x35U, out, sizeof(out)));
+      break;
+
+    case rn::kCmdFrequency:
+      if (ev.len >= 4U) {
+        const uint32_t req = (static_cast<uint32_t>(ev.data[0]) << 24) |
+                             (static_cast<uint32_t>(ev.data[1]) << 16) |
+                             (static_cast<uint32_t>(ev.data[2]) << 8) |
+                             static_cast<uint32_t>(ev.data[3]);
+        if (req >= 150000000U && req <= 960000000U) {
+          rnodeFreqHz_ = req;
+          if (rnodeOnline_) {
+            const uint16_t pre = rn::computePreambleSymbols(rnodeBwHz_, rnodeSf_, rnodeCr_);
+            radio_->applyRNodeRfConfig(rnodeFreqHz_, rnodeBwHz_, rnodeSf_, rnodeCr_,
+                                       static_cast<int8_t>(rnodeTxPower_), pre, true);
+          }
+        }
+        const uint32_t reportHz = (rnodeFreqHz_ != 0U) ? rnodeFreqHz_ : radio_->exactFreqHz();
+        sendOut(rn::encodeU32BeCmd(rn::kCmdFrequency, reportHz, out, sizeof(out)));
+      }
+      break;
+
+    case rn::kCmdBandwidth:
+      if (ev.len >= 4U) {
+        const uint32_t req = (static_cast<uint32_t>(ev.data[0]) << 24) |
+                             (static_cast<uint32_t>(ev.data[1]) << 16) |
+                             (static_cast<uint32_t>(ev.data[2]) << 8) |
+                             static_cast<uint32_t>(ev.data[3]);
+        if (req > 0U) {
+          rnodeBwHz_ = rn::snapBandwidthHz(req);
+          if (rnodeOnline_) {
+            const uint16_t pre = rn::computePreambleSymbols(rnodeBwHz_, rnodeSf_, rnodeCr_);
+            radio_->applyRNodeRfConfig(rnodeFreqHz_, rnodeBwHz_, rnodeSf_, rnodeCr_,
+                                       static_cast<int8_t>(rnodeTxPower_), pre, true);
+          }
+        }
+        const uint32_t reportBw = (rnodeBwHz_ != 0U) ? rnodeBwHz_ : radio_->config().bwHz;
+        sendOut(rn::encodeU32BeCmd(rn::kCmdBandwidth, reportBw, out, sizeof(out)));
+      }
+      break;
+
+    case rn::kCmdTxPower: {
+      const uint8_t req = ev.data[0];
+      if (req != 0xFFU) {
+        const int8_t maxPwr = radio_->maxTxPowerDbm();
+        int8_t pwr = static_cast<int8_t>(req);
+        if (pwr < 0) pwr = 0;
+        if (pwr > maxPwr) pwr = maxPwr;
+        rnodeTxPower_ = static_cast<uint8_t>(pwr);
+        if (rnodeOnline_) {
+          const uint16_t pre = rn::computePreambleSymbols(rnodeBwHz_, rnodeSf_, rnodeCr_);
+          radio_->applyRNodeRfConfig(rnodeFreqHz_, rnodeBwHz_, rnodeSf_, rnodeCr_,
+                                     static_cast<int8_t>(rnodeTxPower_), pre, true);
+        }
+      }
+      const uint8_t reportPwr = (rnodeTxPower_ != 0xFFU)
+                                    ? rnodeTxPower_
+                                    : static_cast<uint8_t>(radio_->config().txPowerDbm < 0
+                                                               ? 0
+                                                               : radio_->config().txPowerDbm);
+      sendOut(rn::encodeSingleByteCmd(rn::kCmdTxPower, reportPwr, out, sizeof(out)));
+      break;
+    }
+
+    case rn::kCmdSf: {
+      const uint8_t req = ev.data[0];
+      if (req != 0xFFU) {
+        rnodeSf_ = (req < 5U) ? 5U : ((req > 12U) ? 12U : req);
+        if (rnodeOnline_) {
+          const uint16_t pre = rn::computePreambleSymbols(rnodeBwHz_, rnodeSf_, rnodeCr_);
+          radio_->applyRNodeRfConfig(rnodeFreqHz_, rnodeBwHz_, rnodeSf_, rnodeCr_,
+                                     static_cast<int8_t>(rnodeTxPower_), pre, true);
+        }
+      }
+      const uint8_t reportSf = (rnodeSf_ != 0U) ? rnodeSf_ : radio_->config().sf;
+      sendOut(rn::encodeSingleByteCmd(rn::kCmdSf, reportSf, out, sizeof(out)));
+      break;
+    }
+
+    case rn::kCmdCr: {
+      const uint8_t req = ev.data[0];
+      if (req != 0xFFU) {
+        rnodeCr_ = (req < 5U) ? 5U : ((req > 8U) ? 8U : req);
+        if (rnodeOnline_) {
+          const uint16_t pre = rn::computePreambleSymbols(rnodeBwHz_, rnodeSf_, rnodeCr_);
+          radio_->applyRNodeRfConfig(rnodeFreqHz_, rnodeBwHz_, rnodeSf_, rnodeCr_,
+                                     static_cast<int8_t>(rnodeTxPower_), pre, true);
+        }
+      }
+      sendOut(rn::encodeSingleByteCmd(rn::kCmdCr, rnodeCr_, out, sizeof(out)));
+      break;
+    }
+
+    case rn::kCmdStAlock:
+      if (ev.len >= 2U) {
+        rnodeStAlock_ = (static_cast<uint16_t>(ev.data[0]) << 8) | static_cast<uint16_t>(ev.data[1]);
+        sendOut(rn::encodeU16BeCmd(rn::kCmdStAlock, rnodeStAlock_, out, sizeof(out)));
+      }
+      break;
+
+    case rn::kCmdLtAlock:
+      if (ev.len >= 2U) {
+        rnodeLtAlock_ = (static_cast<uint16_t>(ev.data[0]) << 8) | static_cast<uint16_t>(ev.data[1]);
+        sendOut(rn::encodeU16BeCmd(rn::kCmdLtAlock, rnodeLtAlock_, out, sizeof(out)));
+      }
+      break;
+
+    case rn::kCmdPromisc:
+      rnodePromisc_ = (ev.data[0] == 0x01U);
+      sendOut(rn::encodeSingleByteCmd(rn::kCmdPromisc, rnodePromisc_ ? 0x01U : 0x00U, out,
+                                      sizeof(out)));
+      break;
+
+    case rn::kCmdRadioLock: {
+      const bool locked = (rnodeFreqHz_ == 0U || rnodeBwHz_ == 0U || rnodeSf_ == 0U ||
+                           rnodeTxPower_ == 0xFFU);
+      sendOut(rn::encodeSingleByteCmd(rn::kCmdRadioLock, locked ? 0x01U : 0x00U, out, sizeof(out)));
+      break;
+    }
+
+    case rn::kCmdRadioState: {
+      const uint8_t req = ev.data[0];
+      if (req == rn::kRadioStateOff) {
+        rnodeOnline_ = false;
+        rnodeTxStage_ = 0U;
+        rnodeReassembler_.reset();
+        if (radio_->config().profile == core::RadioProfile::Reticulum) {
+          radio_->setEnabled(false);
+        }
+        sendOut(rn::encodeSingleByteCmd(rn::kCmdRadioState, rn::kRadioStateOff, out, sizeof(out)));
+        ++revision_;
+      } else if (req == rn::kRadioStateOn) {
+        const bool locked = (rnodeFreqHz_ == 0U || rnodeBwHz_ == 0U || rnodeSf_ == 0U ||
+                             rnodeTxPower_ == 0xFFU);
+        if (locked) {
+          rnodeOnline_ = false;
+          sendOut(
+              rn::encodeSingleByteCmd(rn::kCmdRadioState, rn::kRadioStateOff, out, sizeof(out)));
+        } else {
+          const uint16_t pre = rn::computePreambleSymbols(rnodeBwHz_, rnodeSf_, rnodeCr_);
+          const auto err = radio_->applyRNodeRfConfig(
+              rnodeFreqHz_, rnodeBwHz_, rnodeSf_, rnodeCr_, static_cast<int8_t>(rnodeTxPower_),
+              pre, true);
+          rnodeOnline_ = (err == core::Error::Ok);
+          rnodeReassembler_.reset();
+          if (!rnodeOnline_) {
+            sendOut(rn::encodeSingleByteCmd(rn::kCmdError, rn::kErrInitRadio, out, sizeof(out)));
+          }
+          sendOut(rn::encodeSingleByteCmd(rn::kCmdRadioState,
+                                          rnodeOnline_ ? rn::kRadioStateOn : rn::kRadioStateOff,
+                                          out, sizeof(out)));
+          if (rnodeOnline_) {
+            sendOut(rn::encodeReady(true, out, sizeof(out)));
+            sendRNodeBattery(tr);
+            rnodeLastBatMs_ = millis();
+            if (!rnodeSerialActive_) {
+              Serial.printf("[RNODE] Online: %lu Hz BW=%lu SF%u CR4/%u %ddBm pre=%u\n",
+                            static_cast<unsigned long>(rnodeFreqHz_),
+                            static_cast<unsigned long>(rnodeBwHz_),
+                            static_cast<unsigned>(rnodeSf_), static_cast<unsigned>(rnodeCr_),
+                            static_cast<int>(rnodeTxPower_), static_cast<unsigned>(pre));
+            }
+          }
+          ++revision_;
+        }
+      } else {
+        sendOut(rn::encodeSingleByteCmd(rn::kCmdRadioState,
+                                        rnodeOnline_ ? rn::kRadioStateOn : rn::kRadioStateOff, out,
+                                        sizeof(out)));
+      }
+      break;
+    }
+
+    case rn::kCmdReady:
+      sendOut(rn::encodeReady(rnodeTxCount_ < kRNodeTxQueueCap, out, sizeof(out)));
+      break;
+
+    case rn::kCmdStatRx:
+      sendOut(rn::encodeU32BeCmd(rn::kCmdStatRx, rnodeRxPkts_, out, sizeof(out)));
+      break;
+
+    case rn::kCmdStatTx:
+      sendOut(rn::encodeU32BeCmd(rn::kCmdStatTx, rnodeTxPkts_, out, sizeof(out)));
+      break;
+
+    case rn::kCmdStatRssi:
+      sendOut(rn::encodeStatRssi(radio_->metrics().lastRssiDbm, out, sizeof(out)));
+      break;
+
+    case rn::kCmdRandom:
+      sendOut(rn::encodeSingleByteCmd(rn::kCmdRandom, static_cast<uint8_t>(esp_random() & 0xFFU),
+                                      out, sizeof(out)));
+      break;
+
+    case rn::kCmdLeave:
+      if (tr == RNodeTransport::Serial) {
+        rnodeSerialActive_ = false;
+        rnodeSerialDecoder_.reset();
+      }
+      rnodeOnline_ = false;
+      ++revision_;
+      break;
+
+    case rn::kCmdFbExt:
+      sendOut(rn::encodeSingleByteCmd(rn::kCmdFbExt, 0xFFU, out, sizeof(out)));
+      break;
+
+    case rn::kCmdData:
+      if (!rnodeOnline_) {
+        sendOut(rn::encodeSingleByteCmd(rn::kCmdError, rn::kErrTxFailed, out, sizeof(out)));
+        break;
+      }
+      if (ev.len > rn::kMtu) break;
+      if (rnodeTxCount_ >= kRNodeTxQueueCap) {
+        sendOut(rn::encodeSingleByteCmd(rn::kCmdError, rn::kErrQueueFull, out, sizeof(out)));
+        break;
+      }
+      {
+        RNodeTxSlot& slot = rnodeTxQueue_[rnodeTxTail_];
+        slot.len = static_cast<uint16_t>(ev.len);
+        std::memcpy(slot.data, ev.data, ev.len);
+        rnodeTxTail_ = (rnodeTxTail_ + 1U) % kRNodeTxQueueCap;
+        ++rnodeTxCount_;
+        pumpRNodeTx();
+      }
+      break;
+
+    default:
+      break;
   }
 }
 

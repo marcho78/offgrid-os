@@ -18,6 +18,7 @@ constexpr const char* kNvsRadioKey = "radio_v1";
 constexpr const char* kNvsRadioMtKey = "rad_mt_v1";
 constexpr const char* kNvsRadioMcKey = "rad_mc_v1";
 constexpr const char* kNvsRadioRawKey = "rad_raw_v1";
+constexpr const char* kNvsRadioRnodeKey = "rad_rns_v1";
 constexpr const char* kNvsMtOkMqttKey = "mt_ok_mqtt";
 constexpr uint32_t kAgcResetIntervalMs = 300000U;  // 5 minutes (idle-only)
 constexpr uint32_t kAgcResetDeferMs = 10000U;      // Defer 10 s if mid-RX/TX
@@ -121,6 +122,8 @@ const char* RadioService::nvsKeyForProfile(core::RadioProfile profile) {
       return kNvsRadioMtKey;
     case core::RadioProfile::MeshCore:
       return kNvsRadioMcKey;
+    case core::RadioProfile::Reticulum:
+      return kNvsRadioRnodeKey;
     case core::RadioProfile::RawLoRa:
     default:
       return kNvsRadioRawKey;
@@ -134,6 +137,8 @@ core::RadioConfig RadioService::defaultConfigForProfile(core::RadioProfile profi
     core::applyPresetToConfig(cfg, core::ModemPresetId::MeshLongTurbo);
   } else if (profile == core::RadioProfile::MeshCore) {
     core::applyPresetToConfig(cfg, core::ModemPresetId::MeshCoreUsWest);
+  } else if (profile == core::RadioProfile::Reticulum) {
+    core::applyPresetToConfig(cfg, core::ModemPresetId::ReticulumDefault);
   } else {
     core::applyPresetToConfig(cfg, core::ModemPresetId::RawBalanced);
   }
@@ -141,7 +146,7 @@ core::RadioConfig RadioService::defaultConfigForProfile(core::RadioProfile profi
 }
 
 core::Error RadioService::loadConfigFromNvs() {
-  for (size_t i = 0; i < 3; ++i) {
+  for (size_t i = 0; i < kProfileCount; ++i) {
     savedProfiles_[i] = defaultConfigForProfile(static_cast<core::RadioProfile>(i));
   }
 
@@ -152,7 +157,7 @@ core::Error RadioService::loadConfigFromNvs() {
   }
 
   // Load each per-protocol saved radio profile
-  for (size_t i = 0; i < 3; ++i) {
+  for (size_t i = 0; i < kProfileCount; ++i) {
     const auto prof = static_cast<core::RadioProfile>(i);
     const char* key = nvsKeyForProfile(prof);
     core::RadioConfig raw{};
@@ -173,7 +178,7 @@ core::Error RadioService::loadConfigFromNvs() {
     config_ = core::sanitizeRadioConfig(raw);
   }
   const size_t activeIdx = static_cast<size_t>(config_.profile);
-  if (activeIdx < 3) {
+  if (activeIdx < kProfileCount) {
     savedProfiles_[activeIdx] = config_;
     prefs.putBytes(nvsKeyForProfile(config_.profile), &config_, sizeof(config_));
   }
@@ -205,7 +210,7 @@ core::Error RadioService::saveConfigToNvs() const {
 
 const core::RadioConfig& RadioService::savedProfileConfig(core::RadioProfile profile) const {
   const size_t idx = static_cast<size_t>(profile);
-  return savedProfiles_[idx < 3 ? idx : 0];
+  return savedProfiles_[idx < kProfileCount ? idx : 0];
 }
 
 core::Error RadioService::saveProfileConfig(core::RadioProfile profile,
@@ -217,7 +222,7 @@ core::Error RadioService::saveProfileConfig(core::RadioProfile profile,
     return applyConfig(clean, true);
   }
   const size_t idx = static_cast<size_t>(profile);
-  if (idx < 3) {
+  if (idx < kProfileCount) {
     savedProfiles_[idx] = clean;
   }
   Preferences prefs;
@@ -230,12 +235,12 @@ core::Error RadioService::saveProfileConfig(core::RadioProfile profile,
 
 core::Error RadioService::switchProfile(core::RadioProfile target) {
   const size_t curIdx = static_cast<size_t>(config_.profile);
-  if (curIdx < 3) {
+  if (curIdx < kProfileCount) {
     savedProfiles_[curIdx] = config_;
   }
   const size_t nextIdx = static_cast<size_t>(target);
   core::RadioConfig nextCfg =
-      (nextIdx < 3) ? savedProfiles_[nextIdx] : defaultConfigForProfile(target);
+      (nextIdx < kProfileCount) ? savedProfiles_[nextIdx] : defaultConfigForProfile(target);
   nextCfg.profile = target;
   return applyConfig(nextCfg, true);
 }
@@ -442,7 +447,10 @@ core::Error RadioService::configureHardware(const core::RadioConfig& cfg) {
   metrics_.transmitting = false;
   metrics_.listening = false;
 
-  int16_t st = radio_->setFrequency(static_cast<float>(cfg.freqKhz) / 1000.0f);
+  const float freqMhz = (exactFreqHz_ != 0U)
+                            ? (static_cast<float>(exactFreqHz_) / 1000000.0f)
+                            : (static_cast<float>(cfg.freqKhz) / 1000.0f);
+  int16_t st = radio_->setFrequency(freqMhz);
   if (st == RADIOLIB_ERR_NONE) {
     st = radio_->setBandwidth(static_cast<float>(cfg.bwHz) / 1000.0f);
   }
@@ -505,9 +513,10 @@ core::Error RadioService::startRxMode() {
 }
 
 core::Error RadioService::applyConfig(const core::RadioConfig& cfg, bool saveToNvs) {
-  config_ = core::sanitizeRadioConfig(cfg);
+  exactFreqHz_ = 0U;
+  config_ = core::sanitizeRadioConfig(cfg, maxTxPowerDbm());
   const size_t idx = static_cast<size_t>(config_.profile);
-  if (idx < 3) {
+  if (idx < kProfileCount) {
     savedProfiles_[idx] = config_;
   }
   if (saveToNvs) {
@@ -527,6 +536,63 @@ core::Error RadioService::applyConfig(const core::RadioConfig& cfg, bool saveToN
   radio_->sleep(true);
   femSetSleepMode();
   return core::Error::Ok;
+}
+
+core::Error RadioService::applyRNodeRfConfig(uint32_t freqHz,
+                                             uint32_t bwHz,
+                                             uint8_t sf,
+                                             uint8_t crDenom,
+                                             int8_t txPowerDbm,
+                                             uint16_t preambleSymbols,
+                                             bool radioOn) {
+  const size_t prevIdx = static_cast<size_t>(config_.profile);
+  if (prevIdx < kProfileCount) {
+    savedProfiles_[prevIdx] = config_;
+  }
+
+  core::RadioConfig next = savedProfiles_[static_cast<size_t>(core::RadioProfile::Reticulum)];
+  next.profile = core::RadioProfile::Reticulum;
+  next.preset = core::ModemPresetId::ReticulumDefault;
+  const uint32_t clampedHz =
+      (freqHz < 150000000U) ? 150000000U : ((freqHz > 960000000U) ? 960000000U : freqHz);
+  next.freqKhz = (clampedHz + 500U) / 1000U;
+  if (!core::isFrequencyInRegion(next.region, next.freqKhz)) {
+    next.region = core::RegionId::Wideband;
+  }
+  next.bwHz = core::rnode::snapBandwidthHz(bwHz);
+  next.sf = (sf < 5U) ? 5U : ((sf > 12U) ? 12U : sf);
+  next.crDenom = (crDenom < 5U) ? 5U : ((crDenom > 8U) ? 8U : crDenom);
+  const int8_t maxPwr = maxTxPowerDbm();
+  next.txPowerDbm = (txPowerDbm < -9) ? -9 : ((txPowerDbm > maxPwr) ? maxPwr : txPowerDbm);
+  next.preambleLen =
+      (preambleSymbols < core::rnode::kMinPreambleSymbols)
+          ? core::rnode::kMinPreambleSymbols
+          : ((preambleSymbols > 256U) ? 256U : preambleSymbols);
+  next.syncWord = core::rnode::kDefaultSyncWord;
+  next.crcEnabled = true;
+  next.invertIq = false;
+
+  exactFreqHz_ = clampedHz;
+  config_ = core::sanitizeRadioConfig(next, maxPwr);
+  savedProfiles_[static_cast<size_t>(core::RadioProfile::Reticulum)] = config_;
+  metrics_.enabled = radioOn;
+
+  if (!metrics_.initialized) {
+    return core::Error::NotInitialized;
+  }
+  if (!radioOn) {
+    metrics_.transmitting = false;
+    metrics_.listening = false;
+    radio_->sleep(true);
+    femSetSleepMode();
+    return core::Error::Ok;
+  }
+  const core::Error err = configureHardware(config_);
+  if (err != core::Error::Ok) {
+    return err;
+  }
+  lastAgcResetMs_ = millis();
+  return startRxMode();
 }
 
 core::Error RadioService::setEnabled(bool on) {

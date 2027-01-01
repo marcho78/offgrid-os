@@ -822,7 +822,7 @@ void WebConsoleServer::handleStatus() {
     j.appendf("%s%d", i ? "," : "", static_cast<int>(hist[i]));
   }
   j.append("],\"savedProfiles\":[");
-  for (size_t i = 0; i < 3; ++i) {
+  for (size_t i = 0; i < 4; ++i) {
     const auto& sp = radio_->savedProfileConfig(static_cast<core::RadioProfile>(i));
     j.appendf("%s{\"profile\":%u,\"region\":%u,\"preset\":%u,\"freqKhz\":%lu,\"bwHz\":%lu,"
               "\"sf\":%u,\"crDenom\":%u,\"txPowerDbm\":%d,\"preambleLen\":%u,\"syncWord\":%u,"
@@ -936,10 +936,23 @@ void WebConsoleServer::handleStatus() {
             static_cast<unsigned>(ble_->bondedCount()));
   j.appendQuoted(ble_->statusText());
   j.append("},\"companion\":{");
-  j.appendf("\"tcpActive\":%s,\"mcTcpConn\":%s,\"mtTcpConn\":%s,\"rxCmds\":%lu,\"txResps\":%lu},",
+  j.appendf("\"tcpActive\":%s,\"mcTcpConn\":%s,\"mtTcpConn\":%s,\"rnodeTcpConn\":%s,"
+            "\"rnodeBleConn\":%s,\"rnodeSerialActive\":%s,\"rnodeOnline\":%s,"
+            "\"rnodeRx\":%lu,\"rnodeTx\":%lu,\"rnodeFreqHz\":%lu,\"rnodeBwHz\":%lu,"
+            "\"rnodeSf\":%u,\"rnodeCr\":%u,\"rxCmds\":%lu,\"txResps\":%lu},",
             companion_->tcpServerActive() ? "true" : "false",
             companion_->mcTcpConnected() ? "true" : "false",
             companion_->mtTcpConnected() ? "true" : "false",
+            companion_->rnodeTcpConnected() ? "true" : "false",
+            companion_->rnodeBleConnected() ? "true" : "false",
+            companion_->rnodeSerialActive() ? "true" : "false",
+            companion_->rnodeOnline() ? "true" : "false",
+            static_cast<unsigned long>(companion_->rnodeRxCount()),
+            static_cast<unsigned long>(companion_->rnodeTxCount()),
+            static_cast<unsigned long>(companion_->rnodeFreqHz()),
+            static_cast<unsigned long>(companion_->rnodeBwHz()),
+            static_cast<unsigned>(companion_->rnodeSf()),
+            static_cast<unsigned>(companion_->rnodeCr()),
             static_cast<unsigned long>(companion_->rxCmdCount()),
             static_cast<unsigned long>(companion_->txRespCount()));
   j.append("\"web\":{");
@@ -1165,8 +1178,9 @@ void WebConsoleServer::handleRadioSwitch() {
   const String body = server_.arg("plain");
   int64_t prof = 0;
   if (!core::web::jsonGetInt(body.c_str(), body.length(), "profile", prof) || prof < 0 ||
-      prof > 2) {
-    sendErrJson(422, "VALIDATION_ERROR", "profile must be 0 (Meshtastic), 1 (MeshCore), or 2 (Raw)");
+      prof > 3) {
+    sendErrJson(422, "VALIDATION_ERROR",
+                "profile must be 0 (Meshtastic), 1 (MeshCore), 2 (Raw), or 3 (Reticulum)");
     return;
   }
   if (hooks_.onRadioProfileSwitched != nullptr) {
@@ -1203,7 +1217,7 @@ void WebConsoleServer::handleRadioConfig() {
     return;
   }
 
-  if (core::web::jsonGetInt(s, n, "profile", iv) && iv >= 0 && iv <= 2) {
+  if (core::web::jsonGetInt(s, n, "profile", iv) && iv >= 0 && iv <= 3) {
     cfg.profile = static_cast<core::RadioProfile>(iv);
   }
   if (core::web::jsonGetInt(s, n, "region", iv) && iv >= 0 &&
@@ -2030,7 +2044,7 @@ void WebConsoleServer::handleBleAction() {
 
   int64_t iv = 0;
   bool bv = false;
-  if (core::web::jsonGetInt(s, n, "profile", iv) && iv >= 0 && iv <= 2) {
+  if (core::web::jsonGetInt(s, n, "profile", iv) && iv >= 0 && iv <= 3) {
     ble_->setProfile(static_cast<BleProfile>(iv));
   }
   if (core::web::jsonGetBool(s, n, "clearBonds", bv) && bv) {
@@ -4465,7 +4479,7 @@ void WebConsoleServer::handleBackupRestore() {
 
   // 5. BLE Profile
   if (core::web::jsonGetObject(s, n, "ble", sub, subLen)) {
-    if (core::web::jsonGetInt(sub, subLen, "profile", iv) && iv >= 0 && iv <= 2) {
+    if (core::web::jsonGetInt(sub, subLen, "profile", iv) && iv >= 0 && iv <= 3) {
       ble_->setProfile(static_cast<BleProfile>(iv));
       ++restoredSections;
     }

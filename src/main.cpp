@@ -196,11 +196,20 @@ void onRadioRx(const lily::radio::RadioPacket& pkt, void*) {
   gShell.state().signalBars =
       lily::radio::RadioService::rssiToSignalBars(pkt.rssiDbm, gRadio.metrics().enabled);
   gShell.setTransientLivePill(lily::ui::LivePillMode::Rx, pill, 4000);
-  Serial.printf("[RADIO RX] len=%u rssi=%.1f dBm snr=%.1f dB crcErr=%d\n", pkt.len,
-                static_cast<double>(pkt.rssiDbm), static_cast<double>(pkt.snrDb),
-                pkt.crcError ? 1 : 0);
+  const bool rnodeSerial = (gCompanion != nullptr && gCompanion->rnodeSerialActive());
+  if (!rnodeSerial) {
+    Serial.printf("[RADIO RX] len=%u rssi=%.1f dBm snr=%.1f dB crcErr=%d\n", pkt.len,
+                  static_cast<double>(pkt.rssiDbm), static_cast<double>(pkt.snrDb),
+                  pkt.crcError ? 1 : 0);
+  }
   if (gCompanion != nullptr) {
     gCompanion->onRawRadioPacket(pkt);
+  }
+  if (gRadio.config().profile == lily::core::RadioProfile::Reticulum) {
+    if (gLuaRt != nullptr && gLuaRt->isRunning()) {
+      gLuaRt->dispatchRadioRx(pkt);
+    }
+    return;
   }
   if (gSecNotes != nullptr && !pkt.crcError &&
       lily::core::secnote::isSecureNoteWireFrame(pkt.data, pkt.len)) {
@@ -227,9 +236,15 @@ void onRadioTxDone(uint32_t airtimeMs, bool ok, void*) {
     gShell.clearTransientLivePill();
     gShell.showToast("LoRa TX timeout", lily::ui::ToastTone::Alert, 2200);
   }
-  Serial.printf("[RADIO TX] ok=%d airtime=%lu ms totalTx=%lu\n", ok ? 1 : 0,
-                static_cast<unsigned long>(airtimeMs),
-                static_cast<unsigned long>(gRadio.metrics().txCount));
+  const bool rnodeSerial = (gCompanion != nullptr && gCompanion->rnodeSerialActive());
+  if (!rnodeSerial) {
+    Serial.printf("[RADIO TX] ok=%d airtime=%lu ms totalTx=%lu\n", ok ? 1 : 0,
+                  static_cast<unsigned long>(airtimeMs),
+                  static_cast<unsigned long>(gRadio.metrics().txCount));
+  }
+  if (gCompanion != nullptr) {
+    gCompanion->onRadioTxDone(airtimeMs, ok);
+  }
   if (gMesh != nullptr) {
     gMesh->handleTxDone(airtimeMs, ok);
   }
@@ -253,10 +268,13 @@ void onQuickListenOnlyToggle(bool listenOnly, void*) {
 }
 
 void onQuickRadioProfileSwitch(uint8_t profileIdx, void*) {
-  const auto target = (profileIdx == 1U)
-                          ? lily::core::RadioProfile::MeshCore
-                          : ((profileIdx == 2U) ? lily::core::RadioProfile::RawLoRa
-                                                : lily::core::RadioProfile::Meshtastic);
+  lily::core::RadioProfile target = lily::core::RadioProfile::Meshtastic;
+  if (profileIdx == 1U) target = lily::core::RadioProfile::MeshCore;
+  else if (profileIdx == 2U) target = lily::core::RadioProfile::RawLoRa;
+  else if (profileIdx == 3U) target = lily::core::RadioProfile::Reticulum;
+  if (gCompanion != nullptr && target != lily::core::RadioProfile::Reticulum) {
+    gCompanion->resetRNodeSession();
+  }
   const auto err = gRadio.switchProfile(target);
   if (gMesh != nullptr) {
     gMesh->syncDefaultMeshtasticChannel();
@@ -270,9 +288,12 @@ void onQuickRadioProfileSwitch(uint8_t profileIdx, void*) {
 
   // Keep BLE companion profile synced when not in Keyboard HID mode
   if (gBle != nullptr && gBle->profile() != lily::conn::BleProfile::Keyboard) {
-    const auto bleProf = (rc.profile == lily::core::RadioProfile::MeshCore)
-                             ? lily::conn::BleProfile::MeshCore
-                             : lily::conn::BleProfile::Meshtastic;
+    lily::conn::BleProfile bleProf = lily::conn::BleProfile::Meshtastic;
+    if (rc.profile == lily::core::RadioProfile::MeshCore) {
+      bleProf = lily::conn::BleProfile::MeshCore;
+    } else if (rc.profile == lily::core::RadioProfile::Reticulum) {
+      bleProf = lily::conn::BleProfile::RNode;
+    }
     gBle->setProfile(bleProf);
     snprintf(st.bleLabel, sizeof(st.bleLabel), "%s", lily::conn::bleProfileName(gBle->profile()));
   }
@@ -1070,6 +1091,13 @@ void loop() {
 
   while (Serial.available() > 0) {
     const int c = Serial.read();
+    if (c < 0) break;
+    // When in Reticulum RNode mode, route KISS serial frames (0xC0...) directly to RNode engine
+    if (gCompanion != nullptr && gRadio.config().profile == lily::core::RadioProfile::Reticulum &&
+        (gCompanion->rnodeSerialActive() || static_cast<uint8_t>(c) == lily::core::rnode::kFend)) {
+      gCompanion->feedRNodeSerialByte(static_cast<uint8_t>(c));
+      continue;
+    }
     if (c == 0x02) {
       gUsbTransfer.handleCommand();
       break;  // Yield back to LVGL / radio between files so UI stays responsive
@@ -1280,7 +1308,9 @@ void loop() {
         gBridge.isMirrorCaptureEnabled() ||
         (gWebConsole != nullptr &&
          (gWebConsole->isOtaActive() || gWebConsole->hasRecentClient(now, 120000U))) ||
-        (gCompanion != nullptr && (gCompanion->mcTcpConnected() || gCompanion->mtTcpConnected())) ||
+        (gCompanion != nullptr &&
+         (gCompanion->mcTcpConnected() || gCompanion->mtTcpConnected() ||
+          gCompanion->rnodeTcpConnected())) ||
         (gMqtt != nullptr && gMqtt->config().enabled) ||
         (gAgent != nullptr && gAgent->isBusy());
     const bool wantWifiPs =
@@ -1314,9 +1344,12 @@ void loop() {
     if (gRadio.config().profile != gLastSyncedRadioProfile) {
       gLastSyncedRadioProfile = gRadio.config().profile;
       if (gBle != nullptr && gBle->profile() != lily::conn::BleProfile::Keyboard) {
-        const auto wantBle = (gRadio.config().profile == lily::core::RadioProfile::MeshCore)
-                                 ? lily::conn::BleProfile::MeshCore
-                                 : lily::conn::BleProfile::Meshtastic;
+        lily::conn::BleProfile wantBle = lily::conn::BleProfile::Meshtastic;
+        if (gRadio.config().profile == lily::core::RadioProfile::MeshCore) {
+          wantBle = lily::conn::BleProfile::MeshCore;
+        } else if (gRadio.config().profile == lily::core::RadioProfile::Reticulum) {
+          wantBle = lily::conn::BleProfile::RNode;
+        }
         if (gBle->profile() != wantBle) {
           gBle->setProfile(wantBle);
           snprintf(gShell.state().bleLabel, sizeof(gShell.state().bleLabel), "%s",

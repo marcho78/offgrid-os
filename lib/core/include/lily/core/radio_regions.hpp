@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include "lily/core/radio_types.hpp"
+#include "lily/core/rnode_protocol.hpp"
 #include "lily/core/version.hpp"
 
 namespace lily::core {
@@ -107,6 +108,10 @@ inline constexpr PresetInfo kPresets[] = {
 
     {ModemPresetId::Custom, RadioProfile::RawLoRa, "Custom", "Custom", 9, 125000U, 5, 8, 0x12,
      false, RegionId::US, 0},
+
+    // Reticulum RNode default preset (915 MHz US / region midpoint, SF8, BW 125 kHz, CR 4/5, sync 0x12, preamble 18)
+    {ModemPresetId::ReticulumDefault, RadioProfile::Reticulum, "RNode", "Reticulum", 8, 125000U, 5,
+     18, 0x12, false, RegionId::US, 0},
 };
 
 inline uint32_t djb2Hash(const char* str) {
@@ -275,13 +280,15 @@ inline RadioConfig sanitizeRadioConfig(RadioConfig in,
   }
 
   const RegionInfo& r = regionInfo(out.region);
-  out.bwHz = detail::snapBandwidthHz(out.bwHz);
+  out.bwHz = (out.profile == RadioProfile::Reticulum) ? rnode::snapBandwidthHz(out.bwHz)
+                                                      : detail::snapBandwidthHz(out.bwHz);
   if (out.sf < 5) out.sf = 5;
   if (out.sf > 12) out.sf = 12;
   if (out.crDenom < 5) out.crDenom = 5;
   if (out.crDenom > 8) out.crDenom = 8;
+  const uint16_t maxPreamble = (out.profile == RadioProfile::Reticulum) ? 256U : 64U;
   if (out.preambleLen < 4) out.preambleLen = 4;
-  if (out.preambleLen > 64) out.preambleLen = 64;
+  if (out.preambleLen > maxPreamble) out.preambleLen = maxPreamble;
 
   if (boardMaxPowerDbm < 2) boardMaxPowerDbm = 2;
   if (boardMaxPowerDbm > 30) boardMaxPowerDbm = 30;
@@ -290,7 +297,16 @@ inline RadioConfig sanitizeRadioConfig(RadioConfig in,
   if (out.txPowerDbm > boardMaxPowerDbm) out.txPowerDbm = boardMaxPowerDbm;
 
   if (out.freqKhz < r.freqStartKhz || out.freqKhz > r.freqEndKhz) {
-    out.freqKhz = computeMeshtasticSlotFreqKhz(out.region, out.bwHz, 0, "LongFast");
+    if (out.profile == RadioProfile::Reticulum) {
+      if (out.freqKhz < kRadioMinFreqKhz || out.freqKhz > kRadioMaxFreqKhz) {
+        out.freqKhz = (out.region == RegionId::US) ? 915000U
+                                                   : (r.freqStartKhz + r.freqEndKhz) / 2U;
+      } else {
+        out.region = RegionId::Wideband;
+      }
+    } else {
+      out.freqKhz = computeMeshtasticSlotFreqKhz(out.region, out.bwHz, 0, "LongFast");
+    }
   }
   return out;
 }
@@ -312,6 +328,13 @@ inline void applyPresetToConfig(RadioConfig& cfg, ModemPresetId presetId) {
   } else if (p.profile == RadioProfile::Meshtastic) {
     cfg.freqKhz = computeMeshtasticSlotFreqKhz(cfg.region, cfg.bwHz, cfg.channelSlot,
                                                p.presetChannelName);
+  } else if (p.profile == RadioProfile::Reticulum) {
+    const RegionInfo& r = regionInfo(cfg.region);
+    if (cfg.region == RegionId::US) {
+      cfg.freqKhz = 915000U;
+    } else if (cfg.freqKhz < r.freqStartKhz || cfg.freqKhz > r.freqEndKhz) {
+      cfg.freqKhz = (r.freqStartKhz + r.freqEndKhz) / 2U;
+    }
   } else {
     const RegionInfo& r = regionInfo(cfg.region);
     if (cfg.freqKhz < r.freqStartKhz || cfg.freqKhz > r.freqEndKhz) {

@@ -74,6 +74,13 @@ class RadioService {
   core::Error init(bsp::Bsp& bsp);
   RadioHardwareDiag readHardwareDiag();
   core::Error applyConfig(const core::RadioConfig& cfg, bool saveToNvs = true);
+  core::Error applyRNodeRfConfig(uint32_t freqHz,
+                                 uint32_t bwHz,
+                                 uint8_t sf,
+                                 uint8_t crDenom,
+                                 int8_t txPowerDbm,
+                                 uint16_t preambleSymbols,
+                                 bool radioOn);
   core::Error saveProfileConfig(core::RadioProfile profile, const core::RadioConfig& cfg);
   core::Error switchProfile(core::RadioProfile target);
   const core::RadioConfig& savedProfileConfig(core::RadioProfile profile) const;
@@ -89,6 +96,9 @@ class RadioService {
   void tick(uint32_t nowMs);
 
   const core::RadioConfig& config() const { return config_; }
+  uint32_t exactFreqHz() const {
+    return (exactFreqHz_ != 0U) ? exactFreqHz_ : (config_.freqKhz * 1000U);
+  }
   const RadioMetrics& metrics() const { return metrics_; }
   core::LoraFemType femType() const { return femType_; }
   const char* femName() const { return core::loraFemName(femType_); }
@@ -139,8 +149,10 @@ class RadioService {
   Module* module_ = nullptr;
   SX1262* radio_ = nullptr;
 
+  static constexpr size_t kProfileCount = 4;
   core::RadioConfig config_ = core::defaultRadioConfig();
-  core::RadioConfig savedProfiles_[3]{};
+  core::RadioConfig savedProfiles_[kProfileCount]{};
+  uint32_t exactFreqHz_ = 0;
   RadioMetrics metrics_{};
   core::LoraFemType femType_ = core::LoraFemType::None;
 

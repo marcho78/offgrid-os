@@ -15,6 +15,7 @@ enum class BleProfile : uint8_t {
   MeshCore = 0,    // Default: MeshCore Companion BLE NUS (6E400001) for meshGO! & MeshCore app
   Meshtastic = 1,  // Meshtastic Companion BLE GATT (6BA1B218) for Meshtastic app
   Keyboard = 2,    // Opt-in BLE HID Wireless Keyboard (0x1812)
+  RNode = 3,       // Reticulum RNode BLE NUS (6E400001, "RNode XXXX") for Sideband & RNS
 };
 
 inline const char* bleProfileName(BleProfile p) {
@@ -25,6 +26,8 @@ inline const char* bleProfileName(BleProfile p) {
       return "Meshtastic";
     case BleProfile::Keyboard:
       return "Keyboard";
+    case BleProfile::RNode:
+      return "RNode";
   }
   return "MeshCore";
 }
@@ -78,6 +81,7 @@ class BleService {
   // Companion BLE queues (called from CompanionBridge on loopTask)
   bool popInboundPacket(uint8_t* outBuf, size_t maxLen, size_t& outLen);
   bool enqueueMeshCoreTx(const uint8_t* data, size_t len);
+  bool enqueueRNodeTx(const uint8_t* data, size_t len);
   bool enqueueMeshtasticFromRadio(const uint8_t* data, size_t len);
   void clearTxQueue();
   void clearCompanionQueues();

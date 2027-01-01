@@ -129,7 +129,7 @@ body.has-wall .chat-msgs{background:transparent}
 .spark-svg{width:100%;height:56px;display:block}
 
 /* Network Cards Side-by-Side */
-.net-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
+.net-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
 .net-card{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-radius:var(--r-md);background:var(--bg-elev);border:1.5px solid var(--border);cursor:pointer;text-align:left;transition:border-color .15s,background .15s}
 .net-card:hover{border-color:var(--border-strong)}
 .net-card.active{border-color:var(--accent);background:var(--accent-bg)}
@@ -556,6 +556,13 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
               </div>
               <span class="tag" id="cardMtTag">Saved</span>
             </button>
+            <button class="net-card" id="cardRns" onclick="quickSwitch(3)">
+              <div>
+                <div class="net-card-name">Reticulum</div>
+                <div class="net-card-freq num" id="cardRnsFreq">915.000 MHz · SF8 · BW125</div>
+              </div>
+              <span class="tag" id="cardRnsTag">RNode</span>
+            </button>
           </div>
 
           <div class="spark-wrap">
@@ -929,6 +936,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
               <button class="seg-opt" data-p="0" onclick="stageRadioProto(0)">Meshtastic</button>
               <button class="seg-opt" data-p="1" onclick="stageRadioProto(1)">MeshCore</button>
               <button class="seg-opt" data-p="2" onclick="stageRadioProto(2)">Raw</button>
+              <button class="seg-opt" data-p="3" onclick="stageRadioProto(3)">Reticulum</button>
             </div>
           </div>
           <div class="row">
@@ -974,6 +982,12 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           <div class="row">
             <div class="row-info"><div class="row-title">Bandwidth</div></div>
             <select class="select num" id="radBw" onchange="markRadioDirty()">
+              <option value="7800">7.8 kHz</option>
+              <option value="10400">10.4 kHz</option>
+              <option value="15600">15.6 kHz</option>
+              <option value="20800">20.8 kHz</option>
+              <option value="31250">31.25 kHz</option>
+              <option value="41700">41.7 kHz</option>
               <option value="62500">62.5 kHz</option>
               <option value="125000">125 kHz</option>
               <option value="250000">250 kHz</option>
@@ -1159,12 +1173,27 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <div class="seg-bar" id="bleProfSeg">
               <button class="seg-opt" data-b="0" onclick="postBle({profile:0})">MeshCore</button>
               <button class="seg-opt" data-b="1" onclick="postBle({profile:1})">Meshtastic</button>
+              <button class="seg-opt" data-b="3" onclick="postBle({profile:3})">RNode</button>
               <button class="seg-opt" data-b="2" onclick="postBle({profile:2})">Keyboard</button>
             </div>
           </div>
           <div class="row">
             <div class="row-info"><div class="row-title">Bonded Devices</div><div class="row-sub num" id="bleBondsSub">0 paired devices</div></div>
             <button class="btn btn-sm btn-danger" onclick="postBle({clearBonds:true})">Unpair All</button>
+          </div>
+        </div>
+
+        <div class="sec-label">Reticulum RNode Interface (TCP :7633 · BLE NUS · USB)</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">RNode KISS Bridge</div>
+              <div class="row-sub num" id="rnodeConnSub">Listening on TCP :7633 · Compatible with Reticulum MeshChat, rnsd &amp; Sideband</div>
+            </div>
+            <div class="row-ctrl">
+              <button class="btn btn-sm" onclick="copyRnodeConfig('tcp')">Copy TCP Config</button>
+              <button class="btn btn-sm" onclick="copyRnodeConfig('ble')">Copy BLE Config</button>
+            </div>
           </div>
         </div>
 
@@ -2661,15 +2690,21 @@ function render(s){
   ].join('');
 
   // Saved Per-Network Cards
-  const mc=r.savedProfiles[1], mt=r.savedProfiles[0];
+  const mc=r.savedProfiles[1], mt=r.savedProfiles[0], rns=r.savedProfiles[3];
   $('cardMc').classList.toggle('active',r.profile===1);
   $('cardMt').classList.toggle('active',r.profile===0);
+  if($('cardRns'))$('cardRns').classList.toggle('active',r.profile===3);
   $('cardMcTag').textContent=r.profile===1?'Active':'Switch';
   $('cardMcTag').className='tag '+(r.profile===1?'ok':'');
   $('cardMtTag').textContent=r.profile===0?'Active':'Switch';
   $('cardMtTag').className='tag '+(r.profile===0?'ok':'');
+  if($('cardRnsTag')){
+    $('cardRnsTag').textContent=r.profile===3?(c.companion.rnodeOnline?'RNode Live':'Active'):'RNode';
+    $('cardRnsTag').className='tag '+(r.profile===3?'ok':'');
+  }
   if(mc)$('cardMcFreq').textContent=`${(mc.freqKhz/1000).toFixed(3)} MHz · SF${mc.sf} · BW${(mc.bwHz/1000).toFixed(mc.bwHz%1000?1:0)}`;
   if(mt)$('cardMtFreq').textContent=`${(mt.freqKhz/1000).toFixed(3)} MHz · SF${mt.sf} · BW${(mt.bwHz/1000).toFixed(mt.bwHz%1000?1:0)}`;
+  if(rns&&$('cardRnsFreq'))$('cardRnsFreq').textContent=`${(rns.freqKhz/1000).toFixed(3)} MHz · SF${rns.sf} · BW${(rns.bwHz/1000).toFixed(rns.bwHz%1000?1:0)}`;
   $('ovRssiNow').textContent=`${r.instantRssiDbm.toFixed(1)} dBm`+(r.rxCount?` · Last SNR ${r.lastSnrDb.toFixed(1)} dB`:'');
   drawSpark(r.rssiHistory);
 
@@ -2699,13 +2734,23 @@ function render(s){
   $('ovMemSub').textContent=`PSRAM ${d.freePsramKb} KB · Stack ${d.stackMinFreeB} B`;
 
   // Companion & Health
+  const rnsConnBits=[];
+  if(c.companion.rnodeTcpConn)rnsConnBits.push('TCP');
+  if(c.companion.rnodeBleConn)rnsConnBits.push('BLE');
+  if(c.companion.rnodeSerialActive)rnsConnBits.push('USB');
+  const rnsStateTxt=rnsConnBits.length?(rnsConnBits.join('+')+(c.companion.rnodeOnline?' · Online':'')):(c.companion.tcpActive?'Listening':'Idle');
   $('ovCompList').innerHTML=`
     <div>MeshCore TCP (:5000): <strong>${c.companion.mcTcpConn?'Connected':'Listening'}</strong></div>
     <div>Meshtastic TCP (:4403): <strong>${c.companion.mtTcpConn?'Connected':'Listening'}</strong></div>
+    <div>Reticulum RNode (:7633): <strong>${esc(rnsStateTxt)}${(c.companion.rnodeRx||c.companion.rnodeTx)?` (${c.companion.rnodeRx}/${c.companion.rnodeTx})`:''}</strong></div>
     <div>MQTT Bridge: <strong>${c.mqtt&&c.mqtt.connected?'Connected ('+c.mqtt.rxDecoded+' rx)':'Off'+(c.mqtt&&c.mqtt.connecting?' · Connecting':'')}</strong></div>
     <div>Bluetooth: <strong>${c.ble.enabled?'On · '+esc(c.ble.profileName):'Off · '+esc(c.ble.profileName)}</strong></div>
     <div>Repeater: <strong>${s.repeater&&s.repeater.enabled?'ON ('+((s.repeater.stats.relayedFlood||0)+(s.repeater.stats.relayedDirect||0))+' relayed · '+(s.repeater.stats.dutyPct||0)+'% air)':'Off'}</strong></div>
     <div>Mesh: <strong class="num">${s.mesh.channelCount} ch · ${s.mesh.peerCount} peers · ${s.mesh.msgCount} msgs</strong></div>`;
+  if($('rnodeConnSub')){
+    const hostIp=c.wifi.connected?c.wifi.ip:(c.wifi.softApActive?c.wifi.softApIp:location.hostname);
+    $('rnodeConnSub').textContent=`${rnsStateTxt} · tcp://${hostIp}:7633 · RX ${c.companion.rnodeRx||0} / TX ${c.companion.rnodeTx||0} pkts`;
+  }
   $('ovHealthList').innerHTML=`
     <div>Web Console: <strong class="mono">http://${esc(c.web.hostname)}.local/</strong></div>
     <div>MicroSD: <strong>${d.sdReady?d.sdFreeMb+' MB free':'Not mounted'}</strong> · LittleFS <strong>${d.littlefsFreeKb} KB</strong></div>
@@ -3036,6 +3081,20 @@ async function quickSwitch(prof){
 async function sendMeshAction(kind){
   try{await api('/api/v1/radio/ping',{kind});toast(kind==='announce'?'Mesh announce sent':'Test LoRa ping sent','ok');}
   catch(e){toast(e.message,'err');}
+}
+function copyRnodeConfig(mode){
+  const ip=(S&&S.connectivity&&S.connectivity.wifi.connected)?S.connectivity.wifi.ip:location.hostname;
+  const idHex=(S&&S.mesh&&S.mesh.meshtasticId)?S.mesh.meshtasticId.replace(/^!/,'').slice(-4).toUpperCase():'0000';
+  const portLine=mode==='ble'?`  port = ble://RNode ${idHex}`:`  port = tcp://${ip}`;
+  const freqHz=(S&&S.radio&&S.radio.savedProfiles&&S.radio.savedProfiles[3])?(S.radio.savedProfiles[3].freqKhz*1000):915000000;
+  const bwHz=(S&&S.radio&&S.radio.savedProfiles&&S.radio.savedProfiles[3])?S.radio.savedProfiles[3].bwHz:125000;
+  const sf=(S&&S.radio&&S.radio.savedProfiles&&S.radio.savedProfiles[3])?S.radio.savedProfiles[3].sf:8;
+  const cr=(S&&S.radio&&S.radio.savedProfiles&&S.radio.savedProfiles[3])?S.radio.savedProfiles[3].crDenom:5;
+  const pwr=(S&&S.radio&&S.radio.maxTxPowerDbm)?Math.min(17,S.radio.maxTxPowerDbm):17;
+  const cfg=`[[OffGrid RNode]]\n  type = RNodeInterface\n  interface_enabled = True\n${portLine}\n  frequency = ${freqHz}\n  bandwidth = ${bwHz}\n  txpower = ${pwr}\n  spreadingfactor = ${sf}\n  codingrate = ${cr}\n  flow_control = True`;
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(cfg).then(()=>toast(`Copied Reticulum ${mode.toUpperCase()} config`,'ok')).catch(()=>prompt('Copy into ~/.reticulum/config:',cfg));
+  }else{prompt('Copy into ~/.reticulum/config:',cfg);}
 }
 async function postDevice(patch){
   try{await api('/api/v1/settings/device',patch);toast('Saved','ok');await pollStatus();}

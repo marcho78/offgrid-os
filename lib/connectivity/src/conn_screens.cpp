@@ -720,13 +720,14 @@ class BluetoothScreen final : public ui::IScreen {
     lv_obj_set_style_text_font(modeLbl, ui::Theme::fontSecondary11(), 0);
     lv_obj_set_style_text_color(modeLbl, lv_color_hex(ui::colors::kTextSecondary), 0);
 
-    static constexpr ui::SegmentedOption kProfileOpts[3] = {
-        {"MeshCore"},
-        {"Meshtastic"},
-        {"Keyboard"},
+    static constexpr ui::SegmentedOption kProfileOpts[4] = {
+        {"MC"},
+        {"MT"},
+        {"KB"},
+        {"RNode"},
     };
     const size_t initProfile = gBleSvc != nullptr ? static_cast<size_t>(gBleSvc->profile()) : 0U;
-    profileSeg_.create(modeRow, kProfileOpts, 3, initProfile, false, onProfileSelected, this,
+    profileSeg_.create(modeRow, kProfileOpts, 4, initProfile, false, onProfileSelected, this,
                        group);
 
     // Card 2A: Companion App Card (MeshCore / Meshtastic — NO keyboard forwarding!)
@@ -1065,20 +1066,29 @@ class BluetoothScreen final : public ui::IScreen {
     }
     const auto prof = gBleSvc->profile();
     const bool conn = gBleSvc->isClientConnected();
-    lv_label_set_text(compTitleLbl_, prof == BleProfile::MeshCore ? "MeshCore Companion"
-                                                                  : "Meshtastic Companion");
+    const char* title = "Meshtastic Companion";
+    if (prof == BleProfile::MeshCore) title = "MeshCore Companion";
+    else if (prof == BleProfile::RNode) title = "Reticulum RNode";
+    lv_label_set_text(compTitleLbl_, title);
     lv_label_set_text(compNameLbl_, gBleSvc->advertisedName());
 
     if (conn) {
       char sub[72];
-      snprintf(sub, sizeof(sub), "Connected to %s · Ready for messages",
-               gBleSvc->peerAddress()[0] != '\0' ? gBleSvc->peerAddress() : "companion app");
+      snprintf(sub, sizeof(sub), "Connected to %s · Ready",
+               gBleSvc->peerAddress()[0] != '\0' ? gBleSvc->peerAddress() : "host");
       lv_label_set_text(compSubLbl_, sub);
       lv_obj_set_style_text_color(compSubLbl_, lv_color_hex(0x7FE3A0U), 0);
     } else if (prof == BleProfile::MeshCore) {
       char sub[96];
       snprintf(sub, sizeof(sub),
                "Open meshGO! or MeshCore app and connect to \"%s\" (BLE NUS).",
+               gBleSvc->advertisedName());
+      lv_label_set_text(compSubLbl_, sub);
+      lv_obj_set_style_text_color(compSubLbl_, lv_color_hex(ui::colors::kTextSecondary), 0);
+    } else if (prof == BleProfile::RNode) {
+      char sub[104];
+      snprintf(sub, sizeof(sub),
+               "Pair \"%s\" in Android/Linux BT, then attach in Sideband or Reticulum.",
                gBleSvc->advertisedName());
       lv_label_set_text(compSubLbl_, sub);
       lv_obj_set_style_text_color(compSubLbl_, lv_color_hex(ui::colors::kTextSecondary), 0);
@@ -1346,6 +1356,7 @@ class BluetoothScreen final : public ui::IScreen {
     BleProfile next = BleProfile::MeshCore;
     if (idx == 1) next = BleProfile::Meshtastic;
     else if (idx == 2) next = BleProfile::Keyboard;
+    else if (idx == 3) next = BleProfile::RNode;
 
     self->typingCapture_ = false;
     const auto err = gBleSvc->setProfile(next);

@@ -102,6 +102,11 @@ void BleService::buildDeviceName() {
     case BleProfile::Keyboard:
       snprintf(devName_, sizeof(devName_), "OffGrid-KB");
       break;
+    case BleProfile::RNode:
+      // Official Reticulum RNodeInterface & Sideband scan for prefix "RNode "
+      snprintf(devName_, sizeof(devName_), "RNode %04X",
+               static_cast<unsigned>(meshtasticNodeId_ & 0xFFFFU));
+      break;
   }
 }
 
@@ -189,6 +194,33 @@ bool BleService::enqueueMeshCoreTx(const uint8_t* data, size_t len) {
   }
   taskEXIT_CRITICAL(&mux_);
   return ok;
+}
+
+bool BleService::enqueueRNodeTx(const uint8_t* data, size_t len) {
+  if (!enabled_ || profile_ != BleProfile::RNode || !clientConnected_.load()) return false;
+  ensureQueuesAllocated();
+  if (txQueue_ == nullptr || data == nullptr || len == 0) return false;
+
+  // Chunk KISS stream cleanly into <=180B notifications so Android/Linux MTU never truncates.
+  constexpr size_t kChunkMax = 180U;
+  size_t off = 0U;
+  while (off < len) {
+    const size_t chunk = ((len - off) > kChunkMax) ? kChunkMax : (len - off);
+    bool pushed = false;
+    taskENTER_CRITICAL(&mux_);
+    if (txCount_ < kTxQueueCap) {
+      auto& slot = txQueue_[txTail_];
+      slot.len = static_cast<uint16_t>(chunk);
+      std::memcpy(slot.data, data + off, chunk);
+      txTail_ = (txTail_ + 1U) % kTxQueueCap;
+      ++txCount_;
+      pushed = true;
+    }
+    taskEXIT_CRITICAL(&mux_);
+    if (!pushed) return false;
+    off += chunk;
+  }
+  return true;
 }
 
 bool BleService::enqueueMeshtasticFromRadio(const uint8_t* data, size_t len) {
@@ -284,12 +316,19 @@ core::Error BleService::setEnabled(bool enabled) {
 
   BLE.setMTU(512);
   // Give each BLE profile a distinct deterministic BLE address so iOS/Android never
-  // serve a stale cached MeshCore GATT table when switching to Meshtastic (or vice versa).
-  if (profile_ == BleProfile::Meshtastic || profile_ == BleProfile::Keyboard) {
+  // serve a stale cached GATT table when switching between MeshCore, Meshtastic, RNode, or HID.
+  if (profile_ == BleProfile::Meshtastic || profile_ == BleProfile::Keyboard ||
+      profile_ == BleProfile::RNode) {
     const BTAddress pubAddr = BLE.getAddress();
     uint8_t rnd[6]{};
     std::memcpy(rnd, pubAddr.data(), 6);
-    rnd[0] ^= (profile_ == BleProfile::Meshtastic) ? 0x5AU : 0xA5U;
+    if (profile_ == BleProfile::Meshtastic) {
+      rnd[0] ^= 0x5AU;
+    } else if (profile_ == BleProfile::RNode) {
+      rnd[0] ^= 0x3CU;
+    } else {
+      rnd[0] ^= 0xA5U;
+    }
     rnd[5] = static_cast<uint8_t>((rnd[5] & 0x3FU) | 0xC0U);  // Static Random Address bits (11)
     if (BLE.setOwnAddress(BTAddress(rnd, BTAddress::Random)) == BTStatus::OK) {
       BLE.setOwnAddressType(BTAddress::Random);
@@ -368,7 +407,14 @@ bool BleService::setupProfileGatt() {
   adv.setName(devName_);
   adv.setScanResponse(true);
 
-  if (profile_ == BleProfile::MeshCore) {
+  if (profile_ == BleProfile::MeshCore || profile_ == BleProfile::RNode) {
+    if (profile_ == BleProfile::RNode) {
+      // Allow standard Android/Linux Bluetooth pairing + bonding so Sideband & RNodeInterface
+      // (which checks device_bonded()) pair seamlessly while keeping NUS open for direct links.
+      BLESecurity sec = BLE.getSecurity();
+      sec.setAuthenticationMode(true, false, true);
+    }
+
     BLEService svc = server.createService(BLEUUID(kMeshCoreSvcUuid));
     mcRxChar_ = svc.createCharacteristic(BLEUUID(kMeshCoreRxUuid),
                                          BLEProperty::Write | BLEProperty::WriteNR,
@@ -388,12 +434,12 @@ bool BleService::setupProfileGatt() {
                                          BLEPermission::ReadOpen);
     server.start();
 
-    // Primary ADV_IND (31B exact): Flags (3B) + 128-bit NUS UUID (18B) + Short Name "MeshCore" (10B)
-    // Scan Response: Complete Local Name "MeshCore-<NodeName>"
+    // Primary ADV_IND (<=31B): Flags (3B) + 128-bit NUS UUID (18B) + Short Name (<=10B)
+    // Scan Response: Complete Local Name ("MeshCore-<Node>" or "RNode XXXX")
     BLEAdvertisementData advData;
     advData.setFlags(BLEAdvFlag::GeneralDisc | BLEAdvFlag::BrEdrNotSupported);
     advData.addServiceUUID(BLEUUID(kMeshCoreSvcUuid));
-    advData.setName("MeshCore", false);
+    advData.setName(profile_ == BleProfile::RNode ? "RNode" : "MeshCore", false);
     adv.setAdvertisementData(advData);
 
     BLEAdvertisementData scanRsp;
@@ -791,9 +837,9 @@ void BleService::tick(uint32_t nowMs) {
     lastMtNotifyMs_ = nowMs;
   }
 
-  // Pace outbound MeshCore NUS TX notifications cleanly so bursts of contacts/channels never drop
-  if (profile_ == BleProfile::MeshCore && clientConnected_.load() && mcTxChar_ &&
-      (nowMs - lastMcNotifyMs_) >= kMcNotifyIntervalMs) {
+  // Pace outbound NUS TX notifications (MeshCore & RNode) cleanly so bursts never drop
+  if ((profile_ == BleProfile::MeshCore || profile_ == BleProfile::RNode) &&
+      clientConnected_.load() && mcTxChar_ && (nowMs - lastMcNotifyMs_) >= kMcNotifyIntervalMs) {
     uint8_t pkt[256]{};
     size_t len = 0;
     taskENTER_CRITICAL(&mux_);

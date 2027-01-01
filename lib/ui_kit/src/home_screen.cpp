@@ -369,9 +369,10 @@ class HomeScreen final : public IScreen {
     lv_label_set_text(dateLbl_, st.dateStr);
 
     char buf[36];
-    const char* netTag = (st.loraProfile == 1U)
-                             ? "MeshCore"
-                             : ((st.loraProfile == 2U) ? "Raw LoRa" : "Meshtastic");
+    const char* netTag = "Meshtastic";
+    if (st.loraProfile == 1U) netTag = "MeshCore";
+    else if (st.loraProfile == 2U) netTag = "Raw LoRa";
+    else if (st.loraProfile == 3U) netTag = "Reticulum";
     if (!st.loraOn) {
       lv_obj_set_style_bg_color(radioDot_, lv_color_hex(colors::kTextMuted), 0);
       snprintf(buf, sizeof(buf), "%s · Off", netTag);
