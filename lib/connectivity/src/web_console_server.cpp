@@ -377,6 +377,7 @@ void WebConsoleServer::registerRoutes() {
   server_.on("/api/v1/connectivity/wifi", HTTP_POST, [this]() { handleWifiAction(); });
   server_.on("/api/v1/connectivity/ble", HTTP_POST, [this]() { handleBleAction(); });
   server_.on("/api/v1/connectivity/mqtt", HTTP_POST, [this]() { handleMqttAction(); });
+  server_.on("/api/v1/connectivity/rns_hub", HTTP_POST, [this]() { handleRnsHubAction(); });
   server_.on("/api/v1/web/config", HTTP_POST, [this]() { handleWebConfig(); });
   server_.on("/api/v1/system/action", HTTP_POST, [this]() { handleSystemAction(); });
   server_.on("/api/v1/mirror/frame", HTTP_GET, [this]() { handleMirrorFrame(); });
@@ -996,6 +997,18 @@ void WebConsoleServer::handleStatus() {
   } else {
     j.append("\"enabled\":false,\"connected\":false,\"connecting\":false");
   }
+  j.append("},\"rnsHub\":{");
+  {
+    const auto& rh = companion_->rnsHubConfig();
+    j.appendf("\"enabled\":%s,\"connected\":%s,\"port\":%u,\"rxPackets\":%lu,\"txPackets\":%lu,\"host\":",
+              rh.enabled ? "true" : "false", companion_->rnsHubConnected() ? "true" : "false",
+              static_cast<unsigned>(rh.port),
+              static_cast<unsigned long>(companion_->rnsHubRxCount()),
+              static_cast<unsigned long>(companion_->rnsHubTxCount()));
+    j.appendQuoted(rh.host);
+    j.append(",\"status\":");
+    j.appendQuoted(companion_->rnsHubStatus());
+  }
   j.append("}},");
 
   j.append("\"settings\":{");
@@ -1047,7 +1060,7 @@ void WebConsoleServer::handleStatus() {
   const auto& repCfg = mesh_->repeaterConfig();
   const auto& repSt = mesh_->repeaterStats();
   j.appendf("},\"repeater\":{\"enabled\":%s,\"mtClientRole\":%s,\"relayMeshCore\":%s,"
-            "\"relayMeshtastic\":%s,\"maxFloodHops\":%u,\"maxDutyCyclePct\":%u,\"loopDetect\":%u,"
+            "\"relayMeshtastic\":%s,\"relayReticulum\":%s,\"maxFloodHops\":%u,\"maxDutyCyclePct\":%u,\"loopDetect\":%u,"
             "\"localAdvertIntervalMin\":%u,\"advertIntervalMin\":%u,"
             "\"adminPassSet\":%s,\"guestPassSet\":%s,\"neighbors\":%u,"
             "\"stats\":{\"rxConsidered\":%lu,\"relayedFlood\":%lu,\"relayedDirect\":%lu,"
@@ -1056,6 +1069,7 @@ void WebConsoleServer::handleStatus() {
             "\"dutyPct\":%u}},\"theme\":{",
             repCfg.enabled ? "true" : "false", mesh_->mtClientRebroadcast() ? "true" : "false",
             repCfg.relayMeshCore ? "true" : "false", repCfg.relayMeshtastic ? "true" : "false",
+            mesh_->rnsLoRaRelay() ? "true" : "false",
             static_cast<unsigned>(repCfg.maxFloodHops),
             static_cast<unsigned>(repCfg.maxDutyCyclePct),
             static_cast<unsigned>(repCfg.loopDetect),
@@ -1381,6 +1395,9 @@ void WebConsoleServer::handleMeshRepeater() {
   }
   if (core::web::jsonGetBool(s, n, "mtClientRole", bv)) {
     mesh_->setMtClientRebroadcast(bv, true);
+  }
+  if (core::web::jsonGetBool(s, n, "relayReticulum", bv)) {
+    mesh_->setRnsLoRaRelay(bv, true);
   }
   if (core::web::jsonGetBool(s, n, "resetStats", bv) && bv) {
     mesh_->resetRepeaterStats();
@@ -2140,6 +2157,47 @@ void WebConsoleServer::handleMqttAction() {
   sendOkJson();
 }
 
+void WebConsoleServer::handleRnsHubAction() {
+  ++reqCount_;
+  if (!requireAuth()) return;
+  if (companion_ == nullptr) {
+    sendErrJson(503, "RNS_HUB_UNAVAILABLE", "Companion bridge not initialized");
+    return;
+  }
+  const String body = server_.arg("plain");
+  const char* s = body.c_str();
+  const size_t n = body.length();
+
+  auto next = companion_->rnsHubConfig();
+  bool dirty = false;
+  bool bv = false;
+  int64_t iv = 0;
+  char strBuf[80]{};
+
+  if (core::web::jsonGetBool(s, n, "enabled", bv)) {
+    next.enabled = bv;
+    dirty = true;
+  }
+  if (core::web::jsonGetString(s, n, "host", strBuf, sizeof(strBuf))) {
+    snprintf(next.host, sizeof(next.host), "%.63s", strBuf);
+    dirty = true;
+  }
+  if (core::web::jsonGetInt(s, n, "port", iv) && iv >= 1 && iv <= 65535) {
+    next.port = static_cast<uint16_t>(iv);
+    dirty = true;
+  }
+  if (dirty) {
+    companion_->setRnsHubConfig(next, true);
+  }
+  if (core::web::jsonGetBool(s, n, "announce", bv) && bv && mesh_ != nullptr) {
+    if (!mesh_->sendReticulumAnnounceOverTcp()) {
+      sendErrJson(409, "RNS_HUB_OFFLINE", "Reticulum TCP Hub is not connected");
+      return;
+    }
+  }
+  sendOkJson();
+}
+
 void WebConsoleServer::handleWebConfig() {
   ++reqCount_;
   if (!requireAuth()) return;
@@ -2520,6 +2578,7 @@ void WebConsoleServer::handleMeshState() {
         j.append(",\"rnsHash\":");
         j.appendQuoted(rnsPeerHex);
       }
+      j.appendf(",\"viaTcp\":%s", mesh_->isReticulumPeerViaTcp(p->nodeId) ? "true" : "false");
     }
     j.appendf(",\"role\":%u,\"roleLabel\":", static_cast<unsigned>(p->nodeRole));
     j.appendQuoted(peerRoleLabel(p->nodeRole));
@@ -3290,6 +3349,7 @@ void WebConsoleServer::handleMapMeta() {
         j.append(",\"rnsHash\":");
         j.appendQuoted(rnsPeerHex);
       }
+      j.appendf(",\"viaTcp\":%s", mesh_->isReticulumPeerViaTcp(p->nodeId) ? "true" : "false");
     }
     j.appendf(",\"isRepeater\":%s,\"lat\":%.6f,\"lon\":%.6f,\"altM\":%ld,"
               "\"rssi\":%.1f,\"snr\":%.1f,\"hops\":%u,\"lastHeardSec\":%lu}",

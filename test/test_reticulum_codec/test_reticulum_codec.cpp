@@ -242,6 +242,81 @@ void test_roundtrip_announce_lxmf_and_proof() {
   TEST_ASSERT_FALSE(verifyPacketProof(bob.ed25519Pub, pktHash, proofPkt));
 }
 
+void test_hdlc_framing_and_transport_header2_relay() {
+  // 1. HDLC encode/decode with embedded FLAG (0x7E) & ESC (0x7D) + back-to-back frames
+  const uint8_t msg1[] = {0x01, 0x7E, 0x7D, 0x5E, 0x5D, 0xAA, 0x7E};
+  const uint8_t msg2[] = {0xDE, 0xAD, 0xBE, 0xEF};
+  uint8_t wire1[32]{}, wire2[32]{};
+  const size_t w1 = hdlcEncodeFrame(msg1, sizeof(msg1), wire1, sizeof(wire1));
+  const size_t w2 = hdlcEncodeFrame(msg2, sizeof(msg2), wire2, sizeof(wire2));
+  TEST_ASSERT_EQUAL_UINT(12, w1);  // 2 flags + 7 bytes + 3 escapes
+  TEST_ASSERT_EQUAL_UINT(6, w2);
+
+  HdlcStreamDecoder dec;
+  // Leading noise before first FLAG must be ignored
+  TEST_ASSERT_FALSE(dec.feedByte(0x11));
+  TEST_ASSERT_FALSE(dec.feedByte(0x22));
+  size_t got = 0;
+  for (size_t i = 0; i < w1; ++i) {
+    if (dec.feedByte(wire1[i])) {
+      ++got;
+      TEST_ASSERT_EQUAL_UINT(sizeof(msg1), dec.frameLen());
+      TEST_ASSERT_EQUAL_UINT8_ARRAY(msg1, dec.frame(), sizeof(msg1));
+    }
+  }
+  for (size_t i = 0; i < w2; ++i) {
+    if (dec.feedByte(wire2[i])) {
+      ++got;
+      TEST_ASSERT_EQUAL_UINT(sizeof(msg2), dec.frameLen());
+      TEST_ASSERT_EQUAL_UINT8_ARRAY(msg2, dec.frame(), sizeof(msg2));
+    }
+  }
+  TEST_ASSERT_EQUAL_UINT(2, got);
+
+  // 2. HEADER_1 <-> HEADER_2 transport wrapping & announce relay preserve packetHash!
+  ReticulumIdentity alice{}, bob{};
+  makeTestIdentities(alice, bob);
+  const uint8_t rand5[5] = {5, 4, 3, 2, 1};
+  uint8_t ann1[300]{};
+  const size_t ann1Len =
+      buildLxmfAnnounce(alice, "Alice", rand5, 1735705000ULL, ann1, sizeof(ann1));
+  PacketView pv1{};
+  TEST_ASSERT_TRUE(parsePacket(ann1, ann1Len, pv1));
+
+  uint8_t relayed[320]{};
+  const size_t relLen = buildRelayedAnnounce(pv1, bob.identityHash, relayed, sizeof(relayed));
+  TEST_ASSERT_EQUAL_UINT(ann1Len + kTruncHashLen, relLen);
+  PacketView pv2{};
+  TEST_ASSERT_TRUE(parsePacket(relayed, relLen, pv2));
+  TEST_ASSERT_EQUAL_UINT8(kHeader2, pv2.headerType);
+  TEST_ASSERT_TRUE(pv2.hasTransportId);
+  TEST_ASSERT_EQUAL_UINT8(1, pv2.hops);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(bob.identityHash, pv2.transportId, kTruncHashLen);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(pv1.packetHash, pv2.packetHash, kFullHashLen);
+
+  AnnounceView av{};
+  TEST_ASSERT_TRUE(parseAndVerifyAnnounce(pv2, av));
+  TEST_ASSERT_EQUAL_STRING("Alice", av.displayName);
+  TEST_ASSERT_EQUAL_UINT8(1, av.hops);
+
+  // 3. HEADER_1 -> HEADER_2 outbound wrap -> final-hop strip back to HEADER_1
+  uint8_t h2[320]{};
+  const size_t h2Len = wrapHeader1ToHeader2(ann1, ann1Len, bob.identityHash, 0, h2, sizeof(h2));
+  TEST_ASSERT_EQUAL_UINT(ann1Len + kTruncHashLen, h2Len);
+  PacketView pvh2{};
+  TEST_ASSERT_TRUE(parsePacket(h2, h2Len, pvh2));
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(pv1.packetHash, pvh2.packetHash, kFullHashLen);
+
+  uint8_t fwd[320]{};
+  const size_t fwdLen = buildForwardedTransportPacket(pvh2, nullptr, fwd, sizeof(fwd));
+  TEST_ASSERT_EQUAL_UINT(ann1Len, fwdLen);
+  PacketView pvFwd{};
+  TEST_ASSERT_TRUE(parsePacket(fwd, fwdLen, pvFwd));
+  TEST_ASSERT_EQUAL_UINT8(kHeader1, pvFwd.headerType);
+  TEST_ASSERT_EQUAL_UINT8(1, pvFwd.hops);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(pv1.packetHash, pvFwd.packetHash, kFullHashLen);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_identity_matches_official_rns_1_6_2);
@@ -249,5 +324,6 @@ int main() {
   RUN_TEST(test_decode_official_rns_token_and_stamped_lxmf_packet);
   RUN_TEST(test_decode_official_link_request_and_build_proof);
   RUN_TEST(test_roundtrip_announce_lxmf_and_proof);
+  RUN_TEST(test_hdlc_framing_and_transport_header2_relay);
   return UNITY_END();
 }

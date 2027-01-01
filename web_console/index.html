@@ -654,6 +654,14 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           </div>
         </div>
 
+        <div class="alert-banner" id="meshRnodeBanner">
+          <div style="flex:1;min-width:0">
+            <div class="row-title">External RNode Client Active</div>
+            <div class="row-sub" id="meshRnodeBannerSub">Columba / Sideband / rnsd currently owns this LoRa radio over RNode KISS. Standalone LoRa chat is paused until you disconnect your external client (opt-in TCP Hub peers still work over Wi-Fi).</div>
+          </div>
+          <button class="btn btn-sm" onclick="setTab('network')">Network</button>
+        </div>
+
         <!-- Sub-tab: Messages -->
         <div class="mesh-sub active" id="msub-chat">
           <div class="chat-shell" id="chatShell">
@@ -812,6 +820,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
               <option value="all">All Networks</option>
               <option value="1">MeshCore</option>
               <option value="0">Meshtastic</option>
+              <option value="2">Reticulum</option>
             </select>
           </div>
           <div class="sec-label" id="nodesPeopleHdr">People &amp; Rooms (DM)</div>
@@ -1063,7 +1072,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           </div>
         </div>
 
-        <div class="sec-label">Repeater Mode (MeshCore &amp; Meshtastic)</div>
+        <div class="sec-label">Repeater Mode (MeshCore, Meshtastic &amp; Reticulum)</div>
         <div class="group">
           <div class="row">
             <div class="row-info"><div class="row-title">Meshtastic Node Role</div><div class="row-sub" id="mtRoleSub">CLIENT_MUTE (default, quiet) · Switch to CLIENT to help rebroadcast nearby Meshtastic packets with SNR-weighted delay</div></div>
@@ -1083,6 +1092,10 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           <div class="row">
             <div class="row-info"><div class="row-title">Relay Meshtastic Traffic</div><div class="row-sub">Decrement hop_limit &amp; rebroadcast with SNR-weighted backoff</div></div>
             <label class="switch"><input type="checkbox" id="repMt" onchange="saveRepeaterQuick({relayMeshtastic:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Relay Reticulum Traffic</div><div class="row-sub">Multi-hop LoRa HEADER_2 announce &amp; packet forwarding (never relays TCP Hub)</div></div>
+            <label class="switch"><input type="checkbox" id="repRns" onchange="saveRepeaterQuick({relayReticulum:this.checked})"><span class="slider"></span></label>
           </div>
           <div class="row">
             <div class="row-info"><div class="row-title">Max Flood Hops</div><div class="row-sub">MeshCore hop limit (1–63, default 16)</div></div>
@@ -1208,6 +1221,39 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <div class="row-ctrl">
               <button class="btn btn-sm" onclick="copyRnodeConfig('tcp')">Copy TCP Config</button>
               <button class="btn btn-sm" onclick="copyRnodeConfig('ble')">Copy BLE Config</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec-label">Reticulum TCP Hub Bridge (Opt-In Wi-Fi · Isolated from LoRa RF)</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title" id="rnsHubTitle">Reticulum TCP Hub · Off</div>
+              <div class="row-sub num" id="rnsHubSub">Connect over Wi-Fi to a public Reticulum testnet hub or local rnsd (HDLC TCPClientInterface · never rebroadcasts onto LoRa)</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="rnsHubEn" onchange="saveRnsHubConfig(this.checked)"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Quick Hub Presets</div><div class="row-sub">Official Reticulum community testnet hubs</div></div>
+            <div class="row-ctrl">
+              <button class="btn btn-sm" onclick="loadRnsHubPreset('dublin')">Dublin</button>
+              <button class="btn btn-sm" onclick="loadRnsHubPreset('amsterdam')">Amsterdam</button>
+              <button class="btn btn-sm" onclick="loadRnsHubPreset('frankfurt')">Frankfurt</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Hub Host &amp; Port</div><div class="row-sub">TCPClientInterface endpoint (default 4965)</div></div>
+            <div class="row-ctrl">
+              <input class="input input-sm mono" id="rnsHubHost" style="width:210px" placeholder="dublin.connect.reticulum.network" oninput="rnsHubDirty=true">
+              <input class="input input-sm num" id="rnsHubPort" type="number" min="1" max="65535" style="width:78px" placeholder="4965" oninput="rnsHubDirty=true">
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Hub Controls</div><div class="row-sub">Save endpoint or announce your standalone LXMF address to the hub</div></div>
+            <div class="row-ctrl">
+              <button class="btn btn-sm" onclick="rnsHubAnnounce()">Announce on Hub</button>
+              <button class="btn btn-sm btn-primary" onclick="saveRnsHubConfig()">Save &amp; Apply</button>
             </div>
           </div>
         </div>
@@ -2759,6 +2805,7 @@ function render(s){
     <div>MeshCore TCP (:5000): <strong>${c.companion.mcTcpConn?'Connected':'Listening'}</strong></div>
     <div>Meshtastic TCP (:4403): <strong>${c.companion.mtTcpConn?'Connected':'Listening'}</strong></div>
     <div>Reticulum RNode (:7633): <strong>${esc(rnsStateTxt)}${(c.companion.rnodeRx||c.companion.rnodeTx)?` (${c.companion.rnodeRx}/${c.companion.rnodeTx})`:''}</strong></div>
+    <div>Reticulum TCP Hub: <strong>${c.rnsHub&&c.rnsHub.connected?'Connected ('+(c.rnsHub.rxPackets||0)+'/'+(c.rnsHub.txPackets||0)+')':esc((c.rnsHub&&c.rnsHub.status)||'Off')}</strong></div>
     <div>MQTT Bridge: <strong>${c.mqtt&&c.mqtt.connected?'Connected ('+c.mqtt.rxDecoded+' rx)':'Off'+(c.mqtt&&c.mqtt.connecting?' · Connecting':'')}</strong></div>
     <div>Bluetooth: <strong>${c.ble.enabled?'On · '+esc(c.ble.profileName):'Off · '+esc(c.ble.profileName)}</strong></div>
     <div>Repeater: <strong>${s.repeater&&s.repeater.enabled?'ON ('+((s.repeater.stats.relayedFlood||0)+(s.repeater.stats.relayedDirect||0))+' relayed · '+(s.repeater.stats.dutyPct||0)+'% air)':'Off'}</strong></div>
@@ -2770,6 +2817,21 @@ function render(s){
   if($('rnsAddrSub')&&s.mesh&&s.mesh.reticulumHash){
     const stampTxt=s.mesh.reticulumStampReady?'23.5b Stamp Ready':'Mining RNS 1.6 stamp…';
     $('rnsAddrSub').textContent=`<${s.mesh.reticulumHash}> · ${stampTxt} · ${s.mesh.reticulumPeerCount||0} peers`;
+  }
+  if($('meshRnodeBanner')){
+    $('meshRnodeBanner').classList.toggle('show',!!(r.profile===3&&c.companion&&c.companion.rnodeOnline));
+  }
+  if(c.rnsHub&&$('rnsHubEn')){
+    const rh=c.rnsHub;
+    $('rnsHubEn').checked=!!rh.enabled;
+    $('rnsHubTitle').textContent=rh.connected?`Connected · ${rh.host}:${rh.port}`:(rh.enabled?`Reticulum TCP Hub · ${rh.status||'Connecting…'}`:'Reticulum TCP Hub · Off');
+    $('rnsHubSub').textContent=rh.connected
+      ? `RX ${rh.rxPackets||0} · TX ${rh.txPackets||0} frames · Isolated from LoRa RF (never floods internet announces onto air)`
+      : `${rh.status||'Off'} · Connect over Wi-Fi to a public Reticulum testnet hub or local rnsd`;
+    if(!rnsHubDirty){
+      if(document.activeElement!==$('rnsHubHost'))$('rnsHubHost').value=rh.host||'dublin.connect.reticulum.network';
+      if(document.activeElement!==$('rnsHubPort'))$('rnsHubPort').value=rh.port||4965;
+    }
   }
   $('ovHealthList').innerHTML=`
     <div>Web Console: <strong class="mono">http://${esc(c.web.hostname)}.local/</strong></div>
@@ -2970,6 +3032,7 @@ function syncRepeaterUi(rp){
   $('repEn').checked=!!rp.enabled;
   $('repMc').checked=rp.relayMeshCore!==false;
   $('repMt').checked=rp.relayMeshtastic!==false;
+  if($('repRns'))$('repRns').checked=!!rp.relayReticulum;
   const mtCli=!!rp.mtClientRole;
   document.querySelectorAll('#mtRoleSeg .seg-opt').forEach(b=>b.classList.toggle('active',(+b.dataset.mr===1)===mtCli));
   if($('mtRoleSub'))$('mtRoleSub').textContent=mtCli
@@ -3234,6 +3297,32 @@ async function saveMqttConfig(forceEnable){
 async function mqttAction(action){
   try{await api('/api/v1/connectivity/mqtt',{action});toast('MQTT '+action,'ok');await pollStatus();}
   catch(e){toast(e.message,'err');}
+}
+let rnsHubDirty=false;
+function loadRnsHubPreset(kind){
+  rnsHubDirty=true;
+  if(kind==='dublin'){$('rnsHubHost').value='dublin.connect.reticulum.network';$('rnsHubPort').value=4965;}
+  else if(kind==='amsterdam'){$('rnsHubHost').value='amsterdam.connect.reticulum.network';$('rnsHubPort').value=4965;}
+  else if(kind==='frankfurt'){$('rnsHubHost').value='frankfurt.connect.reticulum.network';$('rnsHubPort').value=5377;}
+  toast('Loaded Reticulum hub preset — click Save & Apply','ok');
+}
+async function saveRnsHubConfig(forceEnable){
+  const enabled=(forceEnable!==undefined)?!!forceEnable:$('rnsHubEn').checked;
+  const host=($('rnsHubHost').value||'').trim()||'dublin.connect.reticulum.network';
+  const port=+$('rnsHubPort').value||4965;
+  try{
+    await api('/api/v1/connectivity/rns_hub',{enabled,host,port});
+    rnsHubDirty=false;
+    toast(enabled?`Connecting to ${host}:${port}…`:'Reticulum TCP Hub disabled','ok');
+    await pollStatus();
+  }catch(e){toast(e.message,'err');}
+}
+async function rnsHubAnnounce(){
+  try{
+    await api('/api/v1/connectivity/rns_hub',{announce:true});
+    toast('Announced standalone LXMF address to TCP Hub','ok');
+    await pollStatus();
+  }catch(e){toast(e.message,'err');}
 }
 async function saveWebSec(){
   const body={hostname:$('webHost').value,pinEnabled:$('webPinEn').checked,mirrorEnabled:$('webMirEn').checked};
@@ -3662,14 +3751,16 @@ function renderChatThreads(){
     const act=selThread&&!selThread.isChannel&&selThread.peerNodeId===p.nodeId&&selThread.protocol===p.protocol;
     const nm=p.longName||p.shortName||p.nodeIdHex;
     const av=(p.shortName||nm).slice(0,2).toUpperCase();
+    const trTag=p.protocol===2?(p.viaTcp?'<span class="tag accent" style="font-size:10px;padding:1px 5px">TCP</span>':'<span class="tag ok" style="font-size:10px;padding:1px 5px">LoRa</span>'):'';
+    const fallbackSub=(p.protocol===2&&p.viaTcp)?`TCP Hub · ${p.hops}h`:(p.roleLabel+' · '+p.rssi.toFixed(0)+' dBm');
     html+=`<button class="thread-item ${act?'active':''}" onclick="selectThread(${p.protocol},false,0,${p.nodeId},true)">
       <div class="thread-av">${esc(av)}</div>
       <div class="thread-body">
         <div class="thread-top">
           <span class="thread-name">${p.pinned?'★ ':''}${esc(nm)}</span>
-          ${p.unread?`<span class="tag accent num">${p.unread}</span>`:`<span class="row-sub">${fmtAgo(p.lastHeardSec)}</span>`}
+          ${p.unread?`<span class="tag accent num">${p.unread}</span>`:(trTag||`<span class="row-sub">${fmtAgo(p.lastHeardSec)}</span>`)}
         </div>
-        <div class="thread-prev">${esc(p.lastPreview||(p.roleLabel+' · '+p.rssi.toFixed(0)+' dBm'))}</div>
+        <div class="thread-prev">${esc(p.lastPreview||fallbackSub)}</div>
       </div>
     </button>`;
   });
@@ -3728,7 +3819,14 @@ function renderActiveChat(){
   }else{
     const p=M.peers.find(x=>x.nodeId===selThread.peerNodeId&&x.protocol===selThread.protocol);
     title=p?(p.longName||p.shortName||p.nodeIdHex):('!'+selThread.peerNodeId.toString(16).padStart(8,'0'));
-    sub=p?`${p.nodeIdHex} · ${p.roleLabel} · ${p.rssi.toFixed(0)} dBm · SNR ${p.snr.toFixed(1)} dB`:'Direct Message';
+    if(p&&p.protocol===2){
+      const idLbl=p.rnsHash?`<${p.rnsHash.slice(0,12)}…>`:p.nodeIdHex;
+      sub=p.viaTcp
+        ?`${idLbl} · TCP Hub · ${p.hops} hop${p.hops===1?'':'s'}`
+        :`${idLbl} · LoRa · ${p.rssi.toFixed(0)} dBm · SNR ${p.snr.toFixed(1)} dB`;
+    }else{
+      sub=p?`${p.nodeIdHex} · ${p.roleLabel} · ${p.rssi.toFixed(0)} dBm · SNR ${p.snr.toFixed(1)} dB`:'Direct Message';
+    }
   }
   const wrongProto=(selThread.protocol!==M.activeProtocol);
   $('chatTitle').textContent=title;
@@ -3761,11 +3859,13 @@ function renderActiveChat(){
     const meta=[];
     if(m.ts)meta.push(fmtTs(m.ts));
     if(m.outgoing){
+      if(m.protocol===2)meta.push(m.viaMqtt?'TCP':'LoRa');
       meta.push(m.failed?'✕ Failed':(m.delivered?'✓ Delivered':'• Sent'));
     }else if(m.viaMqtt){
-      meta.push('MQTT');
+      meta.push(m.protocol===2?'TCP':'MQTT');
       if(showHops)meta.push(fmtHops(m));
     }else{
+      if(m.protocol===2)meta.push('LoRa');
       meta.push(`${m.rssi.toFixed(0)} dBm`);
       meta.push(`SNR ${m.snr.toFixed(1)}`);
       if(showHops)meta.push(fmtHops(m));
@@ -4133,7 +4233,7 @@ function renderMeshNodes(){
     if(pf==='active'&&p.protocol!==ap)return false;
     if(pf!=='all'&&pf!=='active'&&String(p.protocol)!==pf)return false;
     if(!q)return true;
-    return (p.longName||'').toLowerCase().includes(q)||(p.shortName||'').toLowerCase().includes(q)||(p.nodeIdHex||'').toLowerCase().includes(q);
+    return (p.longName||'').toLowerCase().includes(q)||(p.shortName||'').toLowerCase().includes(q)||(p.nodeIdHex||'').toLowerCase().includes(q)||(p.rnsHash||'').toLowerCase().includes(q);
   }).sort((a,b)=>(peerSortRank(a)-peerSortRank(b))||(b.lastHeardSec-a.lastHeardSec));
 
   const people=filtered.filter(p=>p.pinned||!p.isRepeater);
@@ -4147,7 +4247,12 @@ function renderMeshNodes(){
     ?`<div class="row"><div class="row-info"><div class="row-title">No ${protoName(ap)} nodes heard yet</div><div class="row-sub">${otherCnt} saved ${protoName(otherProto)} node${otherCnt===1?'':'s'} available on the other network</div></div><button class="btn btn-primary btn-sm" onclick="quickSwitch(${otherProto})">Switch to ${protoName(otherProto)}</button></div>`
     :`<div class="row"><div class="row-sub">No ${pf==='active'?protoName(ap)+' ':''}people or room servers heard yet</div></div>`;
 
-  const renderPeerRow=(p,canDm)=>`
+  const renderPeerRow=(p,canDm)=>{
+    const rnsTrBadge=p.protocol===2?(p.viaTcp?'<span class="tag accent">TCP</span>':'<span class="tag ok">LoRa</span>'):'';
+    const subLine=(p.protocol===2&&p.viaTcp)
+      ?`${esc(p.rnsHash?'<'+p.rnsHash.slice(0,12)+'…>':p.nodeIdHex)} · TCP Hub · ${p.hops} hop${p.hops===1?'':'s'} · ${fmtAgo(p.lastHeardSec)}`
+      :`${esc(p.rnsHash?'<'+p.rnsHash.slice(0,12)+'…>':p.nodeIdHex)} · ${p.rssi.toFixed(0)} dBm · SNR ${p.snr.toFixed(1)} dB · ${p.hops} hop${p.hops===1?'':'s'} · ${fmtAgo(p.lastHeardSec)}${p.hasPosition?` · ${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}`:''}`;
+    return `
     <div class="row">
       <div class="row-info">
         <div class="row-title" style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
@@ -4155,17 +4260,19 @@ function renderMeshNodes(){
           ${p.pinned?'<span class="tag accent">Pinned</span>':''}
           ${p.shortName?`<span class="tag mono">${esc(p.shortName)}</span>`:''}
           <span class="tag ${p.isRepeater?'warn':'ok'}">${esc(p.roleLabel)}</span>
+          ${rnsTrBadge}
           <span class="tag">${protoName(p.protocol)}</span>
         </div>
-        <div class="row-sub num">${esc(p.nodeIdHex)} · ${p.rssi.toFixed(0)} dBm · SNR ${p.snr.toFixed(1)} dB · ${p.hops} hop${p.hops===1?'':'s'} · ${fmtAgo(p.lastHeardSec)}${p.hasPosition?` · ${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}`:''}</div>
+        <div class="row-sub num">${subLine}</div>
       </div>
       <div class="row-ctrl">
         <button class="btn btn-sm ${p.pinned?'btn-primary':''}" onclick="togglePeerPin(${p.protocol},${p.nodeId},${!p.pinned})">${p.pinned?'Pinned':'Pin'}</button>
-        <button class="btn btn-sm" onclick="startNodeTrace(${p.protocol},${p.nodeId},'${esc(p.longName||p.nodeIdHex).replace(/'/g,"\\'")}')">Trace</button>
+        ${p.protocol!==2?`<button class="btn btn-sm" onclick="startNodeTrace(${p.protocol},${p.nodeId},'${esc(p.longName||p.nodeIdHex).replace(/'/g,"\\'")}')">Trace</button>`:''}
         ${p.hasPosition?`<button class="btn btn-sm" onclick="locatePeerOnMap(${p.lat},${p.lon},${p.nodeId})">Map</button>`:''}
         ${canDm?`<button class="btn btn-primary btn-sm" onclick="openDmWithPeer(${p.protocol},${p.nodeId})">Message</button>`:''}
       </div>
     </div>`;
+  };
 
   $('nodesPeopleList').innerHTML=people.length?people.map(p=>renderPeerRow(p,true)).join(''):emptyPeopleHtml;
   $('nodesRepList').innerHTML=reps.length?reps.map(p=>renderPeerRow(p,false)).join(''):`<div class="row"><div class="row-sub">No ${pf==='active'?protoName(ap)+' ':''}repeaters or relays heard yet</div></div>`;

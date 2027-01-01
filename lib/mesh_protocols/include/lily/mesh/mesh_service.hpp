@@ -35,6 +35,7 @@ using MeshMqttUplinkCallback = void (*)(const char* channelId,
                                         size_t wireLen,
                                         bool isOwnPacket,
                                         void* ctx);
+using MeshReticulumTcpTxCallback = bool (*)(const uint8_t* rnsRaw, size_t len, void* ctx);
 
 struct MeshIdentity {
   static constexpr uint16_t kVersion = 1;
@@ -105,6 +106,7 @@ class MeshService {
   static constexpr size_t kMaxRepeaterClients = 6;
   static constexpr size_t kMaxRepeaterNeighbors = 12;
   static constexpr size_t kMaxRnsPeers = 16;
+  static constexpr size_t kMaxRnsTcpPeers = 10;
   static constexpr size_t kMaxRnsLinks = 2;
   static constexpr size_t kRnsTxQueueCap = 2;
 #else
@@ -118,6 +120,7 @@ class MeshService {
   static constexpr size_t kMaxRepeaterClients = 8;
   static constexpr size_t kMaxRepeaterNeighbors = 24;
   static constexpr size_t kMaxRnsPeers = 48;
+  static constexpr size_t kMaxRnsTcpPeers = 32;
   static constexpr size_t kMaxRnsLinks = 4;
   static constexpr size_t kRnsTxQueueCap = 4;
 #endif
@@ -130,6 +133,9 @@ class MeshService {
   void handleTxDone(uint32_t airtimeMs, bool ok);
   // Display-only Meshtastic MQTT ingress (NEVER retransmitted onto LoRa RF)
   bool handleMeshtasticMqttRx(const core::mqtt::ServiceEnvelopeParsed& env);
+  // Opt-in Reticulum TCP Hub ingress (NEVER retransmitted onto LoRa RF)
+  void handleReticulumTcpPacket(const uint8_t* raw, size_t len);
+  bool sendReticulumAnnounceOverTcp();
 
   // Keeps default Meshtastic primary channel synced with active RadioConfig preset
   void syncDefaultMeshtasticChannel();
@@ -195,6 +201,11 @@ class MeshService {
     mqttUplinkCtx_ = ctx;
   }
 
+  void setReticulumTcpTxCallback(MeshReticulumTcpTxCallback cb, void* ctx) {
+    rnsTcpTxCb_ = cb;
+    rnsTcpTxCtx_ = ctx;
+  }
+
   uint32_t nextExternalPacketId() { return nextPacketId(); }
 
   // Identity & node naming
@@ -203,7 +214,10 @@ class MeshService {
   bool reticulumStampReady() const { return rnsHasDestStamp_; }
   void formatReticulumDestHex(char out[33]) const;
   bool formatReticulumPeerHashHex(uint32_t nodeId, char out[33]) const;
+  bool isReticulumPeerViaTcp(uint32_t nodeId) const;
   size_t reticulumPeerCount() const;
+  bool rnsLoRaRelay() const { return rnsLoRaRelay_; }
+  void setRnsLoRaRelay(bool on, bool saveToNvs = true);
   void formatShortName(char out[5]) const;
 
   // Accessors
@@ -333,17 +347,27 @@ class MeshService {
   struct ReticulumPeerInfo {
     bool active = false;
     bool hasRatchet = false;
+    bool viaTcp = false;
+    bool hasTransportNextHop = false;
     uint32_t nodeId = 0;
     uint8_t destHash[core::reticulum::kTruncHashLen]{};
     uint8_t identityHash[core::reticulum::kTruncHashLen]{};
+    uint8_t transportNextHop[core::reticulum::kTruncHashLen]{};
     uint8_t x25519Pub[32]{};
     uint8_t ed25519Pub[32]{};
     uint8_t ratchetPub[core::reticulum::kRatchetLen]{};
     uint32_t lastSeenSec = 0;
   };
 
+  struct ReticulumReverseEntry {
+    bool active = false;
+    uint8_t truncPacketHash[core::reticulum::kTruncHashLen]{};
+    uint32_t seenMs = 0;
+  };
+
   struct ReticulumLinkSlot {
     bool active = false;
+    bool viaTcp = false;
     uint8_t linkId[core::reticulum::kTruncHashLen]{};
     uint8_t derivedKey[64]{};
     uint8_t derivedKeyLen = 64;
@@ -366,6 +390,7 @@ class MeshService {
 
   static constexpr size_t kPendingMtTxCap = 4;
   static constexpr size_t kPendingRnsProofCap = 4;
+  static constexpr size_t kRnsReverseCap = 8;
   void trackMeshtasticTx(uint32_t packetId,
                          uint32_t msgSeqId,
                          bool wantAck,
@@ -386,15 +411,25 @@ class MeshService {
                                    const uint8_t idHash[core::reticulum::kTruncHashLen],
                                    const uint8_t xPub[32],
                                    const uint8_t edPub[32],
-                                   const uint8_t* ratchetPub);
+                                   const uint8_t* ratchetPub,
+                                   bool viaTcp,
+                                   const uint8_t* transportNextHop);
+  core::MeshPeer* upsertRnsDisplayPeer(uint32_t nodeId, bool fromTcp);
   bool enqueueRnsTx(const uint8_t* rnsRaw, size_t len, uint32_t msgSeqId = 0);
   void pumpRnsTx();
   void handleReticulumRx(const radio::RadioPacket& pkt);
-  void handleReticulumPacket(const uint8_t* raw, size_t len, float rssiDbm, float snrDb);
+  void handleReticulumPacket(const uint8_t* raw,
+                             size_t len,
+                             float rssiDbm,
+                             float snrDb,
+                             bool fromTcp);
   void deliverIncomingLxmf(const core::reticulum::LxmfParsed& lx,
                            float rssiDbm,
                            float snrDb,
-                           uint8_t hops);
+                           uint8_t hops,
+                           bool fromTcp);
+  void recordRnsReverse(const uint8_t packetHash[core::reticulum::kFullHashLen]);
+  bool consumeRnsReverse(const uint8_t truncHash[core::reticulum::kTruncHashLen]);
   void trackRnsProof(uint32_t msgSeqId, uint32_t peerNodeId, const uint8_t packetHash[32]);
   void ensureDefaultChannels();
   void loadChannelsFromFs();
@@ -497,6 +532,8 @@ class MeshService {
   void* peerUpdatedCtx_ = nullptr;
   MeshMqttUplinkCallback mqttUplinkCb_ = nullptr;
   void* mqttUplinkCtx_ = nullptr;
+  MeshReticulumTcpTxCallback rnsTcpTxCb_ = nullptr;
+  void* rnsTcpTxCtx_ = nullptr;
 
   // Scratch buffers kept off loopTask stack
   uint8_t txWire_[255]{};
@@ -506,13 +543,15 @@ class MeshService {
   core::MeshChannel oldChScratch_[kMaxChannels]{};
   core::MeshChannel nextChScratch_[kMaxChannels]{};
 
-  // Native standalone Reticulum + LXMF state (Phase 2)
+  // Native standalone Reticulum + LXMF state (Phase 2 + Phase 3 TCP Hub & LoRa Relay)
   core::reticulum::ReticulumIdentity rnsId_{};
   volatile bool rnsHasDestStamp_ = false;
   volatile bool rnsStampDirtyNvs_ = false;
+  bool rnsLoRaRelay_ = false;  // Opt-in multi-hop LoRa Reticulum Transport Relay (OFF by default)
   uint8_t rnsDestStamp_[core::reticulum::kDestStampLen]{};
   ReticulumPeerInfo rnsPeers_[kMaxRnsPeers]{};
   ReticulumLinkSlot rnsLinks_[kMaxRnsLinks]{};
+  ReticulumReverseEntry rnsReverse_[kRnsReverseCap]{};
   PendingRnsTx rnsTxQueue_[kRnsTxQueueCap]{};
   size_t rnsTxHead_ = 0;
   size_t rnsTxTail_ = 0;
@@ -524,6 +563,7 @@ class MeshService {
   core::rnode::AirSplitFrames rnsActiveSplit_{};
   PendingRnsProof pendingRnsProofs_[kPendingRnsProofCap]{};
   uint8_t rnsScratch_[core::reticulum::kMtu]{};
+  uint8_t rnsH2Scratch_[core::reticulum::kMtu]{};
   uint8_t rnsDecScratch_[core::reticulum::kMtu]{};
   bool initialized_ = false;
 };

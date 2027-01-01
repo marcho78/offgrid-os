@@ -1,6 +1,7 @@
 #include "lily/conn/companion_bridge.hpp"
 
 #include <Arduino.h>
+#include <Preferences.h>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -60,6 +61,10 @@ core::Error CompanionBridge::init(bsp::Bsp& bsp,
     mtSessionPasskey_[1] = 0x47U;
   }
   initialized_ = true;
+  loadRnsHubConfigFromNvs();
+  if (mesh_ != nullptr) {
+    mesh_->setReticulumTcpTxCallback(&CompanionBridge::onMeshRnsTcpTx, this);
+  }
   ++revision_;
   return core::Error::Ok;
 }
@@ -292,6 +297,7 @@ void CompanionBridge::tick(uint32_t nowMs) {
 
   pollTcpClients();
   pollBleInbound();
+  tickRnsHub(nowMs);
 
   const bool rnBleNow = rnodeBleConnected();
   if (rnodeBleWasConn_ && !rnBleNow && !hasAnyRNodeClient() && rnodeHadSession_) {
@@ -2451,6 +2457,172 @@ void CompanionBridge::handleRNodeEvent(const core::rnode::KissEvent& ev, RNodeTr
 
     default:
       break;
+  }
+}
+
+// ============================================================================
+// Opt-in Reticulum TCP Hub Client (HDLC TCPClientInterface, OFF by default)
+// Connects over Wi-Fi to public Reticulum hubs (e.g. dublin.connect.reticulum.network:4965)
+// or a local rnsd instance. Strictly isolated from LoRa RF (never floods TCP -> LoRa).
+// ============================================================================
+
+void CompanionBridge::loadRnsHubConfigFromNvs() {
+  rnsHubCfg_ = RnsHubConfig{};
+  Preferences prefs;
+  if (!prefs.begin("lilyos", true)) return;
+  RnsHubConfig raw{};
+  if (prefs.isKey("rns_tcp_v1") &&
+      prefs.getBytes("rns_tcp_v1", &raw, sizeof(raw)) == sizeof(raw) && raw.version == 1U) {
+    rnsHubCfg_ = raw;
+    rnsHubCfg_.host[sizeof(rnsHubCfg_.host) - 1U] = '\0';
+    if (rnsHubCfg_.host[0] == '\0') {
+      snprintf(rnsHubCfg_.host, sizeof(rnsHubCfg_.host), "dublin.connect.reticulum.network");
+    }
+    if (rnsHubCfg_.port == 0U) rnsHubCfg_.port = 4965U;
+  }
+  prefs.end();
+  snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "%s", rnsHubCfg_.enabled ? "Waiting Wi-Fi" : "Off");
+}
+
+void CompanionBridge::saveRnsHubConfigToNvs() const {
+  Preferences prefs;
+  if (!prefs.begin("lilyos", false)) return;
+  prefs.putBytes("rns_tcp_v1", &rnsHubCfg_, sizeof(rnsHubCfg_));
+  prefs.end();
+}
+
+core::Error CompanionBridge::setRnsHubConfig(const RnsHubConfig& cfg, bool saveToNvs) {
+  RnsHubConfig clean = cfg;
+  clean.version = 1U;
+  clean.host[sizeof(clean.host) - 1U] = '\0';
+  if (clean.host[0] == '\0') {
+    snprintf(clean.host, sizeof(clean.host), "dublin.connect.reticulum.network");
+  }
+  if (clean.port == 0U) clean.port = 4965U;
+
+  const bool reconnectNeeded =
+      (clean.enabled != rnsHubCfg_.enabled) || (clean.port != rnsHubCfg_.port) ||
+      (std::strcmp(clean.host, rnsHubCfg_.host) != 0);
+  rnsHubCfg_ = clean;
+  if (saveToNvs) {
+    saveRnsHubConfigToNvs();
+  }
+  if (reconnectNeeded) {
+    if (rnsHubClient_) rnsHubClient_.stop();
+    rnsHubConn_ = false;
+    rnsHubDecoder_.reset();
+    rnsHubBackoffMs_ = 5000U;
+    rnsHubNextConnectMs_ = 0U;
+    rnsHubAutoAnnounceAtMs_ = 0U;
+    snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "%s",
+             rnsHubCfg_.enabled ? "Connecting..." : "Off");
+  }
+  ++revision_;
+  return core::Error::Ok;
+}
+
+bool CompanionBridge::onMeshRnsTcpTx(const uint8_t* raw, size_t len, void* ctx) {
+  auto* self = static_cast<CompanionBridge*>(ctx);
+  return (self != nullptr) ? self->sendRnsHubPacket(raw, len) : false;
+}
+
+bool CompanionBridge::sendRnsHubPacket(const uint8_t* raw, size_t len) {
+  if (!rnsHubConn_ || !rnsHubClient_ || !rnsHubClient_.connected()) return false;
+  if (raw == nullptr || len == 0U || len > core::reticulum::kMtu) return false;
+  const size_t encLen =
+      core::reticulum::hdlcEncodeFrame(raw, len, rnodeWireScratch_, sizeof(rnodeWireScratch_));
+  if (encLen == 0U) return false;
+  const size_t wrote = rnsHubClient_.write(rnodeWireScratch_, encLen);
+  if (wrote != encLen) {
+    rnsHubClient_.stop();
+    rnsHubConn_ = false;
+    snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "Write err · retrying");
+    rnsHubNextConnectMs_ = millis() + 5000U;
+    ++revision_;
+    return false;
+  }
+  ++rnsHubTxPkts_;
+  return true;
+}
+
+void CompanionBridge::tickRnsHub(uint32_t nowMs) {
+  const bool netReady = (wifi_ != nullptr && wifi_->hasConsoleNetwork());
+  if (!rnsHubCfg_.enabled || !netReady) {
+    if (rnsHubConn_ || rnsHubClient_) {
+      rnsHubClient_.stop();
+      rnsHubConn_ = false;
+      rnsHubDecoder_.reset();
+      rnsHubAutoAnnounceAtMs_ = 0U;
+      ++revision_;
+    }
+    const char* wantStatus = rnsHubCfg_.enabled ? "Waiting Wi-Fi" : "Off";
+    if (std::strcmp(rnsHubStatus_, wantStatus) != 0) {
+      snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "%s", wantStatus);
+    }
+    return;
+  }
+
+  if (!rnsHubConn_) {
+    if (rnsHubNextConnectMs_ != 0U && static_cast<int32_t>(nowMs - rnsHubNextConnectMs_) < 0) {
+      return;
+    }
+    rnsHubClient_.stop();
+    if (rnsHubClient_.connect(rnsHubCfg_.host, rnsHubCfg_.port, 1500)) {
+      rnsHubClient_.setNoDelay(true);
+      rnsHubDecoder_.reset();
+      rnsHubConn_ = true;
+      rnsHubBackoffMs_ = 5000U;
+      rnsHubAutoAnnounceAtMs_ = nowMs + 1500U;
+      snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "Connected");
+      ++revision_;
+      Serial.printf("[RNS TCP] Connected to %s:%u\n", rnsHubCfg_.host,
+                    static_cast<unsigned>(rnsHubCfg_.port));
+    } else {
+      rnsHubClient_.stop();
+      rnsHubNextConnectMs_ = nowMs + rnsHubBackoffMs_;
+      if (rnsHubBackoffMs_ < 30000U) {
+        rnsHubBackoffMs_ = (rnsHubBackoffMs_ * 2U > 30000U) ? 30000U : (rnsHubBackoffMs_ * 2U);
+      }
+      snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "Connect failed · retrying");
+      ++revision_;
+    }
+    return;
+  }
+
+  if (!rnsHubClient_.connected()) {
+    rnsHubClient_.stop();
+    rnsHubConn_ = false;
+    rnsHubDecoder_.reset();
+    rnsHubAutoAnnounceAtMs_ = 0U;
+    rnsHubNextConnectMs_ = nowMs + 5000U;
+    snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "Disconnected · retrying");
+    ++revision_;
+    Serial.println("[RNS TCP] Hub disconnected");
+    return;
+  }
+
+  if (rnsHubAutoAnnounceAtMs_ != 0U &&
+      static_cast<int32_t>(nowMs - rnsHubAutoAnnounceAtMs_) >= 0) {
+    rnsHubAutoAnnounceAtMs_ = 0U;
+    if (mesh_ != nullptr) {
+      mesh_->sendReticulumAnnounceOverTcp();
+      Serial.println("[RNS TCP] Sent initial LXMF announce to hub");
+    }
+  }
+
+  // Bounded non-blocking RX budget per tick so a busy global testnet never stutters UI or LoRa
+  size_t byteBudget = 1024;
+  size_t frameBudget = 6;
+  while (rnsHubClient_.available() > 0 && byteBudget-- > 0 && frameBudget > 0) {
+    const int b = rnsHubClient_.read();
+    if (b < 0) break;
+    if (rnsHubDecoder_.feedByte(static_cast<uint8_t>(b))) {
+      ++rnsHubRxPkts_;
+      --frameBudget;
+      if (mesh_ != nullptr) {
+        mesh_->handleReticulumTcpPacket(rnsHubDecoder_.frame(), rnsHubDecoder_.frameLen());
+      }
+    }
   }
 }
 

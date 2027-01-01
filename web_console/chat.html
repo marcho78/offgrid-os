@@ -262,6 +262,9 @@ body.has-wall .side,body.has-wall .chat-top,body.has-wall .compose{backdrop-filt
         <span style="display:flex;align-items:center;gap:6px;min-width:0"><span class="dot" id="rfDot"></span><span class="num" id="rfText" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Tuning...</span></span>
         <span class="num" id="batText">--%</span>
       </div>
+      <div class="comp-warn" id="rnodeWarn" style="margin:6px 0 2px">
+        <span style="line-height:1.3">External RNode active — disconnect Columba/rnsd for standalone LoRa chat</span>
+      </div>
 
       <div class="search-wrap">
         <svg class="search-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -628,6 +631,9 @@ function renderStatus(){
   $('rfDot').className='dot '+(r.enabled?(r.listenOnly?'warn':''):'err');
   $('rfText').textContent=`${(r.freqKhz/1000).toFixed(3)} MHz · SF${r.sf} · ${r.enabled?(r.listenOnly?'Listen-Only':r.instantRssiDbm.toFixed(0)+' dBm'):'Radio Off'}`;
   $('batText').textContent=d.battery.pct+'%'+(d.battery.charging?' ⚡':'');
+  if($('rnodeWarn')){
+    $('rnodeWarn').classList.toggle('show',!!(r.profile===3&&S.connectivity&&S.connectivity.companion&&S.connectivity.companion.rnodeOnline));
+  }
   if(S.settings&&typeof S.settings.showChatHops==='boolean'){
     const changed=(showChatHops!==S.settings.showChatHops);
     showChatHops=S.settings.showChatHops;
@@ -652,7 +658,7 @@ function renderList(){
   if($('cntRns'))$('cntRns').textContent=String(rnsCnt);
 
   const chs=M.channels.filter(c=>c.protocol===ap&&(!q||c.name.toLowerCase().includes(q)));
-  const peers=M.peers.filter(p=>p.protocol===ap&&(!q||(p.longName||'').toLowerCase().includes(q)||(p.shortName||'').toLowerCase().includes(q)||(p.nodeIdHex||'').toLowerCase().includes(q)));
+  const peers=M.peers.filter(p=>p.protocol===ap&&(!q||(p.longName||'').toLowerCase().includes(q)||(p.shortName||'').toLowerCase().includes(q)||(p.nodeIdHex||'').toLowerCase().includes(q)||(p.rnsHash||'').toLowerCase().includes(q)));
   const peerRank=p=>{
     if(p.pinned)return 0;
     if(p.unread>0)return 1;
@@ -689,6 +695,12 @@ function renderList(){
     const nm=p.longName||p.shortName||p.nodeIdHex;
     const init=(p.shortName||nm).slice(0,2).toUpperCase();
     const isRoom=(p.role===3);
+    const subFallback=(p.protocol===2&&p.viaTcp)?`TCP Hub · ${p.hops}h`:`${p.roleLabel} · ${p.rssi.toFixed(0)} dBm · ${p.hops}h`;
+    const badgeHtml=p.unread
+      ?`<span class="unread-pill num">${p.unread}</span>`
+      :(p.protocol===2
+        ?(p.viaTcp?'<span class="tag accent">TCP</span>':'<span class="tag ok">LoRa</span>')
+        :`<span class="tag ${isRoom?'accent':(p.isRepeater?'warn':'ok')}">${esc(p.roleLabel)}</span>`);
     return `<button class="conv ${act?'active':''}" onclick="${allowChat?`openThread(${p.protocol},false,0,${p.nodeId},true)`:`showRelayToast('${esc(nm).replace(/'/g,"\\'")}',${p.rssi.toFixed(0)},${p.snr.toFixed(1)},${p.hops})`}">
       <div class="av ${isRoom?'':'round'}" style="background:${p.isRepeater?'#B45309':avColor(nm)}">${esc(init)}${isRoom?'<span class="av-sub">⌂</span>':''}</div>
       <div class="conv-mid">
@@ -697,8 +709,8 @@ function renderList(){
           <span class="conv-time num">${fmtTime(p.lastHeardSec)}</span>
         </div>
         <div class="conv-bot">
-          <span class="conv-prev num">${esc(p.lastPreview||`${p.roleLabel} · ${p.rssi.toFixed(0)} dBm · ${p.hops}h`)}</span>
-          ${p.unread?`<span class="unread-pill num">${p.unread}</span>`:`<span class="tag ${isRoom?'accent':(p.isRepeater?'warn':'ok')}">${esc(p.roleLabel)}</span>`}
+          <span class="conv-prev num">${esc(p.lastPreview||subFallback)}</span>
+          ${badgeHtml}
         </div>
       </div>
     </button>`;
@@ -719,6 +731,8 @@ function renderList(){
     html+=`<div class="list-sec"><span>Direct Messages &amp; Room Servers (${people.length})</span></div>`;
     if(people.length){
       html+=people.map(p=>peerRow(p,true)).join('');
+    }else if(ap===2){
+      html+=`<div class="empty-card"><h4>No Reticulum contacts yet</h4><p>Contacts appear as Reticulum nodes announce over LoRa, or enable the opt-in <strong>Reticulum TCP Hub</strong> in Console → Network to discover global testnet peers.</p><button class="btn btn-primary btn-sm" onclick="announceNode()">Announce Node</button></div>`;
     }else{
       const other=ap===1?0:1;
       const otherPeers=M.peers.filter(p=>p.protocol===other&&!p.isRepeater).length;
@@ -786,7 +800,9 @@ function renderChat(forceScroll=false){
   }else{
     const p=M.peers.find(x=>x.nodeId===sel.peerNodeId&&x.protocol===sel.protocol);
     title=p?(p.longName||p.shortName||p.nodeIdHex):('!'+sel.peerNodeId.toString(16).padStart(8,'0'));
-    sub=p?`${protoName(p.protocol)} · ${p.roleLabel} · ${p.rssi.toFixed(0)} dBm · SNR ${p.snr.toFixed(1)} · ${p.hops}h · ${fmtAgo(p.lastHeardSec)}`:'Direct Message';
+    sub=(p&&p.protocol===2&&p.viaTcp)
+      ?`${protoName(p.protocol)} · TCP Hub · ${p.hops}h · ${fmtAgo(p.lastHeardSec)}`
+      :(p?`${protoName(p.protocol)} · ${p.roleLabel} · ${p.rssi.toFixed(0)} dBm · SNR ${p.snr.toFixed(1)} · ${p.hops}h · ${fmtAgo(p.lastHeardSec)}`:'Direct Message');
     init=(p&&p.shortName?p.shortName:title).slice(0,2).toUpperCase();
     isRound=!(p&&p.role===3);
   }
@@ -841,9 +857,9 @@ function renderChat(forceScroll=false){
     const meta=[];
     if(m.ts)meta.push(fmtTime(m.ts));
     if(m.pending)meta.push('Sending…');
-    else if(m.outgoing)meta.push(m.failed?'✕ Failed':(m.delivered?'✓✓ Delivered':'✓ Sent'));
-    else if(m.viaMqtt){meta.push('MQTT');if(showChatHops)meta.push(fmtHops(m));}
-    else{meta.push(`${m.rssi.toFixed(0)} dBm`);meta.push(`SNR ${m.snr.toFixed(1)}`);if(showChatHops)meta.push(fmtHops(m));}
+    else if(m.outgoing){if(m.protocol===2)meta.push(m.viaMqtt?'TCP':'LoRa');meta.push(m.failed?'✕ Failed':(m.delivered?'✓✓ Delivered':'✓ Sent'));}
+    else if(m.viaMqtt){meta.push(m.protocol===2?'TCP':'MQTT');if(showChatHops)meta.push(fmtHops(m));}
+    else{if(m.protocol===2)meta.push('LoRa');meta.push(`${m.rssi.toFixed(0)} dBm`);meta.push(`SNR ${m.snr.toFixed(1)}`);if(showChatHops)meta.push(fmtHops(m));}
     if(m.pki)meta.push('🔒');
 
     const showMeta=isLastInGroup||(!m.outgoing&&showChatHops);

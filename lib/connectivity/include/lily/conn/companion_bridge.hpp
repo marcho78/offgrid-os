@@ -9,6 +9,7 @@
 #include "lily/core/companion_protocol.hpp"
 #include "lily/core/mesh_types.hpp"
 #include "lily/core/result.hpp"
+#include "lily/core/reticulum_codec.hpp"
 #include "lily/core/rnode_protocol.hpp"
 #if defined(LILYOS_HAS_GPS)
 #include "lily/gps/gps_service.hpp"
@@ -88,6 +89,22 @@ class CompanionBridge {
   uint8_t rnodeSf() const { return rnodeSf_; }
   uint8_t rnodeCr() const { return rnodeCr_; }
 
+  // Opt-in Reticulum TCP Hub Client (HDLC TCPClientInterface, OFF by default)
+  struct RnsHubConfig {
+    uint16_t version = 1;
+    bool enabled = false;
+    uint16_t port = 4965;
+    char host[64] = "dublin.connect.reticulum.network";
+  };
+
+  const RnsHubConfig& rnsHubConfig() const { return rnsHubCfg_; }
+  core::Error setRnsHubConfig(const RnsHubConfig& cfg, bool saveToNvs = true);
+  bool rnsHubConnected() const { return rnsHubConn_; }
+  uint32_t rnsHubRxCount() const { return rnsHubRxPkts_; }
+  uint32_t rnsHubTxCount() const { return rnsHubTxPkts_; }
+  const char* rnsHubStatus() const { return rnsHubStatus_; }
+  bool sendRnsHubPacket(const uint8_t* raw, size_t len);
+
   uint32_t rxCmdCount() const { return rxCmdCount_; }
   uint32_t txRespCount() const { return txRespCount_; }
   uint32_t revision() const { return revision_; }
@@ -128,6 +145,10 @@ class CompanionBridge {
   void pumpRNodeTx();
   void restoreAfterRNodeSession();
   bool hasAnyRNodeClient() const;
+  void loadRnsHubConfigFromNvs();
+  void saveRnsHubConfigToNvs() const;
+  void tickRnsHub(uint32_t nowMs);
+  static bool onMeshRnsTcpTx(const uint8_t* raw, size_t len, void* ctx);
 
   // MeshCore protocol (BLE NUS + TCP :5000)
   void handleMeshCoreFrame(const uint8_t* data, size_t len, bool viaTcp);
@@ -207,6 +228,18 @@ class CompanionBridge {
   uint16_t rnodeLtAlock_ = 0;
   uint32_t rnodeRxPkts_ = 0;
   uint32_t rnodeTxPkts_ = 0;
+
+  // Opt-in Reticulum TCP Hub Client (HDLC TCPClientInterface)
+  RnsHubConfig rnsHubCfg_{};
+  WiFiClient rnsHubClient_{};
+  core::reticulum::HdlcStreamDecoder rnsHubDecoder_{};
+  bool rnsHubConn_ = false;
+  uint32_t rnsHubNextConnectMs_ = 0;
+  uint32_t rnsHubBackoffMs_ = 5000;
+  uint32_t rnsHubAutoAnnounceAtMs_ = 0;
+  uint32_t rnsHubRxPkts_ = 0;
+  uint32_t rnsHubTxPkts_ = 0;
+  char rnsHubStatus_[40] = "Off";
 
   // MeshCore incoming message FIFO for CMD_SYNC_NEXT_MESSAGE
   QueuedMcMsg mcMsgQueue_[kMcMsgQueueCap]{};

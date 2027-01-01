@@ -1149,4 +1149,157 @@ inline size_t buildLinkPacketProof(const ReticulumIdentity& myId,
   return buildPacketHeader1(flags, 0U, linkId, kCtxNone, proofData, sizeof(proofData), out, outCap);
 }
 
+// ============================================================================
+// Multi-Hop Reticulum Transport Routing (HEADER_1 <-> HEADER_2)
+// Matches official RNS/Transport.py (_outbound & announce/transport forwarding).
+// ============================================================================
+
+inline constexpr uint8_t kTransportBroadcast = 0x00U;
+inline constexpr uint8_t kTransportRelay = 0x01U;
+
+inline size_t wrapHeader1ToHeader2(const uint8_t* h1Raw,
+                                   size_t h1Len,
+                                   const uint8_t transportId[kTruncHashLen],
+                                   uint8_t hops,
+                                   uint8_t* out,
+                                   size_t outCap) {
+  if (h1Raw == nullptr || transportId == nullptr || out == nullptr || h1Len < kHeader1Len + 1U) {
+    return 0;
+  }
+  const size_t total = h1Len + kTruncHashLen;
+  if (total > outCap || total > kMtu) return 0;
+  const uint8_t lowNib = static_cast<uint8_t>(h1Raw[0] & 0x0FU);
+  const uint8_t ctxBit = static_cast<uint8_t>((h1Raw[0] >> 5) & 0x01U);
+  out[0] = static_cast<uint8_t>((kHeader2 << 6) | (ctxBit << 5) | (kTransportRelay << 4) | lowNib);
+  out[1] = hops;
+  std::memcpy(out + 2, transportId, kTruncHashLen);
+  std::memcpy(out + 2 + kTruncHashLen, h1Raw + 2, h1Len - 2U);
+  return total;
+}
+
+inline size_t buildRelayedAnnounce(const PacketView& pkt,
+                                   const uint8_t myTransportId[kTruncHashLen],
+                                   uint8_t* out,
+                                   size_t outCap) {
+  if (pkt.packetType != kPktAnnounce || pkt.data == nullptr || pkt.dataLen == 0U ||
+      myTransportId == nullptr || out == nullptr) {
+    return 0;
+  }
+  if (pkt.hops >= 127U) return 0;
+  const size_t total = kHeader2Len + pkt.dataLen;
+  if (total > outCap || total > kMtu) return 0;
+
+  out[0] = packFlags(kHeader2, pkt.contextFlag, kTransportRelay, pkt.destType, kPktAnnounce);
+  out[1] = static_cast<uint8_t>(pkt.hops + 1U);
+  std::memcpy(out + 2, myTransportId, kTruncHashLen);
+  std::memcpy(out + 2 + kTruncHashLen, pkt.destHash, kTruncHashLen);
+  out[kHeader2Len - 1U] = pkt.context;
+  std::memcpy(out + kHeader2Len, pkt.data, pkt.dataLen);
+  return total;
+}
+
+inline size_t buildForwardedTransportPacket(const PacketView& pkt,
+                                            const uint8_t* nextTransportIdOrNull,
+                                            uint8_t* out,
+                                            size_t outCap) {
+  if (pkt.data == nullptr || pkt.dataLen == 0U || out == nullptr || pkt.hops >= 127U) return 0;
+  const uint8_t nextHops = static_cast<uint8_t>(pkt.hops + 1U);
+  if (nextTransportIdOrNull == nullptr) {
+    const uint8_t flags =
+        packFlags(kHeader1, pkt.contextFlag, kTransportBroadcast, pkt.destType, pkt.packetType);
+    return buildPacketHeader1(flags, nextHops, pkt.destHash, pkt.context, pkt.data, pkt.dataLen,
+                              out, outCap);
+  }
+  const size_t total = kHeader2Len + pkt.dataLen;
+  if (total > outCap || total > kMtu) return 0;
+  out[0] = packFlags(kHeader2, pkt.contextFlag, kTransportRelay, pkt.destType, pkt.packetType);
+  out[1] = nextHops;
+  std::memcpy(out + 2, nextTransportIdOrNull, kTruncHashLen);
+  std::memcpy(out + 2 + kTruncHashLen, pkt.destHash, kTruncHashLen);
+  out[kHeader2Len - 1U] = pkt.context;
+  std::memcpy(out + kHeader2Len, pkt.data, pkt.dataLen);
+  return total;
+}
+
+// ============================================================================
+// HDLC Framing for Reticulum TCPClientInterface (matches RNS/Interfaces/TCPInterface.py)
+// ============================================================================
+
+inline constexpr uint8_t kHdlcFlag = 0x7EU;
+inline constexpr uint8_t kHdlcEsc = 0x7DU;
+inline constexpr uint8_t kHdlcEscMask = 0x20U;
+
+inline size_t hdlcEncodeFrame(const uint8_t* raw, size_t len, uint8_t* out, size_t outCap) {
+  if (raw == nullptr || len == 0U || out == nullptr || outCap < 3U) return 0;
+  size_t pos = 0;
+  out[pos++] = kHdlcFlag;
+  for (size_t i = 0; i < len; ++i) {
+    const uint8_t b = raw[i];
+    if (b == kHdlcFlag || b == kHdlcEsc) {
+      if (pos + 2U >= outCap) return 0;
+      out[pos++] = kHdlcEsc;
+      out[pos++] = static_cast<uint8_t>(b ^ kHdlcEscMask);
+    } else {
+      if (pos + 1U >= outCap) return 0;
+      out[pos++] = b;
+    }
+  }
+  if (pos >= outCap) return 0;
+  out[pos++] = kHdlcFlag;
+  return pos;
+}
+
+class HdlcStreamDecoder {
+ public:
+  static constexpr size_t kMaxFrame = kMtu + 32U;
+
+  void reset() {
+    inFrame_ = false;
+    escaped_ = false;
+    len_ = 0;
+    readyLen_ = 0;
+  }
+
+  // Feed one wire byte. Returns true when a complete non-empty frame is ready in frame()/frameLen().
+  bool feedByte(uint8_t b) {
+    if (b == kHdlcFlag) {
+      const bool emit = inFrame_ && len_ > 0U && !escaped_;
+      if (emit) {
+        readyLen_ = len_;
+      }
+      inFrame_ = true;
+      escaped_ = false;
+      len_ = 0;
+      return emit;
+    }
+    if (!inFrame_) return false;
+    if (escaped_) {
+      escaped_ = false;
+      b = static_cast<uint8_t>(b ^ kHdlcEscMask);
+    } else if (b == kHdlcEsc) {
+      escaped_ = true;
+      return false;
+    }
+    if (len_ < kMaxFrame) {
+      buf_[len_++] = b;
+    } else {
+      // Oversized frame: drop and wait for next FLAG boundary
+      inFrame_ = false;
+      escaped_ = false;
+      len_ = 0;
+    }
+    return false;
+  }
+
+  const uint8_t* frame() const { return buf_; }
+  size_t frameLen() const { return readyLen_; }
+
+ private:
+  uint8_t buf_[kMaxFrame]{};
+  size_t len_ = 0;
+  size_t readyLen_ = 0;
+  bool inFrame_ = false;
+  bool escaped_ = false;
+};
+
 }  // namespace lily::core::reticulum

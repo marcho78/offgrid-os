@@ -157,6 +157,7 @@ class WebConsoleServer {
   void handleWifiAction();
   void handleBleAction();
   void handleMqttAction();
+  void handleRnsHubAction();
   void handleWebConfig();
   void handleSystemAction();
   void handleMirrorFrame();
