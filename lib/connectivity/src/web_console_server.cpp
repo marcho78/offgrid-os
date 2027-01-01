@@ -4263,6 +4263,7 @@ void WebConsoleServer::handleBackupExport() {
   const auto& rcMt = radio_->savedProfileConfig(core::RadioProfile::Meshtastic);
   const auto& rcMc = radio_->savedProfileConfig(core::RadioProfile::MeshCore);
   const auto& rcRaw = radio_->savedProfileConfig(core::RadioProfile::RawLoRa);
+  const auto& rcRns = radio_->savedProfileConfig(core::RadioProfile::Reticulum);
 
   JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
   j.append("{\"format\":\"offgrid-os-backup\",\"schemaVersion\":1,\"firmware\":");
@@ -4296,6 +4297,8 @@ void WebConsoleServer::handleBackupExport() {
   writeRadioProfileJson(j, rcMc);
   j.append(",\"radioRaw\":");
   writeRadioProfileJson(j, rcRaw);
+  j.append(",\"radioReticulum\":");
+  writeRadioProfileJson(j, rcRns);
 
 #if defined(LILYOS_HAS_GPS)
   if (gps_ != nullptr) {
@@ -4420,10 +4423,11 @@ void WebConsoleServer::handleBackupRestore() {
       ++restoredSections;
     }
   };
+  restoreProf("radioReticulum", core::RadioProfile::Reticulum);
   restoreProf("radioRaw", core::RadioProfile::RawLoRa);
   restoreProf("radioMeshCore", core::RadioProfile::MeshCore);
   restoreProf("radioMeshtastic", core::RadioProfile::Meshtastic);
-  if (activeProf >= 0 && activeProf <= 2) {
+  if (activeProf >= 0 && activeProf <= 3) {
     radio_->switchProfile(static_cast<core::RadioProfile>(activeProf));
   }
   if (core::web::jsonGetBool(s, n, "radioListenOnly", bv)) radio_->setListenOnly(bv);

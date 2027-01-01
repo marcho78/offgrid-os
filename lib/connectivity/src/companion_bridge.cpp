@@ -137,6 +137,9 @@ void CompanionBridge::stopTcpServers() {
   mcPeerIp_[0] = '\0';
   mtPeerIp_[0] = '\0';
   rnodePeerIp_[0] = '\0';
+  if (!hasAnyRNodeClient() && rnodeHadSession_) {
+    restoreAfterRNodeSession();
+  }
   ++revision_;
   Serial.println("[COMPANION] TCP APIs stopped");
 }
@@ -237,6 +240,9 @@ void CompanionBridge::pollTcpClients() {
       rnodeTcpConn_ = false;
       rnodePeerIp_[0] = '\0';
       rnodeNetDecoder_.reset();
+      if (!hasAnyRNodeClient() && rnodeHadSession_) {
+        restoreAfterRNodeSession();
+      }
       ++revision_;
       if (!rnodeSerialActive_) {
         Serial.println("[RNODE] TCP client disconnected");
@@ -286,6 +292,13 @@ void CompanionBridge::tick(uint32_t nowMs) {
 
   pollTcpClients();
   pollBleInbound();
+
+  const bool rnBleNow = rnodeBleConnected();
+  if (rnodeBleWasConn_ && !rnBleNow && !hasAnyRNodeClient() && rnodeHadSession_) {
+    restoreAfterRNodeSession();
+    ++revision_;
+  }
+  rnodeBleWasConn_ = rnBleNow;
 
   // Safety watchdog & TX pump for Reticulum RNode split-packet TX state machine
   if (rnodeTxStage_ != 0U && radio_ != nullptr && !radio_->metrics().transmitting &&
@@ -2019,10 +2032,35 @@ void CompanionBridge::handleMeshtasticToRadio(const uint8_t* data, size_t len, b
 void CompanionBridge::resetRNodeSession() {
   rnodeSerialActive_ = false;
   rnodeOnline_ = false;
+  rnodeHadSession_ = false;
   rnodeTxStage_ = 0U;
   rnodeTxHead_ = rnodeTxTail_ = rnodeTxCount_ = 0U;
   rnodeReassembler_.reset();
   rnodeSerialDecoder_.reset();
+}
+
+void CompanionBridge::restoreAfterRNodeSession() {
+  rnodeOnline_ = false;
+  rnodeTxStage_ = 0U;
+  rnodeTxHead_ = rnodeTxTail_ = rnodeTxCount_ = 0U;
+  rnodeReassembler_.reset();
+  if (!rnodeHadSession_ || radio_ == nullptr) return;
+  const core::RadioProfile prevProfile = rnodePrevProfile_;
+  const bool prevEnabled = rnodePrevEnabled_;
+  rnodeHadSession_ = false;
+  if (radio_->config().profile == core::RadioProfile::Reticulum) {
+    if (prevProfile != core::RadioProfile::Reticulum) {
+      radio_->switchProfile(prevProfile);
+      if (mesh_ != nullptr) {
+        mesh_->syncDefaultMeshtasticChannel();
+      }
+      if (!prevEnabled) {
+        radio_->setEnabled(false);
+      }
+    } else if (prevEnabled && !radio_->metrics().enabled) {
+      radio_->setEnabled(true);
+    }
+  }
 }
 
 void CompanionBridge::feedRNodeSerialByte(uint8_t b) {
@@ -2322,6 +2360,11 @@ void CompanionBridge::handleRNodeEvent(const core::rnode::KissEvent& ev, RNodeTr
           sendOut(
               rn::encodeSingleByteCmd(rn::kCmdRadioState, rn::kRadioStateOff, out, sizeof(out)));
         } else {
+          if (!rnodeHadSession_) {
+            rnodePrevProfile_ = radio_->config().profile;
+            rnodePrevEnabled_ = radio_->metrics().enabled;
+            rnodeHadSession_ = true;
+          }
           const uint16_t pre = rn::computePreambleSymbols(rnodeBwHz_, rnodeSf_, rnodeCr_);
           const auto err = radio_->applyRNodeRfConfig(
               rnodeFreqHz_, rnodeBwHz_, rnodeSf_, rnodeCr_, static_cast<int8_t>(rnodeTxPower_),
@@ -2382,7 +2425,7 @@ void CompanionBridge::handleRNodeEvent(const core::rnode::KissEvent& ev, RNodeTr
         rnodeSerialActive_ = false;
         rnodeSerialDecoder_.reset();
       }
-      rnodeOnline_ = false;
+      restoreAfterRNodeSession();
       ++revision_;
       break;
 

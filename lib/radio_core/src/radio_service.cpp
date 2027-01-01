@@ -242,6 +242,9 @@ core::Error RadioService::switchProfile(core::RadioProfile target) {
   core::RadioConfig nextCfg =
       (nextIdx < kProfileCount) ? savedProfiles_[nextIdx] : defaultConfigForProfile(target);
   nextCfg.profile = target;
+  if (metrics_.initialized && !metrics_.enabled) {
+    metrics_.enabled = true;
+  }
   return applyConfig(nextCfg, true);
 }
 

@@ -978,7 +978,10 @@ void setup() {
     wh.mqtt = gMqtt;
     wh.onAgentStateUpdated = [](void*) { gOledDirty = true; };
     wh.onRadioProfileSwitched = [](uint8_t idx, void*) {
-      const auto p = static_cast<lily::core::RadioProfile>(idx <= 2 ? idx : 0);
+      const auto p = static_cast<lily::core::RadioProfile>(idx <= 3 ? idx : 0);
+      if (gCompanion != nullptr && p != lily::core::RadioProfile::Reticulum) {
+        gCompanion->resetRNodeSession();
+      }
       gRadio.switchProfile(p);
       if (gMesh != nullptr) gMesh->syncDefaultMeshtasticChannel();
       syncBleProfileToRadio();

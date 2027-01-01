@@ -126,6 +126,7 @@ class CompanionBridge {
   void broadcastRNodeBytes(const uint8_t* data, size_t len);
   void sendRNodeBattery(RNodeTransport tr);
   void pumpRNodeTx();
+  void restoreAfterRNodeSession();
   bool hasAnyRNodeClient() const;
 
   // MeshCore protocol (BLE NUS + TCP :5000)
@@ -193,6 +194,10 @@ class CompanionBridge {
   bool rnodeSerialActive_ = false;
   bool rnodeOnline_ = false;
   bool rnodePromisc_ = false;
+  bool rnodeHadSession_ = false;
+  bool rnodePrevEnabled_ = true;
+  bool rnodeBleWasConn_ = false;
+  core::RadioProfile rnodePrevProfile_ = core::RadioProfile::Meshtastic;
   uint32_t rnodeFreqHz_ = 0;
   uint32_t rnodeBwHz_ = 0;
   uint8_t rnodeSf_ = 0;
