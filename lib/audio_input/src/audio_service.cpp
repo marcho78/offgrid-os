@@ -16,6 +16,7 @@ namespace {
 
 constexpr const char* kNvsNs = "lilyos";
 constexpr const char* kNvsAudioKey = "audio_v1";
+constexpr const char* kNvsSilentKey = "audio_silent_v1";
 constexpr size_t kToneChunkSamples = 256;
 constexpr size_t kWavMaxFramesPerChunk = 512;
 constexpr size_t kRecFlushSamples = 2048;  // 4096 bytes = 128 ms @ 16 kHz
@@ -63,6 +64,7 @@ void AudioService::loadConfigFromNvs() {
   Preferences prefs;
   if (!prefs.begin(kNvsNs, false)) {
     config_ = core::audio::defaultAudioConfig();
+    silent_.store(false);
     return;
   }
   core::audio::AudioConfig raw{};
@@ -73,6 +75,7 @@ void AudioService::loadConfigFromNvs() {
     config_ = core::audio::defaultAudioConfig();
     prefs.putBytes(kNvsAudioKey, &config_, sizeof(config_));
   }
+  silent_.store(prefs.isKey(kNvsSilentKey) ? prefs.getBool(kNvsSilentKey, false) : false);
   prefs.end();
 }
 
@@ -80,6 +83,13 @@ void AudioService::saveConfigToNvs() const {
   Preferences prefs;
   if (!prefs.begin(kNvsNs, false)) return;
   prefs.putBytes(kNvsAudioKey, &config_, sizeof(config_));
+  prefs.end();
+}
+
+void AudioService::saveSilentToNvs(bool silent) const {
+  Preferences prefs;
+  if (!prefs.begin(kNvsNs, false)) return;
+  prefs.putBool(kNvsSilentKey, silent);
   prefs.end();
 }
 
@@ -242,12 +252,15 @@ void AudioService::setVolumePct(uint8_t pct) {
 }
 
 void AudioService::setSilent(bool silent) {
-  silent_.store(silent);
+  const bool prev = silent_.exchange(silent);
   if (silent) {
     if (cmdQueue_ != nullptr) {
       xQueueReset(cmdQueue_);
     }
     stopPlayback();
+  }
+  if (prev != silent) {
+    saveSilentToNvs(silent);
   }
   ++revision_;
 }

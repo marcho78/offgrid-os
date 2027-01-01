@@ -29,6 +29,7 @@ class StatusBar {
   void setBattery(uint8_t percent, bool charging = false);
   void setSignalBars(uint8_t bars0to4);
   void setGpsState(bool enabled, bool hasFix);
+  void setSilent(bool silent);
   void setAgentActive(bool active);
   void setLivePill(LivePillMode mode, const char* text);
   void applyTheme(bool wallpaperActive);
@@ -45,6 +46,7 @@ class StatusBar {
   lv_obj_t* pill_ = nullptr;
   lv_obj_t* pillDot_ = nullptr;
   lv_obj_t* pillLabel_ = nullptr;
+  lv_obj_t* silentIcon_ = nullptr;
   lv_obj_t* sigBars_[4]{};
   lv_obj_t* gpsIcon_ = nullptr;
   lv_obj_t* batLabel_ = nullptr;
@@ -58,6 +60,7 @@ class StatusBar {
   bool lastBatCharging_ = false;
   uint8_t lastSigBars_ = 0xFF;
   uint8_t lastGpsState_ = 0xFF;  // 0=off, 1=searching, 2=fix
+  uint8_t lastSilentState_ = 0xFF;
   uint8_t lastAgentState_ = 0xFF;
   uint8_t lastPillMode_ = 0xFF;
   char lastPillText_[28]{};
