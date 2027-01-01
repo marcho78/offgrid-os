@@ -19,22 +19,28 @@ cp -r "${ROOT_DIR}/docs/screenshots/." "${OUT_DIR}/screenshots/"
 cp -r "${ROOT_DIR}/flasher/." "${OUT_DIR}/flasher/"
 
 if command -v python3 >/dev/null 2>&1; then
-  RELEASES_JSON=""
+  RELEASES_FILE="$(mktemp)"
+  trap 'rm -f "${RELEASES_FILE}"' EXIT
   if command -v curl >/dev/null 2>&1; then
     AUTH_ARGS=()
     if [[ -n "${TOKEN}" ]]; then
       AUTH_ARGS=(-H "Authorization: Bearer ${TOKEN}")
     fi
-    RELEASES_JSON="$(curl -fsSL --max-time 15 \
+    curl -fsSL --max-time 15 \
       -H "Accept: application/vnd.github+json" \
       "${AUTH_ARGS[@]}" \
-      "https://api.github.com/repos/${REPO}/releases?per_page=20" 2>/dev/null || true)"
+      "https://api.github.com/repos/${REPO}/releases?per_page=20" \
+      -o "${RELEASES_FILE}" 2>/dev/null || : > "${RELEASES_FILE}"
   fi
 
-  python3 - "${ROOT_DIR}" "${OUT_DIR}" "${REPO}" "${SITE_ORIGIN}" "${TOKEN}" "${RELEASES_JSON}" <<'PY'
+  python3 - "${ROOT_DIR}" "${OUT_DIR}" "${REPO}" "${SITE_ORIGIN}" "${TOKEN}" "${RELEASES_FILE}" <<'PY'
 import datetime, hashlib, json, os, re, shutil, sys, urllib.request
 
-root_dir, out_dir, repo, site_origin, token, releases_raw = sys.argv[1:7]
+root_dir, out_dir, repo, site_origin, token, releases_file = sys.argv[1:7]
+try:
+    releases_raw = open(releases_file, encoding="utf-8").read()
+except OSError:
+    releases_raw = ""
 
 def parse_ver(s):
     m = re.match(r"^\s*v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?", s or "")
