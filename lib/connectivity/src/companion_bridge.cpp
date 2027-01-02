@@ -2609,6 +2609,9 @@ void CompanionBridge::tickRnsHub(uint32_t /*nowMs*/) {
       ++revision_;
       Serial.printf("[RNS TCP] Connected to %s:%u%s\n", rnsHubActiveHost_,
                     static_cast<unsigned>(rnsHubCfg_.port), onFailover ? " (failover)" : "");
+      if (mesh_ != nullptr) {
+        mesh_->sendReticulumTunnelSynthesizeOverTcp();
+      }
     } else {
       rnsHubClient_.stop();
       ++rnsHubFailStreak_;

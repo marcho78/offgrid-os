@@ -138,6 +138,7 @@ class MeshService {
   bool handleMeshtasticMqttRx(const core::mqtt::ServiceEnvelopeParsed& env);
   // Opt-in Reticulum TCP Hub ingress (NEVER retransmitted onto LoRa RF)
   void handleReticulumTcpPacket(const uint8_t* raw, size_t len);
+  bool sendReticulumTunnelSynthesizeOverTcp();
   bool sendReticulumAnnounceOverTcp();
 
   // Keeps default Meshtastic primary channel synced with active RadioConfig preset

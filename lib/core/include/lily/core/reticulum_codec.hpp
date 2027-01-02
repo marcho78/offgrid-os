@@ -81,6 +81,12 @@ inline constexpr uint8_t kPathRequestDestHash[kTruncHashLen] = {
     0x6b, 0x9f, 0x66, 0x01, 0x4d, 0x98, 0x53, 0xfa,
     0xab, 0x22, 0x0f, 0xba, 0x47, 0xd0, 0x27, 0x61,
 };
+//   Destination.hash(None, "rnstransport", "tunnel", "synthesize") = 91bf0910267b59b0e864e0d4c91602ca
+//   Source: https://github.com/markqvist/Reticulum/blob/master/RNS/Transport.py#L502
+inline constexpr uint8_t kTunnelSynthesizeDestHash[kTruncHashLen] = {
+    0x91, 0xbf, 0x09, 0x10, 0x26, 0x7b, 0x59, 0xb0,
+    0xe8, 0x64, 0xe0, 0xd4, 0xc9, 0x16, 0x02, 0xca,
+};
 
 struct ReticulumIdentity {
   uint8_t x25519Priv[32]{};
@@ -1645,6 +1651,55 @@ inline size_t buildLinkKeepaliveEcho(const uint8_t linkId[kTruncHashLen],
   const uint8_t flags = packFlags(kHeader1, 0U, kTransportBroadcast, kDestLink, kPktData);
   const uint8_t payload[1] = {kKeepaliveReply};
   return buildPacketHeader1(flags, 0U, linkId, kCtxKeepalive, payload, 1U, out, outCap);
+}
+
+// Build a 195-byte Reticulum TCP Tunnel Synthesis packet (176B signed payload + 19B HEADER_1).
+// Associates announced local LoRa paths with this node's persistent tunnel_id on the TCP Hub
+// so reconnects/reboots restore path_table entries immediately.
+// Source: https://github.com/markqvist/Reticulum/blob/master/RNS/Transport.py#L3170-L3352
+inline size_t buildTunnelSynthesizePacket(const ReticulumIdentity& myId,
+                                          const uint8_t interfaceHash32[32],
+                                          const uint8_t randomHash16[kTruncHashLen],
+                                          uint8_t* out,
+                                          size_t outCap) {
+  if (interfaceHash32 == nullptr || randomHash16 == nullptr || out == nullptr) return 0;
+  // payload = pubKey(64) || interfaceHash(32) || randomHash(16) || ed25519Sig(64) = 176 bytes
+  uint8_t payload[kPubKeyLen + 32U + kTruncHashLen + kSigLen]{};
+  size_t pos = 0;
+  std::memcpy(payload + pos, myId.x25519Pub, 32U);
+  pos += 32U;
+  std::memcpy(payload + pos, myId.ed25519Pub, 32U);
+  pos += 32U;
+  std::memcpy(payload + pos, interfaceHash32, 32U);
+  pos += 32U;
+  std::memcpy(payload + pos, randomHash16, kTruncHashLen);
+  pos += kTruncHashLen;
+  // signed_data = pubKey(64) || interfaceHash(32) || randomHash(16) (empty ext_payload)
+  crypto::ed25519Sign(myId.ed25519Seed, myId.ed25519Pub, payload, pos, payload + pos);
+  pos += kSigLen;
+  const uint8_t flags = packFlags(kHeader1, 0U, kTransportBroadcast, kDestPlain, kPktData);
+  return buildPacketHeader1(flags, 0U, kTunnelSynthesizeDestHash, kCtxNone, payload, pos, out,
+                            outCap);
+}
+
+inline bool verifyTunnelSynthesizePacket(const uint8_t* raw,
+                                         size_t len,
+                                         uint8_t outTunnelId32[32] = nullptr) {
+  PacketView pv{};
+  if (!parsePacket(raw, len, pv)) return false;
+  if (pv.packetType != kPktData || pv.destType != kDestPlain) return false;
+  if (!crypto::ctEqual(pv.destHash, kTunnelSynthesizeDestHash, kTruncHashLen)) return false;
+  constexpr size_t kMinLen = kPubKeyLen + 32U + kTruncHashLen + kSigLen;
+  if (pv.data == nullptr || pv.dataLen < kMinLen) return false;
+  const uint8_t* pubKey = pv.data;
+  const uint8_t* sig = pv.data + (kPubKeyLen + 32U + kTruncHashLen);
+  if (!crypto::ed25519Verify(pubKey + 32U, pv.data, kPubKeyLen + 32U + kTruncHashLen, sig)) {
+    return false;
+  }
+  if (outTunnelId32 != nullptr) {
+    crypto::sha256(pv.data, kPubKeyLen + 32U, outTunnelId32);
+  }
+  return true;
 }
 
 // Polite Reticulum auto-announce interval presets (minutes): 0=Off (default), 30, 60, 180, 360.

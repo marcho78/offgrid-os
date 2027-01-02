@@ -3740,11 +3740,23 @@ size_t MeshService::upliftCachedLocalAnnouncesOverTcp() {
   if (!initialized_ || !rnsGateway_ || rnsTcpTxCb_ == nullptr) return 0U;
   namespace rn = core::reticulum;
   size_t sent = 0U;
+  size_t nudgedLora = 0U;
+  const uint32_t nowMs = millis();
+  const bool loraReady = (radio_ != nullptr && radio_->metrics().enabled &&
+                          !radio_->metrics().listenOnly &&
+                          radio_->config().profile == core::RadioProfile::Reticulum);
   for (size_t i = 0; i < kMaxRnsLocalAnnCache; ++i) {
     const auto& ca = rnsLocalAnnCache_[i];
     if (!ca.active || ca.rawLen == 0U || ca.rawLen > kMaxRnsAnnRaw) continue;
-    const ReticulumPeerInfo* rp = findRnsPeerByDestHash(ca.destHash);
-    if (rp == nullptr || rp->viaTcp) continue;
+    size_t peerIdx = kMaxRnsPeers;
+    for (size_t p = 0; p < kMaxRnsPeers; ++p) {
+      if (rnsPeers_[p].active && !rnsPeers_[p].viaTcp &&
+          std::memcmp(rnsPeers_[p].destHash, ca.destHash, rn::kTruncHashLen) == 0) {
+        peerIdx = p;
+        break;
+      }
+    }
+    if (peerIdx >= kMaxRnsPeers) continue;
     rn::PacketView cpv{};
     if (!rn::parsePacket(ca.raw, ca.rawLen, cpv) || cpv.packetType != rn::kPktAnnounce) continue;
     // Per RNS/Transport.py:2722, unsolicited reconnect announces use context=NONE so the TCP hub
@@ -3758,6 +3770,27 @@ size_t MeshService::upliftCachedLocalAnnouncesOverTcp() {
       core::crypto::hexEncode(ca.destHash, rn::kTruncHashLen, hex, sizeof(hex));
       Serial.printf("[RNS GW LoRa->TCP] Re-uplifted cached local announce <%s> on hub connect\n",
                     hex);
+    }
+    // Per RNS/Transport.py:4463-4481 (announce_prefilter), a hub that already holds the cached
+    // timestamp on another interface drops identical timestamps unless announce_emitted is newer.
+    // Nudge up to 2 recent local LoRa peers (60s cooldown) with a 67B LoRa PATH_REQUEST so they
+    // emit a brand-new signed announce with a fresh random_blob + current timestamp.
+    const bool cooldownOk =
+        (rnsPeerTcpPrLoraMs_[peerIdx] == 0U ||
+         static_cast<int32_t>(nowMs - rnsPeerTcpPrLoraMs_[peerIdx]) >= 60000);
+    if (loraReady && nudgedLora < 2U && cooldownOk) {
+      uint8_t tag[rn::kTruncHashLen]{};
+      esp_fill_random(tag, sizeof(tag));
+      const size_t prLen = rn::buildPathRequest(ca.destHash, rnsId_.identityHash, tag, nullptr,
+                                                rnsScratch_, sizeof(rnsScratch_));
+      if (prLen > 0U && sendGatewayToLoRa(rnsScratch_, prLen)) {
+        rnsPeerTcpPrLoraMs_[peerIdx] = nowMs;
+        ++nudgedLora;
+        char hex[33]{};
+        core::crypto::hexEncode(ca.destHash, rn::kTruncHashLen, hex, sizeof(hex));
+        Serial.printf("[RNS GW] Nudged local LoRa peer <%s> for fresh post-reconnect announce\n",
+                      hex);
+      }
     }
   }
   return sent;
@@ -4052,6 +4085,30 @@ core::MeshPeer* MeshService::upsertRnsDisplayPeer(uint32_t nodeId,
   peers_[bestSlot].protocol = core::MeshProtocol::Reticulum;
   peers_[bestSlot].nodeId = nodeId;
   return &peers_[bestSlot];
+}
+
+bool MeshService::sendReticulumTunnelSynthesizeOverTcp() {
+  if (!initialized_ || rnsTcpTxCb_ == nullptr) return false;
+  namespace rn = core::reticulum;
+  // Deterministic 32-byte interface hash per device so the TCP Hub recognizes this gateway
+  // across reboots/reconnects and restores path_table routes (RNS/Transport.py:3316).
+  static constexpr char kIfPrefix[] = "offgrid-rns-tcp:";
+  core::crypto::Sha256 sha;
+  sha.update(reinterpret_cast<const uint8_t*>(kIfPrefix), sizeof(kIfPrefix) - 1U);
+  sha.update(rnsId_.identityHash, rn::kTruncHashLen);
+  uint8_t ifHash[32]{};
+  sha.finalize(ifHash);
+
+  uint8_t rand16[rn::kTruncHashLen]{};
+  esp_fill_random(rand16, sizeof(rand16));
+  const size_t n = rn::buildTunnelSynthesizePacket(rnsId_, ifHash, rand16, rnsScratch_,
+                                                   sizeof(rnsScratch_));
+  if (n == 0U) return false;
+  const bool ok = rnsTcpTxCb_(rnsScratch_, n, rnsTcpTxCtx_);
+  if (ok) {
+    Serial.println("[RNS TCP] Sent tunnel.synthesize packet to hub");
+  }
+  return ok;
 }
 
 bool MeshService::sendReticulumAnnounceOverTcp() {
@@ -4550,9 +4607,13 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
     }
 
     // 1a. Gateway LoRa -> TCP uplink of local LoRa announces (0 LoRa airtime; lets cross-country find local LoRa peers!)
+    // Use context=NONE per RNS/Transport.py:2722,2820,2867 so the TCP Hub both answers any waiting
+    // discovery PATH_REQUEST, inserts into path_table + tunnels, and rebroadcasts to remote peers.
     if (!fromTcp && canGateway && pv.hops < 64U) {
+      rn::PacketView upPv = pv;
+      upPv.context = rn::kCtxNone;
       const size_t upLen =
-          rn::buildRelayedAnnounce(pv, rnsId_.identityHash, rnsH2Scratch_, sizeof(rnsH2Scratch_));
+          rn::buildRelayedAnnounce(upPv, rnsId_.identityHash, rnsH2Scratch_, sizeof(rnsH2Scratch_));
       if (upLen > 0U && sendGatewayToTcp(rnsH2Scratch_, upLen)) {
         char hex[33]{};
         core::crypto::hexEncode(ann.destHash, rn::kTruncHashLen, hex, sizeof(hex));

@@ -618,6 +618,38 @@ static void test_keepalive_auto_announce_and_lxmf_stamp() {
   TEST_ASSERT_TRUE(verifyLxmfStamp0Round(lx.messageHash, embeddedStamp, 8U));
 }
 
+static void test_tunnel_synthesize_packet_matches_rns_1_6_2() {
+  uint8_t xPriv[32]{}, edSeed[32]{}, ifHash[32]{}, rand16[kTruncHashLen]{};
+  for (size_t i = 0; i < 32; ++i) {
+    xPriv[i] = static_cast<uint8_t>(0x10U + i);
+    edSeed[i] = static_cast<uint8_t>(0x40U + i);
+    ifHash[i] = static_cast<uint8_t>(0x70U + i);
+  }
+  for (size_t i = 0; i < kTruncHashLen; ++i) rand16[i] = static_cast<uint8_t>(0xA0U + i);
+  ReticulumIdentity id{};
+  deriveReticulumIdentity(xPriv, edSeed, id);
+
+  uint8_t pkt[256]{};
+  const size_t pktLen = buildTunnelSynthesizePacket(id, ifHash, rand16, pkt, sizeof(pkt));
+  TEST_ASSERT_EQUAL_UINT32(195U, static_cast<uint32_t>(pktLen));
+
+  uint8_t tunnelId[32]{};
+  TEST_ASSERT_TRUE(verifyTunnelSynthesizePacket(pkt, pktLen, tunnelId));
+
+  // Verify tunnelId = SHA256(x25519Pub || ed25519Pub || interfaceHash)
+  uint8_t idMat[96]{};
+  std::memcpy(idMat, id.x25519Pub, 32U);
+  std::memcpy(idMat + 32U, id.ed25519Pub, 32U);
+  std::memcpy(idMat + 64U, ifHash, 32U);
+  uint8_t expectedTid[32]{};
+  crypto::sha256(idMat, sizeof(idMat), expectedTid);
+  TEST_ASSERT_EQUAL_MEMORY(expectedTid, tunnelId, 32U);
+
+  // Tampering with signature must fail verification
+  pkt[pktLen - 1U] ^= 0x01U;
+  TEST_ASSERT_FALSE(verifyTunnelSynthesizePacket(pkt, pktLen, nullptr));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_identity_matches_official_rns_1_6_2);
@@ -632,5 +664,6 @@ int main() {
   RUN_TEST(test_gateway_lora_to_tcp_forwarding_with_stale_lora_peer);
   RUN_TEST(test_gateway_tcp_path_request_cache_and_lora_fallback);
   RUN_TEST(test_keepalive_auto_announce_and_lxmf_stamp);
+  RUN_TEST(test_tunnel_synthesize_packet_matches_rns_1_6_2);
   return UNITY_END();
 }
