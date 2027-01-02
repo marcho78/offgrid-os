@@ -608,8 +608,10 @@ class MeshService {
   size_t rnsTxHead_ = 0;
   size_t rnsTxTail_ = 0;
   size_t rnsTxCount_ = 0;
-  uint8_t rnsTxStage_ = 0;  // 0=idle, 1=split part 1 in flight, 2=final part in flight
+  uint8_t rnsTxStage_ = 0;  // 0=idle, 1=split part 1 in flight, 2=final part in flight, 3=waiting 25ms for part 2
   uint32_t rnsTxStartedMs_ = 0;
+  uint32_t rnsTxCooldownUntilMs_ = 0;
+  uint32_t rnsSplitPart2AtMs_ = 0;
   uint32_t rnsActiveTxMsgSeq_ = 0;
   core::rnode::AirReassembler rnsReassembler_{};
   core::rnode::AirSplitFrames rnsActiveSplit_{};

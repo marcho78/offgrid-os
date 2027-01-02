@@ -2984,17 +2984,18 @@ void MeshService::handleTxDone(uint32_t airtimeMs, bool ok) {
   if (rnsTxStage_ != 0U && radio_ != nullptr) {
     if (rnsTxStage_ == 1U) {
       if (ok && rnsActiveSplit_.partCount == 2U && rnsActiveSplit_.part2Len > 0U) {
-        rnsTxStage_ = 2U;
-        rnsTxStartedMs_ = millis();
-        if (radio_->transmit(rnsActiveSplit_.part2, rnsActiveSplit_.part2Len) == core::Error::Ok) {
-          return;
-        }
-        ok = false;
-      } else {
-        ok = false;
+        // Brief 25 ms inter-fragment gap so half-duplex receivers finish SPI FIFO read of part 1
+        rnsTxStage_ = 3U;
+        rnsSplitPart2AtMs_ = millis() + 25U;
+        return;
       }
+      ok = false;
     }
     rnsTxStage_ = 0U;
+    // Adaptive half-duplex turnaround gap for peer PROOF/LRPROOF replies (350..1500 ms)
+    const uint32_t turnMs =
+        (airtimeMs * 2U + 450U > 1500U) ? 1500U : ((airtimeMs * 2U + 450U < 350U) ? 350U : (airtimeMs * 2U + 450U));
+    rnsTxCooldownUntilMs_ = millis() + turnMs;
     const uint32_t rnsSeq = rnsActiveTxMsgSeq_;
     rnsActiveTxMsgSeq_ = 0U;
     if (rnsSeq != 0U) {
@@ -3010,7 +3011,6 @@ void MeshService::handleTxDone(uint32_t airtimeMs, bool ok) {
         }
       }
     }
-    pumpRnsTx();
     return;
   }
 
@@ -3194,8 +3194,17 @@ void MeshService::tick(uint32_t nowMs) {
     ++revision_;
     Serial.println("[RNS] 23.5-bit destination stamp ready & saved to NVS");
   }
-  if (rnsTxStage_ != 0U && radio_ != nullptr && !radio_->metrics().transmitting &&
-      (nowMs - rnsTxStartedMs_) >= 6500U) {
+  if (rnsTxStage_ == 3U && radio_ != nullptr && !radio_->metrics().transmitting &&
+      static_cast<int32_t>(nowMs - rnsSplitPart2AtMs_) >= 0) {
+    rnsTxStage_ = 2U;
+    rnsTxStartedMs_ = nowMs;
+    if (radio_->transmit(rnsActiveSplit_.part2, rnsActiveSplit_.part2Len) != core::Error::Ok) {
+      rnsTxStage_ = 0U;
+      rnsActiveTxMsgSeq_ = 0U;
+    }
+  }
+  if (rnsTxStage_ != 0U && rnsTxStage_ != 3U && radio_ != nullptr &&
+      !radio_->metrics().transmitting && (nowMs - rnsTxStartedMs_) >= 6500U) {
     rnsTxStage_ = 0U;
     rnsActiveTxMsgSeq_ = 0U;
   }
@@ -4031,6 +4040,10 @@ void MeshService::pumpRnsTx() {
   if (!initialized_ || radio_ == nullptr || rnsTxStage_ != 0U || rnsTxCount_ == 0U) return;
   if (radio_->config().profile != core::RadioProfile::Reticulum) return;
   if (radio_->metrics().transmitting || !radio_->metrics().enabled) return;
+  if (rnsTxCooldownUntilMs_ != 0U &&
+      static_cast<int32_t>(millis() - rnsTxCooldownUntilMs_) < 0) {
+    return;
+  }
 
   const PendingRnsTx slot = rnsTxQueue_[rnsTxHead_];
   rnsTxHead_ = (rnsTxHead_ + 1U) % kRnsTxQueueCap;
