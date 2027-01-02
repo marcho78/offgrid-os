@@ -180,6 +180,27 @@ core::Error MeshService::init(bsp::Bsp& bsp, radio::RadioService& radio) {
   syncDefaultMeshtasticChannel();
   loadPeersFromFs();
   loadRnsPeersFromFs();
+  // Prune any orphaned Reticulum peers in peers_[] that lack a matching key record in rnsPeers_[]
+  {
+    size_t outIdx = 0;
+    bool pruned = false;
+    for (size_t i = 0; i < peerCount_; ++i) {
+      const auto& p = peers_[i];
+      if (p.protocol == core::MeshProtocol::Reticulum && findRnsPeerByNodeId(p.nodeId) == nullptr &&
+          !p.pinned && p.unread == 0U && p.lastPreview[0] == '\0') {
+        pruned = true;
+        continue;
+      }
+      if (outIdx != i) {
+        peers_[outIdx] = peers_[i];
+      }
+      ++outIdx;
+    }
+    peerCount_ = outIdx;
+    if (pruned) {
+      dirtyPeers_ = true;
+    }
+  }
   loadMessagesFromFs();
 
   selectedThread_ = core::ThreadKey{activeProtocol(), true,
@@ -3257,12 +3278,25 @@ void MeshService::savePeersToFs() {
   if (!LittleFS.exists(kMeshDir)) {
     LittleFS.mkdir(kMeshDir);
   }
+  // Keep peers.bin consistent with rns_peers.bin: skip transient unpinned/unchatted TCP Reticulum peers
+  auto shouldSavePeer = [&](const core::MeshPeer& p) -> bool {
+    if (p.protocol != core::MeshProtocol::Reticulum) return true;
+    if (p.pinned || p.unread > 0U || p.lastPreview[0] != '\0') return true;
+    const ReticulumPeerInfo* rp = findRnsPeerByNodeId(p.nodeId);
+    return (rp != nullptr && !rp->viaTcp);
+  };
+  uint16_t saveCount = 0;
+  for (size_t i = 0; i < peerCount_; ++i) {
+    if (shouldSavePeer(peers_[i])) ++saveCount;
+  }
   File f = LittleFS.open(kPeersFile, "w");
   if (!f) return;
-  FileHeader hdr{kStoreMagic, kPeersStoreVersion, static_cast<uint16_t>(peerCount_)};
+  FileHeader hdr{kStoreMagic, kPeersStoreVersion, saveCount};
   f.write(reinterpret_cast<const uint8_t*>(&hdr), sizeof(hdr));
   for (size_t i = 0; i < peerCount_; ++i) {
-    f.write(reinterpret_cast<const uint8_t*>(&peers_[i]), sizeof(core::MeshPeer));
+    if (shouldSavePeer(peers_[i])) {
+      f.write(reinterpret_cast<const uint8_t*>(&peers_[i]), sizeof(core::MeshPeer));
+    }
   }
   f.close();
   saveRnsPeersToFs();
