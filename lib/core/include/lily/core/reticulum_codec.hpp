@@ -1025,12 +1025,93 @@ inline bool verifyPacketProof(const uint8_t peerEd25519Pub32[32],
   return false;
 }
 
-// Check if an incoming PLAIN DATA packet is a path request for our destination hash
-inline bool isPathRequestFor(const PacketView& pkt, const uint8_t myDestHash[kTruncHashLen]) {
-  if (pkt.packetType != kPktData || pkt.destType != kDestPlain || pkt.data == nullptr) return false;
+// Check if an incoming PLAIN DATA packet is a Reticulum path request and extract target destHash
+inline bool parsePathRequest(const PacketView& pkt, uint8_t outTargetDest[kTruncHashLen]) {
+  if (pkt.packetType != kPktData || pkt.destType != kDestPlain || pkt.data == nullptr ||
+      outTargetDest == nullptr) {
+    return false;
+  }
   if (pkt.dataLen < kTruncHashLen) return false;
   if (!crypto::ctEqual(pkt.destHash, kPathRequestDestHash, kTruncHashLen)) return false;
-  return crypto::ctEqual(pkt.data, myDestHash, kTruncHashLen);
+  std::memcpy(outTargetDest, pkt.data, kTruncHashLen);
+  return true;
+}
+
+// Check if an incoming PLAIN DATA packet is a path request for our destination hash
+inline bool isPathRequestFor(const PacketView& pkt, const uint8_t myDestHash[kTruncHashLen]) {
+  uint8_t target[kTruncHashLen]{};
+  return parsePathRequest(pkt, target) && crypto::ctEqual(target, myDestHash, kTruncHashLen);
+}
+
+// Exact RNS 1.6.2 PR_VALUE = 15.8 bit target (target_from_fp(cost_to_fp(15.8))):
+// 0x000125e857118000000000000000000000000000000000000000000000000000
+inline bool hashMeetsPrStamp15_8(const uint8_t hash32[32]) {
+  static constexpr uint8_t kTargetPrefix[7] = {0x00U, 0x01U, 0x25U, 0xE8U, 0x57U, 0x11U, 0x80U};
+  for (size_t i = 0; i < sizeof(kTargetPrefix); ++i) {
+    if (hash32[i] < kTargetPrefix[i]) return true;
+    if (hash32[i] > kTargetPrefix[i]) return false;
+  }
+  for (size_t i = sizeof(kTargetPrefix); i < 32U; ++i) {
+    if (hash32[i] != 0U) return false;
+  }
+  return true;
+}
+
+// Mine a 14-byte RNS 1.6.2 path request stamp: SHA256(destHash[16] || tag[16] || stamp[14]) <= target_15.8
+inline bool minePrStamp15_8(const uint8_t targetDest[kTruncHashLen],
+                            const uint8_t tag[kTruncHashLen],
+                            uint8_t outStamp[kDestStampLen],
+                            uint32_t maxIters = 400000U) {
+  if (targetDest == nullptr || tag == nullptr || outStamp == nullptr) return false;
+  crypto::Sha256 base;
+  base.update(targetDest, kTruncHashLen);
+  base.update(tag, kTruncHashLen);
+
+  uint8_t cand[kDestStampLen]{};
+  std::memcpy(cand + 6, tag, kDestStampLen - 6U);
+  for (uint32_t ctr = 0; ctr < maxIters; ++ctr) {
+    cand[0] = static_cast<uint8_t>(ctr & 0xFFU);
+    cand[1] = static_cast<uint8_t>((ctr >> 8) & 0xFFU);
+    cand[2] = static_cast<uint8_t>((ctr >> 16) & 0xFFU);
+    cand[3] = static_cast<uint8_t>((ctr >> 24) & 0xFFU);
+    crypto::Sha256 ctx = base;
+    ctx.update(cand, sizeof(cand));
+    uint8_t hash[32];
+    ctx.finalize(hash);
+    if (hashMeetsPrStamp15_8(hash)) {
+      std::memcpy(outStamp, cand, sizeof(cand));
+      return true;
+    }
+  }
+  return false;
+}
+
+// Build a standard RNS 1.6.2 PATH_REQUEST packet (64 B stamped or 48 B unstamped payload)
+inline size_t buildPathRequest(const uint8_t targetDest[kTruncHashLen],
+                               const uint8_t myTransportId[kTruncHashLen],
+                               const uint8_t tag[kTruncHashLen],
+                               const uint8_t* prStamp14OrNull,
+                               uint8_t* out,
+                               size_t outCap) {
+  if (targetDest == nullptr || myTransportId == nullptr || tag == nullptr || out == nullptr) {
+    return 0;
+  }
+  uint8_t payload[kTruncHashLen * 3U + 2U + kDestStampLen]{};
+  size_t pos = 0;
+  std::memcpy(payload + pos, targetDest, kTruncHashLen);
+  pos += kTruncHashLen;
+  std::memcpy(payload + pos, myTransportId, kTruncHashLen);
+  pos += kTruncHashLen;
+  std::memcpy(payload + pos, tag, kTruncHashLen);
+  pos += kTruncHashLen;
+  if (prStamp14OrNull != nullptr) {
+    payload[pos++] = kExtPayloadMarker;
+    payload[pos++] = 0x00U;
+    std::memcpy(payload + pos, prStamp14OrNull, kDestStampLen);
+    pos += kDestStampLen;
+  }
+  const uint8_t flags = packFlags(kHeader1, 0U, 0U, kDestPlain, kPktData);
+  return buildPacketHeader1(flags, 0U, kPathRequestDestHash, kCtxNone, payload, pos, out, outCap);
 }
 
 // ============================================================================
@@ -1180,7 +1261,8 @@ inline size_t wrapHeader1ToHeader2(const uint8_t* h1Raw,
 inline size_t buildRelayedAnnounce(const PacketView& pkt,
                                    const uint8_t myTransportId[kTruncHashLen],
                                    uint8_t* out,
-                                   size_t outCap) {
+                                   size_t outCap,
+                                   bool forcePathResponse = false) {
   if (pkt.packetType != kPktAnnounce || pkt.data == nullptr || pkt.dataLen == 0U ||
       myTransportId == nullptr || out == nullptr) {
     return 0;
@@ -1193,7 +1275,7 @@ inline size_t buildRelayedAnnounce(const PacketView& pkt,
   out[1] = static_cast<uint8_t>(pkt.hops + 1U);
   std::memcpy(out + 2, myTransportId, kTruncHashLen);
   std::memcpy(out + 2 + kTruncHashLen, pkt.destHash, kTruncHashLen);
-  out[kHeader2Len - 1U] = pkt.context;
+  out[kHeader2Len - 1U] = forcePathResponse ? kCtxPathResponse : pkt.context;
   std::memcpy(out + kHeader2Len, pkt.data, pkt.dataLen);
   return total;
 }
@@ -1201,24 +1283,43 @@ inline size_t buildRelayedAnnounce(const PacketView& pkt,
 inline size_t buildForwardedTransportPacket(const PacketView& pkt,
                                             const uint8_t* nextTransportIdOrNull,
                                             uint8_t* out,
-                                            size_t outCap) {
+                                            size_t outCap,
+                                            bool stripLinkMtu = false) {
   if (pkt.data == nullptr || pkt.dataLen == 0U || out == nullptr || pkt.hops >= 127U) return 0;
   const uint8_t nextHops = static_cast<uint8_t>(pkt.hops + 1U);
+  size_t payloadLen = pkt.dataLen;
+  if (stripLinkMtu && pkt.packetType == kPktLinkRequest && payloadLen > kLinkEcPubSize) {
+    payloadLen = kLinkEcPubSize;
+  }
   if (nextTransportIdOrNull == nullptr) {
     const uint8_t flags =
         packFlags(kHeader1, pkt.contextFlag, kTransportBroadcast, pkt.destType, pkt.packetType);
-    return buildPacketHeader1(flags, nextHops, pkt.destHash, pkt.context, pkt.data, pkt.dataLen,
-                              out, outCap);
+    return buildPacketHeader1(flags, nextHops, pkt.destHash, pkt.context, pkt.data, payloadLen, out,
+                              outCap);
   }
-  const size_t total = kHeader2Len + pkt.dataLen;
+  const size_t total = kHeader2Len + payloadLen;
   if (total > outCap || total > kMtu) return 0;
   out[0] = packFlags(kHeader2, pkt.contextFlag, kTransportRelay, pkt.destType, pkt.packetType);
   out[1] = nextHops;
   std::memcpy(out + 2, nextTransportIdOrNull, kTruncHashLen);
   std::memcpy(out + 2 + kTruncHashLen, pkt.destHash, kTruncHashLen);
   out[kHeader2Len - 1U] = pkt.context;
-  std::memcpy(out + kHeader2Len, pkt.data, pkt.dataLen);
+  std::memcpy(out + kHeader2Len, pkt.data, payloadLen);
   return total;
+}
+
+// Forward an existing raw packet (PROOF, LRPROOF, PATH_REQUEST, LINK data) with hops + 1
+inline size_t buildIncrementedHopPacket(const uint8_t* raw,
+                                        size_t len,
+                                        uint8_t* out,
+                                        size_t outCap) {
+  if (raw == nullptr || out == nullptr || len < kHeader1Len + 1U || len > outCap || len > kMtu) {
+    return 0;
+  }
+  if (raw[1] >= 127U) return 0;
+  std::memcpy(out, raw, len);
+  out[1] = static_cast<uint8_t>(raw[1] + 1U);
+  return len;
 }
 
 // ============================================================================

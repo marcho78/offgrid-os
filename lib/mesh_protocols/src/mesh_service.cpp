@@ -21,6 +21,7 @@ constexpr const char* kNvsNs = "lilyos";
 constexpr const char* kNvsIdKey = "mesh_id_v1";
 constexpr const char* kNvsRnsIdKey = "rns_id_v1";
 constexpr const char* kNvsRnsRelayKey = "rns_relay_v1";
+constexpr const char* kNvsRnsGwKey = "rns_gw_v1";
 constexpr const char* kNvsRepeaterKey = "rep_v1";
 constexpr const char* kNvsMtRoleKey = "mt_role";
 constexpr const char* kMeshDir = "/mesh";
@@ -971,6 +972,7 @@ void MeshService::loadRepeaterConfigFromNvs() {
   }
   mtClientRebroadcast_ = prefs.getBool(kNvsMtRoleKey, false);
   rnsLoRaRelay_ = prefs.getBool(kNvsRnsRelayKey, false);
+  rnsGateway_ = prefs.getBool(kNvsRnsGwKey, false);
   prefs.end();
 }
 
@@ -980,6 +982,7 @@ void MeshService::saveRepeaterConfigToNvs() const {
   prefs.putBytes(kNvsRepeaterKey, &repeaterCfg_, sizeof(repeaterCfg_));
   prefs.putBool(kNvsMtRoleKey, mtClientRebroadcast_);
   prefs.putBool(kNvsRnsRelayKey, rnsLoRaRelay_);
+  prefs.putBool(kNvsRnsGwKey, rnsGateway_);
   prefs.end();
 }
 
@@ -990,6 +993,20 @@ void MeshService::setRnsLoRaRelay(bool on, bool saveToNvs) {
     saveRepeaterConfigToNvs();
   }
   Serial.printf("[RNS] Multi-hop LoRa Transport Relay -> %s\n", on ? "ON" : "OFF");
+  ++revision_;
+}
+
+void MeshService::setRnsGateway(bool on, bool saveToNvs) {
+  if (rnsGateway_ == on) return;
+  rnsGateway_ = on;
+  if (!on) {
+    for (size_t i = 0; i < kRnsGwPathReqCap; ++i) rnsGwPathReqs_[i].active = false;
+    for (size_t i = 0; i < kRnsLinkRelayCap; ++i) rnsLinkRelays_[i].active = false;
+  }
+  if (saveToNvs) {
+    saveRepeaterConfigToNvs();
+  }
+  Serial.printf("[RNS] Selective LoRa <-> TCP Gateway -> %s\n", on ? "ON" : "OFF");
   ++revision_;
 }
 
@@ -3774,7 +3791,37 @@ bool MeshService::sendReticulumAnnounceOverTcp() {
   return rnsTcpTxCb_(rnsScratch_, rnsLen, rnsTcpTxCtx_);
 }
 
-void MeshService::recordRnsReverse(const uint8_t packetHash[core::reticulum::kFullHashLen]) {
+core::Error MeshService::sendReticulumPathRequest(
+    const uint8_t targetDestHash[core::reticulum::kTruncHashLen]) {
+  if (!initialized_ || targetDestHash == nullptr) return core::Error::InvalidArg;
+  namespace rn = core::reticulum;
+  uint8_t tag[rn::kTruncHashLen]{};
+  esp_fill_random(tag, sizeof(tag));
+  uint8_t stamp[rn::kDestStampLen]{};
+  const bool hasStamp = rn::minePrStamp15_8(targetDestHash, tag, stamp);
+  const size_t n = rn::buildPathRequest(targetDestHash, rnsId_.identityHash, tag,
+                                        hasStamp ? stamp : nullptr, rnsScratch_,
+                                        sizeof(rnsScratch_));
+  if (n == 0U) return core::Error::InvalidArg;
+
+  bool sent = false;
+  if (radio_ != nullptr && radio_->config().profile == core::RadioProfile::Reticulum &&
+      radio_->metrics().enabled && !radio_->metrics().listenOnly) {
+    sent = enqueueRnsTx(rnsScratch_, n, 0U) || sent;
+  }
+  if (rnsTcpTxCb_ != nullptr) {
+    sent = rnsTcpTxCb_(rnsScratch_, n, rnsTcpTxCtx_) || sent;
+  }
+  if (!sent) return core::Error::Blocked;
+  char hex[33]{};
+  core::crypto::hexEncode(targetDestHash, rn::kTruncHashLen, hex, sizeof(hex));
+  Serial.printf("[RNS] Path Request sent for <%s> (stamped=%d, %u B)\n", hex, hasStamp ? 1 : 0,
+                static_cast<unsigned>(n));
+  return core::Error::Ok;
+}
+
+void MeshService::recordRnsReverse(const uint8_t packetHash[core::reticulum::kFullHashLen],
+                                   bool returnViaTcp) {
   size_t pick = 0;
   uint32_t oldest = 0xFFFFFFFFU;
   for (size_t i = 0; i < kRnsReverseCap; ++i) {
@@ -3788,20 +3835,183 @@ void MeshService::recordRnsReverse(const uint8_t packetHash[core::reticulum::kFu
     }
   }
   rnsReverse_[pick].active = true;
+  rnsReverse_[pick].returnViaTcp = returnViaTcp;
   std::memcpy(rnsReverse_[pick].truncPacketHash, packetHash, core::reticulum::kTruncHashLen);
   rnsReverse_[pick].seenMs = millis();
 }
 
-bool MeshService::consumeRnsReverse(const uint8_t truncHash[core::reticulum::kTruncHashLen]) {
+bool MeshService::consumeRnsReverse(const uint8_t truncHash[core::reticulum::kTruncHashLen],
+                                    bool& outReturnViaTcp) {
+  const uint32_t now = millis();
   for (size_t i = 0; i < kRnsReverseCap; ++i) {
-    if (rnsReverse_[i].active &&
-        std::memcmp(rnsReverse_[i].truncPacketHash, truncHash, core::reticulum::kTruncHashLen) ==
-            0) {
+    if (!rnsReverse_[i].active) continue;
+    if ((now - rnsReverse_[i].seenMs) > 90000U) {
+      rnsReverse_[i].active = false;
+      continue;
+    }
+    if (std::memcmp(rnsReverse_[i].truncPacketHash, truncHash, core::reticulum::kTruncHashLen) ==
+        0) {
+      outReturnViaTcp = rnsReverse_[i].returnViaTcp;
       rnsReverse_[i].active = false;
       return true;
     }
   }
   return false;
+}
+
+void MeshService::recordRnsLinkRelay(const uint8_t linkId[core::reticulum::kTruncHashLen],
+                                     bool fromTcp,
+                                     bool toTcp) {
+  const uint32_t now = millis();
+  size_t pick = 0;
+  uint32_t oldest = 0xFFFFFFFFU;
+  for (size_t i = 0; i < kRnsLinkRelayCap; ++i) {
+    if (rnsLinkRelays_[i].active &&
+        std::memcmp(rnsLinkRelays_[i].linkId, linkId, core::reticulum::kTruncHashLen) == 0) {
+      pick = i;
+      break;
+    }
+    if (!rnsLinkRelays_[i].active) {
+      pick = i;
+      break;
+    }
+    if (rnsLinkRelays_[i].lastActivityMs < oldest) {
+      oldest = rnsLinkRelays_[i].lastActivityMs;
+      pick = i;
+    }
+  }
+  auto& e = rnsLinkRelays_[pick];
+  e.active = true;
+  e.validated = false;
+  e.fromTcp = fromTcp;
+  e.toTcp = toTcp;
+  std::memcpy(e.linkId, linkId, core::reticulum::kTruncHashLen);
+  e.lastActivityMs = now;
+}
+
+MeshService::ReticulumLinkRelayEntry* MeshService::findRnsLinkRelay(
+    const uint8_t linkId[core::reticulum::kTruncHashLen]) {
+  const uint32_t now = millis();
+  for (size_t i = 0; i < kRnsLinkRelayCap; ++i) {
+    if (!rnsLinkRelays_[i].active) continue;
+    if ((now - rnsLinkRelays_[i].lastActivityMs) > 300000U) {  // 5-min idle expiry
+      rnsLinkRelays_[i].active = false;
+      continue;
+    }
+    if (std::memcmp(rnsLinkRelays_[i].linkId, linkId, core::reticulum::kTruncHashLen) == 0) {
+      return &rnsLinkRelays_[i];
+    }
+  }
+  return nullptr;
+}
+
+void MeshService::recordGwPathRequest(const uint8_t destHash[core::reticulum::kTruncHashLen]) {
+  const uint32_t now = millis();
+  size_t pick = 0;
+  uint32_t oldest = 0xFFFFFFFFU;
+  for (size_t i = 0; i < kRnsGwPathReqCap; ++i) {
+    if (rnsGwPathReqs_[i].active &&
+        std::memcmp(rnsGwPathReqs_[i].destHash, destHash, core::reticulum::kTruncHashLen) == 0) {
+      rnsGwPathReqs_[i].requestedAtMs = now;
+      return;
+    }
+    if (!rnsGwPathReqs_[i].active || (now - rnsGwPathReqs_[i].requestedAtMs) > kRnsGwPathReqTtlMs) {
+      pick = i;
+      break;
+    }
+    if (rnsGwPathReqs_[i].requestedAtMs < oldest) {
+      oldest = rnsGwPathReqs_[i].requestedAtMs;
+      pick = i;
+    }
+  }
+  rnsGwPathReqs_[pick].active = true;
+  std::memcpy(rnsGwPathReqs_[pick].destHash, destHash, core::reticulum::kTruncHashLen);
+  rnsGwPathReqs_[pick].requestedAtMs = now;
+}
+
+bool MeshService::hasActiveGwPathRequest(
+    const uint8_t destHash[core::reticulum::kTruncHashLen]) const {
+  const uint32_t now = millis();
+  for (size_t i = 0; i < kRnsGwPathReqCap; ++i) {
+    if (!rnsGwPathReqs_[i].active) continue;
+    if ((now - rnsGwPathReqs_[i].requestedAtMs) > kRnsGwPathReqTtlMs) continue;
+    if (std::memcmp(rnsGwPathReqs_[i].destHash, destHash, core::reticulum::kTruncHashLen) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool MeshService::consumeGwPathRequest(const uint8_t destHash[core::reticulum::kTruncHashLen]) {
+  const uint32_t now = millis();
+  for (size_t i = 0; i < kRnsGwPathReqCap; ++i) {
+    if (!rnsGwPathReqs_[i].active) continue;
+    if ((now - rnsGwPathReqs_[i].requestedAtMs) > kRnsGwPathReqTtlMs) {
+      rnsGwPathReqs_[i].active = false;
+      continue;
+    }
+    if (std::memcmp(rnsGwPathReqs_[i].destHash, destHash, core::reticulum::kTruncHashLen) == 0) {
+      rnsGwPathReqs_[i].active = false;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool MeshService::canGatewaySendToLoRa(size_t pktLen, uint32_t& outAirMs) {
+  outAirMs = 0;
+  if (radio_ == nullptr || !radio_->metrics().enabled || radio_->metrics().listenOnly ||
+      radio_->config().profile != core::RadioProfile::Reticulum) {
+    return false;
+  }
+  const uint32_t now = millis();
+  // Guard 1: Hard per-minute gateway LoRa TX cap (max 12 frames / 60s)
+  size_t recentCnt = 0;
+  for (size_t i = 0; i < kRnsGwMaxLoraTxPerMin; ++i) {
+    if (rnsGwLoraTxMs_[i] != 0U && (now - rnsGwLoraTxMs_[i]) < 60000U) {
+      ++recentCnt;
+    }
+  }
+  if (recentCnt >= kRnsGwMaxLoraTxPerMin) {
+    ++rnsGwStats_.droppedRate;
+    return false;
+  }
+  // Guard 2: Rolling 60s airtime duty cycle cap (default 10%)
+  const auto& rc = radio_->config();
+  const auto est = core::computeLinkBudget(rc.bwHz, rc.sf, rc.crDenom, rc.txPowerDbm,
+                                           rc.preambleLen, pktLen, rc.crcEnabled);
+  outAirMs = (est.airtimeMs > 10.0f) ? static_cast<uint32_t>(est.airtimeMs + 1.0f) : 30U;
+  const uint8_t dutyPct = (repeaterCfg_.maxDutyCyclePct >= 1U) ? repeaterCfg_.maxDutyCyclePct : 10U;
+  if (!dutyTracker_.canTransmit(now, outAirMs, dutyPct)) {
+    ++rnsGwStats_.droppedRate;
+    return false;
+  }
+  return true;
+}
+
+bool MeshService::sendGatewayToLoRa(const uint8_t* buf, size_t len) {
+  uint32_t airMs = 0;
+  if (!canGatewaySendToLoRa(len, airMs)) return false;
+  if (!enqueueRnsTx(buf, len, 0U)) return false;
+  const uint32_t now = millis();
+  for (size_t i = 0; i < kRnsGwMaxLoraTxPerMin; ++i) {
+    if (rnsGwLoraTxMs_[i] == 0U || (now - rnsGwLoraTxMs_[i]) >= 60000U) {
+      rnsGwLoraTxMs_[i] = now;
+      break;
+    }
+  }
+  dutyTracker_.recordTx(now, airMs);
+  ++rnsGwStats_.tcpToLora;
+  ++revision_;
+  return true;
+}
+
+bool MeshService::sendGatewayToTcp(const uint8_t* buf, size_t len) {
+  if (rnsTcpTxCb_ == nullptr || buf == nullptr || len == 0U) return false;
+  if (!rnsTcpTxCb_(buf, len, rnsTcpTxCtx_)) return false;
+  ++rnsGwStats_.loraToTcp;
+  ++revision_;
+  return true;
 }
 
 bool MeshService::enqueueRnsTx(const uint8_t* rnsRaw, size_t len, uint32_t msgSeqId) {
@@ -3943,9 +4153,12 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
   rn::PacketView pv{};
   if (!rn::parsePacket(raw, len, pv)) return;
 
+  const bool isRequestedGwPathResp =
+      fromTcp && rnsGateway_ && pv.packetType == rn::kPktAnnounce &&
+      hasActiveGwPathRequest(pv.destHash);
   const uint32_t dedupA = rn::destHashToNodeId(pv.packetHash);
   const uint32_t dedupB = rn::destHashToNodeId(pv.packetHash + 4);
-  if (isDuplicate(dedupA, dedupB)) return;
+  if (!isRequestedGwPathResp && isDuplicate(dedupA, dedupB)) return;
 
   auto sendReplyRaw = [&](const uint8_t* buf, size_t n) {
     if (n == 0U) return;
@@ -3956,58 +4169,92 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
     }
   };
 
-  // Helper: check if opt-in multi-hop LoRa Reticulum Transport Relay is permitted
-  const bool canLoRaRelay = !fromTcp && repeaterCfg_.enabled && rnsLoRaRelay_ &&
-                            radio_ != nullptr && !radio_->metrics().listenOnly &&
-                            radio_->config().profile == core::RadioProfile::Reticulum;
+  const bool loraReady = (radio_ != nullptr && radio_->metrics().enabled &&
+                          !radio_->metrics().listenOnly &&
+                          radio_->config().profile == core::RadioProfile::Reticulum);
+  // Opt-in multi-hop LoRa-to-LoRa Reticulum Transport Relay (OFF by default)
+  const bool canLoRaRelay = !fromTcp && repeaterCfg_.enabled && rnsLoRaRelay_ && loraReady;
+  // Opt-in selective LoRa <-> TCP Hub Gateway (OFF by default, never floods TCP announces onto LoRa)
+  const bool canGateway = rnsGateway_ && rnsTcpTxCb_ != nullptr && loraReady;
 
   // 1. ANNOUNCE -> verify signature + destination hash, learn peer keys & display name
   if (pv.packetType == rn::kPktAnnounce) {
     rn::AnnounceView ann{};
-    if (!rn::parseAndVerifyAnnounce(pv, ann) || !ann.isLxmfDelivery) return;
+    if (!rn::parseAndVerifyAnnounce(pv, ann)) return;
+    if (fromTcp && pv.hasTransportId) {
+      std::memcpy(rnsTcpHubTransportId_, pv.transportId, rn::kTruncHashLen);
+      hasRnsTcpHubTransportId_ = true;
+    }
     if (std::memcmp(ann.destHash, rnsId_.lxmfDestHash, rn::kTruncHashLen) == 0) return;
 
-    const uint8_t* nextHop = pv.hasTransportId ? pv.transportId : nullptr;
-    ReticulumPeerInfo* rp = upsertRnsPeer(ann.destHash, ann.identityHash, ann.x25519Pub,
-                                          ann.ed25519Pub, ann.hasRatchet ? ann.ratchetPub : nullptr,
-                                          fromTcp, nextHop);
-    if (rp != nullptr) {
-      const uint32_t nodeId = rn::destHashToNodeId(ann.destHash);
-      core::MeshPeer* peer = upsertRnsDisplayPeer(nodeId, fromTcp);
-      if (peer != nullptr) {
-        std::memcpy(peer->pubKey, ann.ed25519Pub, 32);
-        peer->hasPubKey = true;
-        peer->pubHash = ann.destHash[0];
-        peer->nodeRole = 1;
-        if (ann.displayName[0] != '\0') {
-          copyStr(peer->longName, ann.displayName);
-        } else if (peer->longName[0] == '\0') {
-          snprintf(peer->longName, sizeof(peer->longName), "RNS %08lx",
-                   static_cast<unsigned long>(nodeId));
-        }
-        formatShortFromName(peer->longName, nodeId, peer->shortName);
-        peer->lastRssiDbm = fromTcp ? 0.0f : rssiDbm;
-        peer->lastSnrDb = fromTcp ? 0.0f : snrDb;
-        peer->lastHops = ann.hops;
-        peer->lastHeardSec = currentEpochSec();
-        if (!fromTcp) {
-          dirtyPeers_ = true;
-        }
-        ++revision_;
-        if (!fromTcp && peerUpdatedCb_ != nullptr) {
-          peerUpdatedCb_(*peer, peerUpdatedCtx_);
-        }
-        if (!fromTcp) {
-          char hex[33]{};
-          core::crypto::hexEncode(ann.destHash, rn::kTruncHashLen, hex, sizeof(hex));
-          Serial.printf("[RNS ANNOUNCE LORA] %s <%s> hops=%u rssi=%.1f snr=%.1f\n",
-                        peer->longName, hex, static_cast<unsigned>(ann.hops),
-                        static_cast<double>(rssiDbm), static_cast<double>(snrDb));
+    if (ann.isLxmfDelivery) {
+      const uint8_t* nextHop = pv.hasTransportId ? pv.transportId : nullptr;
+      ReticulumPeerInfo* rp = upsertRnsPeer(ann.destHash, ann.identityHash, ann.x25519Pub,
+                                            ann.ed25519Pub, ann.hasRatchet ? ann.ratchetPub : nullptr,
+                                            fromTcp, nextHop);
+      if (rp != nullptr) {
+        const uint32_t nodeId = rn::destHashToNodeId(ann.destHash);
+        core::MeshPeer* peer = upsertRnsDisplayPeer(nodeId, fromTcp);
+        if (peer != nullptr) {
+          std::memcpy(peer->pubKey, ann.ed25519Pub, 32);
+          peer->hasPubKey = true;
+          peer->pubHash = ann.destHash[0];
+          peer->nodeRole = 1;
+          if (ann.displayName[0] != '\0') {
+            copyStr(peer->longName, ann.displayName);
+          } else if (peer->longName[0] == '\0') {
+            snprintf(peer->longName, sizeof(peer->longName), "RNS %08lx",
+                     static_cast<unsigned long>(nodeId));
+          }
+          formatShortFromName(peer->longName, nodeId, peer->shortName);
+          peer->lastRssiDbm = fromTcp ? 0.0f : rssiDbm;
+          peer->lastSnrDb = fromTcp ? 0.0f : snrDb;
+          peer->lastHops = ann.hops;
+          peer->lastHeardSec = currentEpochSec();
+          if (!fromTcp) {
+            dirtyPeers_ = true;
+          }
+          ++revision_;
+          if (!fromTcp && peerUpdatedCb_ != nullptr) {
+            peerUpdatedCb_(*peer, peerUpdatedCtx_);
+          }
+          if (!fromTcp) {
+            char hex[33]{};
+            core::crypto::hexEncode(ann.destHash, rn::kTruncHashLen, hex, sizeof(hex));
+            Serial.printf("[RNS ANNOUNCE LORA] %s <%s> hops=%u rssi=%.1f snr=%.1f\n",
+                          peer->longName, hex, static_cast<unsigned>(ann.hops),
+                          static_cast<double>(rssiDbm), static_cast<double>(snrDb));
+          }
         }
       }
     }
 
-    // Opt-in multi-hop LoRa Reticulum Transport Relay for announces (NEVER relays TCP hub!)
+    // 1a. Gateway LoRa -> TCP uplink of local LoRa announces (0 LoRa airtime; lets cross-country find local LoRa peers!)
+    if (!fromTcp && canGateway && pv.hops < 64U) {
+      const size_t upLen =
+          rn::buildRelayedAnnounce(pv, rnsId_.identityHash, rnsH2Scratch_, sizeof(rnsH2Scratch_));
+      if (upLen > 0U && sendGatewayToTcp(rnsH2Scratch_, upLen)) {
+        char hex[33]{};
+        core::crypto::hexEncode(ann.destHash, rn::kTruncHashLen, hex, sizeof(hex));
+        Serial.printf("[RNS GW LoRa->TCP] Uplifted local announce <%s> (hops %u->%u)\n", hex,
+                      static_cast<unsigned>(pv.hops), static_cast<unsigned>(pv.hops + 1U));
+      }
+    }
+
+    // 1b. Gateway TCP -> LoRa TARGETED Path-Response ONLY (NEVER floods unsolicited TCP announces onto LoRa!)
+    if (fromTcp && canGateway && consumeGwPathRequest(ann.destHash)) {
+      const size_t prLen = rn::buildRelayedAnnounce(pv, rnsId_.identityHash, rnsH2Scratch_,
+                                                    sizeof(rnsH2Scratch_), true);
+      if (prLen > 0U && sendGatewayToLoRa(rnsH2Scratch_, prLen)) {
+        ++rnsGwStats_.pathResponses;
+        char hex[33]{};
+        core::crypto::hexEncode(ann.destHash, rn::kTruncHashLen, hex, sizeof(hex));
+        Serial.printf("[RNS GW TCP->LoRa] Relayed requested PATH_RESPONSE <%s> (hops %u->%u)\n",
+                      hex, static_cast<unsigned>(pv.hops), static_cast<unsigned>(pv.hops + 1U));
+      }
+    }
+
+    // 1c. Opt-in multi-hop LoRa-to-LoRa Reticulum Transport Relay for announces
     if (canLoRaRelay && pv.hops < repeaterCfg_.maxFloodHops) {
       const size_t relLen =
           rn::buildRelayedAnnounce(pv, rnsId_.identityHash, rnsH2Scratch_, sizeof(rnsH2Scratch_));
@@ -4032,28 +4279,70 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
     return;
   }
 
-  // 2. Opt-in multi-hop LoRa HEADER_2 Transport Forwarding addressed to our transportId
-  if (canLoRaRelay && pv.hasTransportId &&
+  // 2. HEADER_2 Transport Forwarding addressed to our transportId (LoRa<->LoRa Relay OR LoRa<->TCP Gateway)
+  if ((canLoRaRelay || canGateway) && pv.hasTransportId &&
       std::memcmp(pv.transportId, rnsId_.identityHash, rn::kTruncHashLen) == 0 &&
       (pv.packetType == rn::kPktData || pv.packetType == rn::kPktLinkRequest)) {
     const ReticulumPeerInfo* dstPeer = findRnsPeerByDestHash(pv.destHash);
-    if (dstPeer != nullptr && !dstPeer->viaTcp) {
-      const uint8_t* nextHop = dstPeer->hasTransportNextHop ? dstPeer->transportNextHop : nullptr;
-      const size_t fwdLen =
-          rn::buildForwardedTransportPacket(pv, nextHop, rnsH2Scratch_, sizeof(rnsH2Scratch_));
+    bool routeToTcp = false;
+    bool routeToLora = false;
+    const uint8_t* nextHop = nullptr;
+
+    if (!fromTcp) {
+      if (dstPeer != nullptr && !dstPeer->viaTcp && canLoRaRelay) {
+        routeToLora = true;
+        nextHop = dstPeer->hasTransportNextHop ? dstPeer->transportNextHop : nullptr;
+      } else if (canGateway && (dstPeer == nullptr || dstPeer->viaTcp)) {
+        // Targeted LoRa -> TCP outbound (uses peer's TCP next-hop or TCP Hub's learned transportId)
+        if (dstPeer != nullptr && dstPeer->hasTransportNextHop) {
+          nextHop = dstPeer->transportNextHop;
+        } else if (hasRnsTcpHubTransportId_) {
+          nextHop = rnsTcpHubTransportId_;
+        }
+        routeToTcp = true;
+      }
+    } else if (canGateway && dstPeer != nullptr && !dstPeer->viaTcp) {
+      // Targeted TCP -> LoRa inbound ONLY for known local LoRa peers!
+      routeToLora = true;
+      nextHop = dstPeer->hasTransportNextHop ? dstPeer->transportNextHop : nullptr;
+    }
+
+    if (routeToTcp || routeToLora) {
+      const bool crossBoundary = (fromTcp != routeToTcp);
+      const size_t fwdLen = rn::buildForwardedTransportPacket(
+          pv, nextHop, rnsH2Scratch_, sizeof(rnsH2Scratch_), crossBoundary);
       if (fwdLen > 0U) {
-        const auto& rc = radio_->config();
-        const auto est = core::computeLinkBudget(rc.bwHz, rc.sf, rc.crDenom, rc.txPowerDbm,
-                                                 rc.preambleLen, fwdLen, rc.crcEnabled);
-        const uint32_t airMs = (est.airtimeMs > 10.0f) ? static_cast<uint32_t>(est.airtimeMs + 1.0f)
-                                                       : 30U;
-        if (dutyTracker_.canTransmit(millis(), airMs, repeaterCfg_.maxDutyCyclePct) &&
-            enqueueRnsTx(rnsH2Scratch_, fwdLen, 0U)) {
-          dutyTracker_.recordTx(millis(), airMs);
-          recordRnsReverse(pv.packetHash);
-          ++repeaterStats_.relayedDirect;
-          Serial.printf("[RNS RELAY] Forwarded %s packet (hops %u->%u)\n",
+        bool sent = false;
+        if (routeToTcp) {
+          sent = sendGatewayToTcp(rnsH2Scratch_, fwdLen);
+        } else if (fromTcp) {
+          sent = sendGatewayToLoRa(rnsH2Scratch_, fwdLen);
+        } else {
+          const auto& rc = radio_->config();
+          const auto est = core::computeLinkBudget(rc.bwHz, rc.sf, rc.crDenom, rc.txPowerDbm,
+                                                   rc.preambleLen, fwdLen, rc.crcEnabled);
+          const uint32_t airMs =
+              (est.airtimeMs > 10.0f) ? static_cast<uint32_t>(est.airtimeMs + 1.0f) : 30U;
+          if (dutyTracker_.canTransmit(millis(), airMs, repeaterCfg_.maxDutyCyclePct) &&
+              enqueueRnsTx(rnsH2Scratch_, fwdLen, 0U)) {
+            dutyTracker_.recordTx(millis(), airMs);
+            ++repeaterStats_.relayedDirect;
+            sent = true;
+          }
+        }
+        if (sent) {
+          if (pv.packetType == rn::kPktLinkRequest) {
+            rn::LinkRequestView lrv{};
+            if (rn::parseLinkRequest(raw, len, pv, lrv)) {
+              recordRnsLinkRelay(lrv.linkId, fromTcp, routeToTcp);
+            }
+          } else {
+            recordRnsReverse(pv.packetHash, fromTcp);
+          }
+          Serial.printf("[RNS %s] Forwarded %s %s->%s (hops %u->%u)\n",
+                        crossBoundary ? "GW" : "RELAY",
                         pv.packetType == rn::kPktData ? "DATA" : "LINKREQ",
+                        fromTcp ? "TCP" : "LoRa", routeToTcp ? "TCP" : "LoRa",
                         static_cast<unsigned>(pv.hops), static_cast<unsigned>(pv.hops + 1U));
         }
       }
@@ -4061,18 +4350,32 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
     return;
   }
 
-  // 3. PATH REQUEST for our own LXMF destination -> reply with path-response announce
-  if (rn::isPathRequestFor(pv, rnsId_.lxmfDestHash)) {
-    uint8_t rand5[5]{};
-    esp_fill_random(rand5, sizeof(rand5));
-    const uint8_t* stampPtr = rnsHasDestStamp_ ? rnsDestStamp_ : nullptr;
-    const size_t n = rn::buildLxmfAnnounce(rnsId_, bsp_->settings().nodeName, rand5,
-                                           currentEpochSec(), rnsScratch_, sizeof(rnsScratch_),
-                                           true, nullptr, stampPtr);
-    if (n > 0U) {
-      sendReplyRaw(rnsScratch_, n);
-      Serial.printf("[RNS %s] Answered path request for our LXMF destination\n",
-                    fromTcp ? "TCP" : "LORA");
+  // 3. PATH REQUEST: answer if for us, or bridge local LoRa path request up to TCP Hub if Gateway ON
+  uint8_t prTarget[rn::kTruncHashLen]{};
+  if (rn::parsePathRequest(pv, prTarget)) {
+    if (std::memcmp(prTarget, rnsId_.lxmfDestHash, rn::kTruncHashLen) == 0) {
+      uint8_t rand5[5]{};
+      esp_fill_random(rand5, sizeof(rand5));
+      const uint8_t* stampPtr = rnsHasDestStamp_ ? rnsDestStamp_ : nullptr;
+      const size_t n = rn::buildLxmfAnnounce(rnsId_, bsp_->settings().nodeName, rand5,
+                                             currentEpochSec(), rnsScratch_, sizeof(rnsScratch_),
+                                             true, nullptr, stampPtr);
+      if (n > 0U) {
+        sendReplyRaw(rnsScratch_, n);
+        Serial.printf("[RNS %s] Answered path request for our LXMF destination\n",
+                      fromTcp ? "TCP" : "LORA");
+      }
+      return;
+    }
+    if (!fromTcp && canGateway) {
+      recordGwPathRequest(prTarget);
+      const size_t upLen = rn::buildIncrementedHopPacket(raw, len, rnsH2Scratch_, sizeof(rnsH2Scratch_));
+      if (upLen > 0U && sendGatewayToTcp(rnsH2Scratch_, upLen)) {
+        ++rnsGwStats_.pathRequests;
+        char hex[33]{};
+        core::crypto::hexEncode(prTarget, rn::kTruncHashLen, hex, sizeof(hex));
+        Serial.printf("[RNS GW LoRa->TCP] Forwarded PATH_REQUEST for <%s>\n", hex);
+      }
     }
     return;
   }
@@ -4176,11 +4479,80 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
       deliverIncomingLxmf(lx, rssiDbm, snrDb, pv.hops, fromTcp);
       return;
     }
+    // 6b. Validated relayed Link packet (LoRa <-> TCP Gateway OR LoRa <-> LoRa Relay)
+    if (canGateway || canLoRaRelay) {
+      ReticulumLinkRelayEntry* lr = findRnsLinkRelay(pv.destHash);
+      if (lr != nullptr && lr->validated) {
+        const bool targetTcp = (lr->fromTcp == lr->toTcp) ? lr->toTcp : !fromTcp;
+        const size_t fwdLen =
+            rn::buildIncrementedHopPacket(raw, len, rnsH2Scratch_, sizeof(rnsH2Scratch_));
+        if (fwdLen > 0U) {
+          bool sent = false;
+          if (targetTcp && canGateway) {
+            sent = sendGatewayToTcp(rnsH2Scratch_, fwdLen);
+          } else if (!targetTcp && fromTcp && canGateway) {
+            sent = sendGatewayToLoRa(rnsH2Scratch_, fwdLen);
+          } else if (!targetTcp && !fromTcp && canLoRaRelay) {
+            sent = enqueueRnsTx(rnsH2Scratch_, fwdLen, 0U);
+          }
+          if (sent) {
+            lr->lastActivityMs = millis();
+            if (pv.context == rn::kCtxLinkClose) {
+              lr->active = false;
+            }
+          }
+        }
+      }
+    }
     return;
   }
 
-  // 7. PROOF -> verify Delivery Proof for our own outgoing LXMF messages, or reverse-relay on LoRa
+  // 7. PROOF -> LRPROOF link-relay validation, local Delivery Proof, or reverse-table relay
   if (pv.packetType == rn::kPktProof) {
+    if (pv.context == rn::kCtxLrProof && (canGateway || canLoRaRelay)) {
+      ReticulumLinkRelayEntry* lr = findRnsLinkRelay(pv.destHash);
+      if (lr != nullptr && lr->toTcp == fromTcp) {
+        const size_t fwdLen =
+            rn::buildIncrementedHopPacket(raw, len, rnsH2Scratch_, sizeof(rnsH2Scratch_));
+        if (fwdLen > 0U) {
+          bool sent = false;
+          if (lr->fromTcp && canGateway) {
+            sent = sendGatewayToTcp(rnsH2Scratch_, fwdLen);
+          } else if (!lr->fromTcp && fromTcp && canGateway) {
+            sent = sendGatewayToLoRa(rnsH2Scratch_, fwdLen);
+          } else if (!lr->fromTcp && !fromTcp && canLoRaRelay) {
+            sent = enqueueRnsTx(rnsH2Scratch_, fwdLen, 0U);
+          }
+          if (sent) {
+            lr->validated = true;
+            lr->lastActivityMs = millis();
+            Serial.printf("[RNS %s] Validated & relayed LRPROOF %s->%s\n",
+                          (lr->fromTcp != lr->toTcp) ? "GW" : "RELAY",
+                          fromTcp ? "TCP" : "LoRa", lr->fromTcp ? "TCP" : "LoRa");
+          }
+        }
+        return;
+      }
+    }
+    // Check if this is a link-layer DATA PROOF for an active relayed Link
+    if (pv.destType == rn::kDestLink && (canGateway || canLoRaRelay)) {
+      ReticulumLinkRelayEntry* lr = findRnsLinkRelay(pv.destHash);
+      if (lr != nullptr && lr->validated) {
+        const bool targetTcp = (lr->fromTcp == lr->toTcp) ? lr->toTcp : !fromTcp;
+        const size_t fwdLen =
+            rn::buildIncrementedHopPacket(raw, len, rnsH2Scratch_, sizeof(rnsH2Scratch_));
+        if (fwdLen > 0U) {
+          if (targetTcp && canGateway) {
+            sendGatewayToTcp(rnsH2Scratch_, fwdLen);
+          } else if (!targetTcp && fromTcp && canGateway) {
+            sendGatewayToLoRa(rnsH2Scratch_, fwdLen);
+          } else if (!targetTcp && !fromTcp && canLoRaRelay) {
+            enqueueRnsTx(rnsH2Scratch_, fwdLen, 0U);
+          }
+        }
+        return;
+      }
+    }
     for (size_t i = 0; i < kPendingRnsProofCap; ++i) {
       auto& e = pendingRnsProofs_[i];
       if (!e.active) continue;
@@ -4203,12 +4575,25 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
         return;
       }
     }
-    if (canLoRaRelay && consumeRnsReverse(pv.destHash)) {
+    bool returnViaTcp = false;
+    if ((canLoRaRelay || canGateway) && consumeRnsReverse(pv.destHash, returnViaTcp)) {
       const size_t fwdLen =
-          rn::buildForwardedTransportPacket(pv, nullptr, rnsH2Scratch_, sizeof(rnsH2Scratch_));
-      if (fwdLen > 0U && enqueueRnsTx(rnsH2Scratch_, fwdLen, 0U)) {
-        ++repeaterStats_.relayedDirect;
-        Serial.println("[RNS RELAY] Forwarded Delivery Proof back across hop");
+          rn::buildIncrementedHopPacket(raw, len, rnsH2Scratch_, sizeof(rnsH2Scratch_));
+      if (fwdLen > 0U) {
+        if (returnViaTcp && !fromTcp && canGateway) {
+          if (sendGatewayToTcp(rnsH2Scratch_, fwdLen)) {
+            Serial.println("[RNS GW LoRa->TCP] Forwarded Delivery Proof back to TCP sender");
+          }
+        } else if (!returnViaTcp && fromTcp && canGateway) {
+          if (sendGatewayToLoRa(rnsH2Scratch_, fwdLen)) {
+            Serial.println("[RNS GW TCP->LoRa] Forwarded Delivery Proof back to LoRa sender");
+          }
+        } else if (!returnViaTcp && !fromTcp && canLoRaRelay) {
+          if (enqueueRnsTx(rnsH2Scratch_, fwdLen, 0U)) {
+            ++repeaterStats_.relayedDirect;
+            Serial.println("[RNS RELAY] Forwarded Delivery Proof back across LoRa hop");
+          }
+        }
       }
     }
   }

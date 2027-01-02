@@ -219,6 +219,18 @@ class MeshService {
   size_t reticulumPeerCount() const;
   bool rnsLoRaRelay() const { return rnsLoRaRelay_; }
   void setRnsLoRaRelay(bool on, bool saveToNvs = true);
+  struct ReticulumGatewayStats {
+    uint32_t loraToTcp = 0;
+    uint32_t tcpToLora = 0;
+    uint32_t pathRequests = 0;
+    uint32_t pathResponses = 0;
+    uint32_t droppedRate = 0;
+  };
+  bool rnsGateway() const { return rnsGateway_; }
+  void setRnsGateway(bool on, bool saveToNvs = true);
+  const ReticulumGatewayStats& rnsGatewayStats() const { return rnsGwStats_; }
+  void resetRnsGatewayStats() { rnsGwStats_ = ReticulumGatewayStats{}; }
+  core::Error sendReticulumPathRequest(const uint8_t targetDestHash[core::reticulum::kTruncHashLen]);
   void formatShortName(char out[5]) const;
 
   // Accessors
@@ -362,8 +374,24 @@ class MeshService {
 
   struct ReticulumReverseEntry {
     bool active = false;
+    bool returnViaTcp = false;
     uint8_t truncPacketHash[core::reticulum::kTruncHashLen]{};
     uint32_t seenMs = 0;
+  };
+
+  struct ReticulumLinkRelayEntry {
+    bool active = false;
+    bool validated = false;
+    bool fromTcp = false;
+    bool toTcp = false;
+    uint8_t linkId[core::reticulum::kTruncHashLen]{};
+    uint32_t lastActivityMs = 0;
+  };
+
+  struct ReticulumPendingPathReq {
+    bool active = false;
+    uint8_t destHash[core::reticulum::kTruncHashLen]{};
+    uint32_t requestedAtMs = 0;
   };
 
   struct ReticulumLinkSlot {
@@ -392,6 +420,10 @@ class MeshService {
   static constexpr size_t kPendingMtTxCap = 4;
   static constexpr size_t kPendingRnsProofCap = 4;
   static constexpr size_t kRnsReverseCap = 8;
+  static constexpr size_t kRnsLinkRelayCap = 4;
+  static constexpr size_t kRnsGwPathReqCap = 6;
+  static constexpr size_t kRnsGwMaxLoraTxPerMin = 12;
+  static constexpr uint32_t kRnsGwPathReqTtlMs = 15000U;
   void trackMeshtasticTx(uint32_t packetId,
                          uint32_t msgSeqId,
                          bool wantAck,
@@ -429,8 +461,20 @@ class MeshService {
                            float snrDb,
                            uint8_t hops,
                            bool fromTcp);
-  void recordRnsReverse(const uint8_t packetHash[core::reticulum::kFullHashLen]);
-  bool consumeRnsReverse(const uint8_t truncHash[core::reticulum::kTruncHashLen]);
+  void recordRnsReverse(const uint8_t packetHash[core::reticulum::kFullHashLen],
+                        bool returnViaTcp = false);
+  bool consumeRnsReverse(const uint8_t truncHash[core::reticulum::kTruncHashLen],
+                         bool& outReturnViaTcp);
+  void recordRnsLinkRelay(const uint8_t linkId[core::reticulum::kTruncHashLen],
+                          bool fromTcp,
+                          bool toTcp);
+  ReticulumLinkRelayEntry* findRnsLinkRelay(const uint8_t linkId[core::reticulum::kTruncHashLen]);
+  void recordGwPathRequest(const uint8_t destHash[core::reticulum::kTruncHashLen]);
+  bool hasActiveGwPathRequest(const uint8_t destHash[core::reticulum::kTruncHashLen]) const;
+  bool consumeGwPathRequest(const uint8_t destHash[core::reticulum::kTruncHashLen]);
+  bool canGatewaySendToLoRa(size_t pktLen, uint32_t& outAirMs);
+  bool sendGatewayToLoRa(const uint8_t* buf, size_t len);
+  bool sendGatewayToTcp(const uint8_t* buf, size_t len);
   void trackRnsProof(uint32_t msgSeqId, uint32_t peerNodeId, const uint8_t packetHash[32]);
   void ensureDefaultChannels();
   void loadChannelsFromFs();
@@ -549,10 +593,17 @@ class MeshService {
   volatile bool rnsHasDestStamp_ = false;
   volatile bool rnsStampDirtyNvs_ = false;
   bool rnsLoRaRelay_ = false;  // Opt-in multi-hop LoRa Reticulum Transport Relay (OFF by default)
+  bool rnsGateway_ = false;    // Opt-in selective LoRa <-> TCP Hub Gateway (OFF by default)
+  bool hasRnsTcpHubTransportId_ = false;
+  uint8_t rnsTcpHubTransportId_[core::reticulum::kTruncHashLen]{};
+  ReticulumGatewayStats rnsGwStats_{};
+  uint32_t rnsGwLoraTxMs_[kRnsGwMaxLoraTxPerMin]{};
   uint8_t rnsDestStamp_[core::reticulum::kDestStampLen]{};
   ReticulumPeerInfo rnsPeers_[kMaxRnsPeers]{};
   ReticulumLinkSlot rnsLinks_[kMaxRnsLinks]{};
   ReticulumReverseEntry rnsReverse_[kRnsReverseCap]{};
+  ReticulumLinkRelayEntry rnsLinkRelays_[kRnsLinkRelayCap]{};
+  ReticulumPendingPathReq rnsGwPathReqs_[kRnsGwPathReqCap]{};
   PendingRnsTx rnsTxQueue_[kRnsTxQueueCap]{};
   size_t rnsTxHead_ = 0;
   size_t rnsTxTail_ = 0;

@@ -317,6 +317,92 @@ void test_hdlc_framing_and_transport_header2_relay() {
   TEST_ASSERT_EQUAL_UINT8_ARRAY(pv1.packetHash, pvFwd.packetHash, kFullHashLen);
 }
 
+static void test_gateway_path_request_stamp_and_link_mtu_clamp() {
+  ReticulumIdentity alice{}, gw{};
+  makeTestIdentities(alice, gw);
+
+  // 1. Stamped 64-byte RNS 1.6.2 PATH_REQUEST build + parse + PR stamp validation
+  const uint8_t tag[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+  uint8_t stamp[kDestStampLen]{};
+  TEST_ASSERT_TRUE(minePrStamp15_8(alice.lxmfDestHash, tag, stamp));
+
+  uint8_t prRaw[128]{};
+  const size_t prLen =
+      buildPathRequest(alice.lxmfDestHash, gw.identityHash, tag, stamp, prRaw, sizeof(prRaw));
+  TEST_ASSERT_EQUAL_UINT(kHeader1Len + 64U, prLen);
+
+  PacketView prView{};
+  TEST_ASSERT_TRUE(parsePacket(prRaw, prLen, prView));
+  uint8_t parsedTarget[kTruncHashLen]{};
+  TEST_ASSERT_TRUE(parsePathRequest(prView, parsedTarget));
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(alice.lxmfDestHash, parsedTarget, kTruncHashLen);
+  TEST_ASSERT_TRUE(isPathRequestFor(prView, alice.lxmfDestHash));
+  TEST_ASSERT_EQUAL_UINT8(kExtPayloadMarker, prView.data[48]);
+  TEST_ASSERT_EQUAL_UINT8(0x00U, prView.data[49]);
+
+  // Verify hash meets 15.8-bit PR target
+  uint8_t prHash[32]{};
+  lily::core::crypto::Sha256 sha;
+  sha.update(alice.lxmfDestHash, kTruncHashLen);
+  sha.update(tag, kTruncHashLen);
+  sha.update(stamp, kDestStampLen);
+  sha.finalize(prHash);
+  TEST_ASSERT_TRUE(hashMeetsPrStamp15_8(prHash));
+
+  // 2. Gateway PATH_RESPONSE announce relay sets context=0x0B while keeping signature valid
+  const uint8_t rand5[5] = {9, 8, 7, 6, 5};
+  uint8_t annRaw[300]{};
+  const size_t annLen =
+      buildLxmfAnnounce(alice, "Alice", rand5, 1735705000ULL, annRaw, sizeof(annRaw));
+  PacketView annView{};
+  TEST_ASSERT_TRUE(parsePacket(annRaw, annLen, annView));
+  uint8_t prAnn[320]{};
+  const size_t prAnnLen =
+      buildRelayedAnnounce(annView, gw.identityHash, prAnn, sizeof(prAnn), true);
+  PacketView prAnnView{};
+  TEST_ASSERT_TRUE(parsePacket(prAnn, prAnnLen, prAnnView));
+  TEST_ASSERT_EQUAL_UINT8(kCtxPathResponse, prAnnView.context);
+  AnnounceView av{};
+  TEST_ASSERT_TRUE(parseAndVerifyAnnounce(prAnnView, av));
+  TEST_ASSERT_EQUAL_STRING("Alice", av.displayName);
+
+  // 3. LINKREQUEST MTU clamping across TCP->LoRa boundary preserves exact linkId
+  uint8_t lrRaw[128]{};
+  uint8_t lrPayload[kLinkEcPubSize + 3U]{};
+  for (size_t i = 0; i < kLinkEcPubSize; ++i) lrPayload[i] = static_cast<uint8_t>(0x30U + i);
+  // Request huge TCP MTU (e.g. 262144 bytes) in trailing 3 signalling bytes
+  lrPayload[64] = 0x24U;
+  lrPayload[65] = 0x00U;
+  lrPayload[66] = 0x00U;
+  const uint8_t lrFlags = packFlags(kHeader1, 0U, 0U, kDestSingle, kPktLinkRequest);
+  const size_t lrLen = buildPacketHeader1(lrFlags, 0U, alice.lxmfDestHash, kCtxNone, lrPayload,
+                                          sizeof(lrPayload), lrRaw, sizeof(lrRaw));
+  uint8_t lrH2[160]{};
+  const size_t lrH2Len = wrapHeader1ToHeader2(lrRaw, lrLen, gw.identityHash, 1U, lrH2, sizeof(lrH2));
+  PacketView lrH2View{};
+  TEST_ASSERT_TRUE(parsePacket(lrH2, lrH2Len, lrH2View));
+  LinkRequestView reqBefore{};
+  TEST_ASSERT_TRUE(parseLinkRequest(lrH2, lrH2Len, lrH2View, reqBefore));
+
+  uint8_t lrClamped[128]{};
+  const size_t lrClampedLen =
+      buildForwardedTransportPacket(lrH2View, nullptr, lrClamped, sizeof(lrClamped), true);
+  PacketView lrClampedView{};
+  TEST_ASSERT_TRUE(parsePacket(lrClamped, lrClampedLen, lrClampedView));
+  TEST_ASSERT_EQUAL_UINT(kLinkEcPubSize, lrClampedView.dataLen);
+  LinkRequestView reqAfter{};
+  TEST_ASSERT_TRUE(parseLinkRequest(lrClamped, lrClampedLen, lrClampedView, reqAfter));
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(reqBefore.linkId, reqAfter.linkId, kTruncHashLen);
+  TEST_ASSERT_EQUAL_UINT32(kMtu, reqAfter.mtu);
+
+  // 4. buildIncrementedHopPacket bumps hops by 1 without touching payload
+  uint8_t bumped[128]{};
+  const size_t bumpedLen = buildIncrementedHopPacket(prRaw, prLen, bumped, sizeof(bumped));
+  TEST_ASSERT_EQUAL_UINT(prLen, bumpedLen);
+  TEST_ASSERT_EQUAL_UINT8(1U, bumped[1]);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(prRaw + 2, bumped + 2, prLen - 2U);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_identity_matches_official_rns_1_6_2);
@@ -325,5 +411,6 @@ int main() {
   RUN_TEST(test_decode_official_link_request_and_build_proof);
   RUN_TEST(test_roundtrip_announce_lxmf_and_proof);
   RUN_TEST(test_hdlc_framing_and_transport_header2_relay);
+  RUN_TEST(test_gateway_path_request_stamp_and_link_mtu_clamp);
   return UNITY_END();
 }

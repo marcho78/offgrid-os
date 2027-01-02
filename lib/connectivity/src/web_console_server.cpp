@@ -1000,11 +1000,18 @@ void WebConsoleServer::handleStatus() {
   j.append("},\"rnsHub\":{");
   {
     const auto& rh = companion_->rnsHubConfig();
-    j.appendf("\"enabled\":%s,\"connected\":%s,\"port\":%u,\"rxPackets\":%lu,\"txPackets\":%lu,\"host\":",
+    const auto& gs = mesh_->rnsGatewayStats();
+    j.appendf("\"enabled\":%s,\"connected\":%s,\"gateway\":%s,\"port\":%u,"
+              "\"rxPackets\":%lu,\"txPackets\":%lu,\"gwLoraToTcp\":%lu,\"gwTcpToLora\":%lu,"
+              "\"gwPathReqs\":%lu,\"gwPathResps\":%lu,\"gwDroppedRate\":%lu,\"host\":",
               rh.enabled ? "true" : "false", companion_->rnsHubConnected() ? "true" : "false",
-              static_cast<unsigned>(rh.port),
+              mesh_->rnsGateway() ? "true" : "false", static_cast<unsigned>(rh.port),
               static_cast<unsigned long>(companion_->rnsHubRxCount()),
-              static_cast<unsigned long>(companion_->rnsHubTxCount()));
+              static_cast<unsigned long>(companion_->rnsHubTxCount()),
+              static_cast<unsigned long>(gs.loraToTcp), static_cast<unsigned long>(gs.tcpToLora),
+              static_cast<unsigned long>(gs.pathRequests),
+              static_cast<unsigned long>(gs.pathResponses),
+              static_cast<unsigned long>(gs.droppedRate));
     j.appendQuoted(rh.host);
     j.append(",\"status\":");
     j.appendQuoted(companion_->rnsHubStatus());
@@ -2188,6 +2195,37 @@ void WebConsoleServer::handleRnsHubAction() {
   }
   if (dirty) {
     companion_->setRnsHubConfig(next, true);
+  }
+  if (core::web::jsonGetBool(s, n, "gateway", bv) && mesh_ != nullptr) {
+    mesh_->setRnsGateway(bv, true);
+  }
+  if (core::web::jsonGetBool(s, n, "resetGatewayStats", bv) && bv && mesh_ != nullptr) {
+    mesh_->resetRnsGatewayStats();
+  }
+  if (core::web::jsonGetString(s, n, "requestPath", strBuf, sizeof(strBuf)) &&
+      strBuf[0] != '\0' && mesh_ != nullptr) {
+    // Strip optional angle brackets / whitespace around a 32-hex Reticulum destination hash
+    char cleanHex[40]{};
+    size_t cPos = 0;
+    for (size_t i = 0; strBuf[i] != '\0' && cPos + 1U < sizeof(cleanHex); ++i) {
+      const char ch = strBuf[i];
+      if ((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) {
+        cleanHex[cPos++] = ch;
+      }
+    }
+    cleanHex[cPos] = '\0';
+    uint8_t targetDest[core::reticulum::kTruncHashLen]{};
+    if (cPos != 32U || core::crypto::hexDecode(cleanHex, targetDest, sizeof(targetDest)) !=
+                           core::reticulum::kTruncHashLen) {
+      sendErrJson(422, "VALIDATION_ERROR", "Enter a valid 32-character hex Reticulum address");
+      return;
+    }
+    const auto err = mesh_->sendReticulumPathRequest(targetDest);
+    if (err != core::Error::Ok) {
+      sendErrJson(409, "PATH_REQ_BLOCKED",
+                  "Switch to Reticulum (TX enabled) or connect TCP Hub to send a Path Request");
+      return;
+    }
   }
   if (core::web::jsonGetBool(s, n, "announce", bv) && bv && mesh_ != nullptr) {
     if (!mesh_->sendReticulumAnnounceOverTcp()) {

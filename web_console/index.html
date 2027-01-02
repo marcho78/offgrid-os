@@ -1215,6 +1215,16 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           </div>
           <div class="row">
             <div class="row-info">
+              <div class="row-title">Find Remote LXMF Peer (Path Request)</div>
+              <div class="row-sub">Paste any 32-char hex Reticulum address to query over LoRa gateway or TCP Hub</div>
+            </div>
+            <div class="row-ctrl">
+              <input class="input input-sm mono" id="rnsPathHashIn" style="width:210px" maxlength="40" placeholder="<32-hex LXMF address>">
+              <button class="btn btn-sm btn-primary" onclick="sendRnsPathReq()">Find Peer</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info">
               <div class="row-title">RNode KISS Bridge</div>
               <div class="row-sub num" id="rnodeConnSub">Listening on TCP :7633 · Compatible with Columba, Reticulum MeshChat, rnsd &amp; Sideband</div>
             </div>
@@ -1225,14 +1235,21 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           </div>
         </div>
 
-        <div class="sec-label">Reticulum TCP Hub Bridge (Opt-In Wi-Fi · Isolated from LoRa RF)</div>
+        <div class="sec-label">Reticulum TCP Hub &amp; Selective LoRa Gateway (Opt-In Wi-Fi)</div>
         <div class="group">
           <div class="row">
             <div class="row-info">
               <div class="row-title" id="rnsHubTitle">Reticulum TCP Hub · Off</div>
-              <div class="row-sub num" id="rnsHubSub">Connect over Wi-Fi to a public Reticulum testnet hub or local rnsd (HDLC TCPClientInterface · never rebroadcasts onto LoRa)</div>
+              <div class="row-sub num" id="rnsHubSub">Connect over Wi-Fi to a public Reticulum hub or local rnsd (HDLC TCPClientInterface · never floods LoRa)</div>
             </div>
             <label class="switch"><input type="checkbox" id="rnsHubEn" onchange="saveRnsHubConfig(this.checked)"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-title">Selective LoRa ↔ TCP Gateway</div>
+              <div class="row-sub num" id="rnsGwSub">Off · Bridges nearby LoRa Reticulum nodes to cross-country TCP peers · Never floods internet announces onto LoRa (12 TX/min + duty cap)</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="rnsGwEn" onchange="toggleRnsGateway(this.checked)"><span class="slider"></span></label>
           </div>
           <div class="row">
             <div class="row-info"><div class="row-title">Quick Hub Presets</div><div class="row-sub">Verified public Reticulum community hubs</div></div>
@@ -2805,7 +2822,7 @@ function render(s){
     <div>MeshCore TCP (:5000): <strong>${c.companion.mcTcpConn?'Connected':'Listening'}</strong></div>
     <div>Meshtastic TCP (:4403): <strong>${c.companion.mtTcpConn?'Connected':'Listening'}</strong></div>
     <div>Reticulum RNode (:7633): <strong>${esc(rnsStateTxt)}${(c.companion.rnodeRx||c.companion.rnodeTx)?` (${c.companion.rnodeRx}/${c.companion.rnodeTx})`:''}</strong></div>
-    <div>Reticulum TCP Hub: <strong>${c.rnsHub&&c.rnsHub.connected?'Connected ('+(c.rnsHub.rxPackets||0)+'/'+(c.rnsHub.txPackets||0)+')':esc((c.rnsHub&&c.rnsHub.status)||'Off')}</strong></div>
+    <div>Reticulum TCP Hub: <strong>${c.rnsHub&&c.rnsHub.connected?'Connected ('+(c.rnsHub.rxPackets||0)+'/'+(c.rnsHub.txPackets||0)+')'+(c.rnsHub.gateway?' · GW ON':''):esc((c.rnsHub&&c.rnsHub.status)||'Off')}</strong></div>
     <div>MQTT Bridge: <strong>${c.mqtt&&c.mqtt.connected?'Connected ('+c.mqtt.rxDecoded+' rx)':'Off'+(c.mqtt&&c.mqtt.connecting?' · Connecting':'')}</strong></div>
     <div>Bluetooth: <strong>${c.ble.enabled?'On · '+esc(c.ble.profileName):'Off · '+esc(c.ble.profileName)}</strong></div>
     <div>Repeater: <strong>${s.repeater&&s.repeater.enabled?'ON ('+((s.repeater.stats.relayedFlood||0)+(s.repeater.stats.relayedDirect||0))+' relayed · '+(s.repeater.stats.dutyPct||0)+'% air)':'Off'}</strong></div>
@@ -2826,8 +2843,14 @@ function render(s){
     $('rnsHubEn').checked=!!rh.enabled;
     $('rnsHubTitle').textContent=rh.connected?`Connected · ${rh.host}:${rh.port}`:(rh.enabled?`Reticulum TCP Hub · ${rh.status||'Connecting…'}`:'Reticulum TCP Hub · Off');
     $('rnsHubSub').textContent=rh.connected
-      ? `RX ${rh.rxPackets||0} · TX ${rh.txPackets||0} frames · Isolated from LoRa RF (never floods internet announces onto air)`
-      : `${rh.status||'Off'} · Connect over Wi-Fi to a public Reticulum testnet hub or local rnsd`;
+      ? `RX ${rh.rxPackets||0} · TX ${rh.txPackets||0} frames · ${rh.gateway?'Selective LoRa↔TCP Gateway active (anti-flood capped)':'Isolated from LoRa RF (never floods internet announces onto air)'}`
+      : `${rh.status||'Off'} · Connect over Wi-Fi to a public Reticulum hub or local rnsd`;
+    if($('rnsGwEn'))$('rnsGwEn').checked=!!rh.gateway;
+    if($('rnsGwSub')){
+      $('rnsGwSub').textContent=rh.gateway
+        ? `ON · LoRa→TCP ${rh.gwLoraToTcp||0} · TCP→LoRa ${rh.gwTcpToLora||0} · PathReq ${rh.gwPathReqs||0}/${rh.gwPathResps||0} · RateDrop ${rh.gwDroppedRate||0} (max 12 LoRa TX/min)`
+        : 'Off · Bridges nearby LoRa Reticulum nodes to cross-country TCP peers · Never floods internet announces onto LoRa (12 TX/min + duty cap)';
+    }
     if(!rnsHubDirty){
       if(document.activeElement!==$('rnsHubHost'))$('rnsHubHost').value=rh.host||'rmap.world';
       if(document.activeElement!==$('rnsHubPort'))$('rnsHubPort').value=rh.port||4242;
@@ -3322,6 +3345,23 @@ async function rnsHubAnnounce(){
     await api('/api/v1/connectivity/rns_hub',{announce:true});
     toast('Announced standalone LXMF address to TCP Hub','ok');
     await pollStatus();
+  }catch(e){toast(e.message,'err');}
+}
+async function toggleRnsGateway(on){
+  try{
+    await api('/api/v1/connectivity/rns_hub',{gateway:!!on});
+    toast(on?'Selective LoRa ↔ TCP Gateway ON (anti-flood capped)':'Selective LoRa ↔ TCP Gateway OFF','ok');
+    await pollStatus();
+  }catch(e){toast(e.message,'err');}
+}
+async function sendRnsPathReq(){
+  const raw=($('rnsPathHashIn')?$('rnsPathHashIn').value:'').trim();
+  if(!raw){toast('Paste a 32-char hex Reticulum address first','err');return;}
+  try{
+    await api('/api/v1/connectivity/rns_hub',{requestPath:raw});
+    toast('Path Request sent — peer will appear in Messages once answered','ok');
+    if($('rnsPathHashIn'))$('rnsPathHashIn').value='';
+    setTimeout(()=>{if(activeTab==='mesh')loadMeshState(true);},2500);
   }catch(e){toast(e.message,'err');}
 }
 async function saveWebSec(){
