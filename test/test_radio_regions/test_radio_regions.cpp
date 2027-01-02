@@ -213,6 +213,39 @@ void test_lora_fem_power_conversion_and_board_tx_caps() {
   TEST_ASSERT_EQUAL_INT8(13, sanitizeRadioConfig(jpHigh, 28).txPowerDbm);  // JP legal cap enforced
 }
 
+void test_reticulum_presets_and_exact_detection() {
+  RadioConfig cfg = defaultRadioConfig();
+  cfg.region = RegionId::US;
+
+  applyPresetToConfig(cfg, ModemPresetId::ReticulumDefault);
+  TEST_ASSERT_EQUAL(RadioProfile::Reticulum, cfg.profile);
+  TEST_ASSERT_EQUAL_UINT32(915000U, cfg.freqKhz);
+  TEST_ASSERT_EQUAL_UINT32(125000U, cfg.bwHz);
+  TEST_ASSERT_EQUAL_UINT8(8, cfg.sf);
+  TEST_ASSERT_EQUAL_UINT8(5, cfg.crDenom);
+  TEST_ASSERT_EQUAL_UINT16(18, cfg.preambleLen);
+  TEST_ASSERT_EQUAL_HEX8(0x12, cfg.syncWord);
+  TEST_ASSERT_EQUAL(ModemPresetId::ReticulumDefault, detectMatchingPreset(cfg));
+
+  applyPresetToConfig(cfg, ModemPresetId::ReticulumColumbaUs);
+  TEST_ASSERT_EQUAL(RadioProfile::Reticulum, cfg.profile);
+  TEST_ASSERT_EQUAL(RegionId::US, cfg.region);
+  TEST_ASSERT_EQUAL_UINT32(914625U, cfg.freqKhz);
+  TEST_ASSERT_EQUAL_UINT32(250000U, cfg.bwHz);
+  TEST_ASSERT_EQUAL_UINT8(11, cfg.sf);
+  TEST_ASSERT_EQUAL_UINT8(5, cfg.crDenom);
+  TEST_ASSERT_EQUAL(ModemPresetId::ReticulumColumbaUs, detectMatchingPreset(cfg));
+
+  // US Community (914.875 / 125 / SF8) must disambiguate cleanly from generic ReticulumDefault
+  applyPresetToConfig(cfg, ModemPresetId::ReticulumUsCommunity);
+  TEST_ASSERT_EQUAL(RadioProfile::Reticulum, cfg.profile);
+  TEST_ASSERT_EQUAL(RegionId::US, cfg.region);
+  TEST_ASSERT_EQUAL_UINT32(914875U, cfg.freqKhz);
+  TEST_ASSERT_EQUAL_UINT32(125000U, cfg.bwHz);
+  TEST_ASSERT_EQUAL_UINT8(8, cfg.sf);
+  TEST_ASSERT_EQUAL(ModemPresetId::ReticulumUsCommunity, detectMatchingPreset(cfg));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_all_21_regions_have_valid_bounds_and_codes);
@@ -222,5 +255,6 @@ int main() {
   RUN_TEST(test_sanitize_and_staged_diff_counter);
   RUN_TEST(test_parse_frequency_khz_handles_exact_khz_and_rejects_invalid);
   RUN_TEST(test_lora_fem_power_conversion_and_board_tx_caps);
+  RUN_TEST(test_reticulum_presets_and_exact_detection);
   return UNITY_END();
 }

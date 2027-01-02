@@ -99,7 +99,16 @@ core::ModemPresetId nextPresetForProfile(core::RadioProfile prof, core::ModemPre
     return kList[0];
   }
   if (prof == core::RadioProfile::Reticulum) {
-    return core::ModemPresetId::ReticulumDefault;
+    static constexpr core::ModemPresetId kRns[] = {
+        core::ModemPresetId::ReticulumDefault,
+        core::ModemPresetId::ReticulumColumbaUs,
+        core::ModemPresetId::ReticulumUsCommunity,
+    };
+    constexpr size_t n = sizeof(kRns) / sizeof(kRns[0]);
+    for (size_t i = 0; i < n; ++i) {
+      if (kRns[i] == cur) return kRns[(i + 1) % n];
+    }
+    return kRns[0];
   }
   static constexpr core::ModemPresetId kRaw[] = {
       core::ModemPresetId::RawLongRange,

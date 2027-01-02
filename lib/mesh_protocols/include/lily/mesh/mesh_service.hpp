@@ -213,6 +213,7 @@ class MeshService {
   const core::reticulum::ReticulumIdentity& reticulumIdentity() const { return rnsId_; }
   bool reticulumStampReady() const { return rnsHasDestStamp_; }
   void formatReticulumDestHex(char out[33]) const;
+  void formatReticulumPubKeyHex(char out[129]) const;
   bool formatReticulumPeerHashHex(uint32_t nodeId, char out[33]) const;
   bool isReticulumPeerViaTcp(uint32_t nodeId) const;
   void clearTransientReticulumTcpPeers();
@@ -448,7 +449,8 @@ class MeshService {
                                    bool viaTcp,
                                    const uint8_t* transportNextHop,
                                    bool forceViaTcp = false,
-                                   uint32_t* outEvictedNodeId = nullptr);
+                                   uint32_t* outEvictedNodeId = nullptr,
+                                   const uint8_t* annRandomHash = nullptr);
   core::MeshPeer* upsertRnsDisplayPeer(uint32_t nodeId,
                                        bool fromTcp,
                                        uint32_t evictedNodeId = 0U);
@@ -604,6 +606,10 @@ class MeshService {
   uint32_t rnsGwLoraTxMs_[kRnsGwMaxLoraTxPerMin]{};
   uint8_t rnsDestStamp_[core::reticulum::kDestStampLen]{};
   ReticulumPeerInfo rnsPeers_[kMaxRnsPeers]{};
+  uint8_t rnsPeerAnnRand_[kMaxRnsPeers][10]{};
+  bool rnsPeerHasAnnRand_[kMaxRnsPeers]{};
+  uint8_t lastAutoPrHash_[core::reticulum::kTruncHashLen]{};
+  uint32_t lastAutoPrMs_ = 0;
   ReticulumLinkSlot rnsLinks_[kMaxRnsLinks]{};
   ReticulumReverseEntry rnsReverse_[kRnsReverseCap]{};
   ReticulumLinkRelayEntry rnsLinkRelays_[kRnsLinkRelayCap]{};

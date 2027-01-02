@@ -836,7 +836,9 @@ void WebConsoleServer::handleStatus() {
               static_cast<unsigned>(sp.channelSlot));
   }
   char rnsHex[33]{};
+  char rnsPubHex[129]{};
   mesh_->formatReticulumDestHex(rnsHex);
+  mesh_->formatReticulumPubKeyHex(rnsPubHex);
   j.append("]},\"mesh\":{");
   j.append("\"meshtasticId\":");
   j.appendQuoted(mtIdStr);
@@ -846,6 +848,8 @@ void WebConsoleServer::handleStatus() {
   j.appendQuoted(xHex);
   j.append(",\"reticulumHash\":");
   j.appendQuoted(rnsHex);
+  j.append(",\"reticulumPubKeyHex\":");
+  j.appendQuoted(rnsPubHex);
   j.appendf(",\"reticulumStampReady\":%s,\"reticulumPeerCount\":%u,"
             "\"channelCount\":%u,\"peerCount\":%u,\"msgCount\":%u,\"unread\":%u,"
             "\"revision\":%lu,\"activeProtocol\":%u},",
@@ -1161,6 +1165,8 @@ void WebConsoleServer::handleRadioMeta() {
     if (!p.hasFixedRegionFreq && p.profile == core::RadioProfile::Meshtastic) {
       defFreq = core::computeMeshtasticSlotFreqKhz(core::RegionId::US, p.bwHz, 0,
                                                    p.presetChannelName);
+    } else if (!p.hasFixedRegionFreq && p.profile == core::RadioProfile::Reticulum) {
+      defFreq = 915000U;
     }
     j.appendf("%s{\"id\":%u,\"profile\":%u,\"name\":", i ? "," : "", static_cast<unsigned>(p.id),
               static_cast<unsigned>(p.profile));

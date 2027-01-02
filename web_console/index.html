@@ -1209,6 +1209,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
               <div class="row-sub mono" id="rnsAddrSub">Loading Reticulum identity…</div>
             </div>
             <div class="row-ctrl">
+              <button class="btn btn-sm" onclick="openRnsQrModal()">Show QR</button>
               <button class="btn btn-sm" onclick="copyRnsAddress()">Copy Address</button>
               <button class="btn btn-sm btn-primary" onclick="sendMeshAction('announce')">Announce</button>
             </div>
@@ -2262,6 +2263,21 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
     Device
   </button>
 </nav>
+
+<!-- Reticulum LXMF QR Modal -->
+<div class="modal-bg" id="rnsQrModal" onclick="if(event.target===this)$('rnsQrModal').classList.remove('open')">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="rnsQrTitle" style="text-align:center">
+    <h3 id="rnsQrTitle">Reticulum LXMF QR Code</h3>
+    <p id="rnsQrSub">Scan in Columba or Sideband (Contacts → + → Scan QR Code) to add this radio with its full public key.</p>
+    <div id="rnsQrBox" style="display:inline-flex;padding:12px;background:#fff;border-radius:14px;margin:4px auto 12px;box-shadow:0 4px 18px rgba(0,0,0,.22)"></div>
+    <div class="mono" id="rnsQrHash" style="font-size:12px;color:var(--text-2);word-break:break-all;background:var(--card-2);padding:8px 10px;border-radius:10px;border:1px solid var(--border)"></div>
+    <div class="modal-actions" style="justify-content:center;flex-wrap:wrap">
+      <button class="btn btn-sm" onclick="copyRnsLxma()">Copy lxma://</button>
+      <button class="btn btn-sm" onclick="copyRnsAddress()">Copy Hash</button>
+      <button class="btn btn-sm btn-primary" onclick="$('rnsQrModal').classList.remove('open')">Done</button>
+    </div>
+  </div>
+</div>
 
 <!-- Wi-Fi Connect Modal / Sheet -->
 <div class="modal-bg" id="wifiModal" onclick="if(event.target===this)closeModal()">
@@ -3363,6 +3379,89 @@ async function sendRnsPathReq(){
     if($('rnsPathHashIn'))$('rnsPathHashIn').value='';
     setTimeout(()=>{if(activeTab==='mesh')loadMeshState(true);},2500);
   }catch(e){toast(e.message,'err');}
+}
+function buildQrSvg(text){
+  const bytes=Array.from(new TextEncoder().encode(text));
+  const V=[null,[16,10,1,16,0,0,[]],[28,16,1,28,0,0,[6,18]],[44,26,1,44,0,0,[6,22]],[64,18,2,32,0,0,[6,26]],[86,24,2,43,0,0,[6,30]],[108,16,4,27,0,0,[6,34]],[124,18,4,31,0,0,[6,22,38]],[154,22,2,38,2,39,[6,24,42]],[182,22,3,36,2,37,[6,26,46]],[216,26,4,43,1,44,[6,28,50]]];
+  let ver=0;
+  for(let v=1;v<=10;v++){if(bytes.length<=V[v][0]-(v<10?2:3)){ver=v;break;}}
+  if(!ver)return '';
+  const [totDc,ecLen,g1b,g1d,g2b,g2d,align]=V[ver];
+  const n=ver*4+17,bits=[];
+  const push=(val,len)=>{for(let i=len-1;i>=0;i--)bits.push((val>>i)&1);};
+  push(4,4);push(bytes.length,ver<10?8:16);
+  for(const b of bytes)push(b,8);
+  const maxBits=totDc*8;
+  for(let i=0;i<4&&bits.length<maxBits;i++)bits.push(0);
+  while(bits.length%8)bits.push(0);
+  const dc=[];
+  for(let i=0;i<bits.length;i+=8){let v=0;for(let j=0;j<8;j++)v=(v<<1)|bits[i+j];dc.push(v);}
+  const pad=[0xEC,0x11];for(let i=0;dc.length<totDc;i++)dc.push(pad[i&1]);
+  const exp=new Uint8Array(512),log=new Uint8Array(256);
+  let x=1;for(let i=0;i<255;i++){exp[i]=x;log[x]=i;x<<=1;if(x&256)x^=0x11D;}
+  for(let i=255;i<512;i++)exp[i]=exp[i-255];
+  const gmul=(a,b)=>a&&b?exp[log[a]+log[b]]:0;
+  let gen=[1];
+  for(let i=0;i<ecLen;i++){const ng=new Array(gen.length+1).fill(0);for(let j=0;j<gen.length;j++){ng[j]^=gen[j];ng[j+1]^=gmul(gen[j],exp[i]);}gen=ng;}
+  const rs=(data)=>{const r=new Uint8Array(ecLen);for(const b of data){const f=b^r[0];for(let i=0;i<ecLen-1;i++)r[i]=r[i+1]^gmul(gen[i+1],f);r[ecLen-1]=gmul(gen[ecLen],f);}return r;};
+  const blocks=[],ecs=[];let pos=0;
+  for(let i=0;i<g1b;i++){const b=dc.slice(pos,pos+g1d);pos+=g1d;blocks.push(b);ecs.push(rs(b));}
+  for(let i=0;i<g2b;i++){const b=dc.slice(pos,pos+g2d);pos+=g2d;blocks.push(b);ecs.push(rs(b));}
+  const cw=[],maxD=Math.max(g1d,g2d);
+  for(let i=0;i<maxD;i++)for(const b of blocks)if(i<b.length)cw.push(b[i]);
+  for(let i=0;i<ecLen;i++)for(const e of ecs)cw.push(e[i]);
+  const mod=Array.from({length:n},()=>new Int8Array(n).fill(-1));
+  const func=Array.from({length:n},()=>new Uint8Array(n));
+  const setF=(r,c,v)=>{if(r>=0&&r<n&&c>=0&&c<n){mod[r][c]=v?1:0;func[r][c]=1;}};
+  const finder=(r,c)=>{for(let dr=-1;dr<=7;dr++)for(let dc2=-1;dc2<=7;dc2++){const a=Math.max(Math.abs(dr-3),Math.abs(dc2-3));setF(r+dr,c+dc2,dr>=0&&dr<=6&&dc2>=0&&dc2<=6&&(a===3||a<=1));}};
+  finder(0,0);finder(0,n-7);finder(n-7,0);
+  for(let i=8;i<n-8;i++){setF(6,i,(i&1)===0);setF(i,6,(i&1)===0);}
+  for(const ar of align)for(const ac of align){
+    if((ar<9&&ac<9)||(ar<9&&ac>n-9)||(ar>n-9&&ac<9))continue;
+    for(let dr=-2;dr<=2;dr++)for(let dc2=-2;dc2<=2;dc2++)setF(ar+dr,ac+dc2,Math.max(Math.abs(dr),Math.abs(dc2))!==1);
+  }
+  for(let i=0;i<9;i++){if(i!==6){setF(8,i,0);setF(i,8,0);}}
+  for(let i=0;i<8;i++){setF(8,n-1-i,0);setF(n-1-i,8,0);}
+  setF(n-8,8,1);
+  if(ver>=7){let d=ver<<12;for(let i=0;i<6;i++)if(d&(1<<(17-i)))d^=0x1F25<<(5-i);const vb=(ver<<12)|d;for(let i=0;i<18;i++){const b=(vb>>i)&1;setF(Math.floor(i/3),n-11+(i%3),b);setF(n-11+(i%3),Math.floor(i/3),b);}}
+  let bi=0,up=true;
+  for(let c=n-1;c>0;c-=2){if(c===6)c--;for(let i=0;i<n;i++){const r=up?n-1-i:i;for(let k=0;k<2;k++){const cc=c-k;if(!func[r][cc]){mod[r][cc]=(bi>>3)<cw.length?(cw[bi>>3]>>(7-(bi&7)))&1:0;bi++;}}}up=!up;}
+  const maskFn=[(r,c)=>((r+c)&1)===0,(r,c)=>(r&1)===0,(r,c)=>(c%3)===0,(r,c)=>((r+c)%3)===0,(r,c)=>(((r>>1)+Math.floor(c/3))&1)===0,(r,c)=>((r*c)&1)+((r*c)%3)===0,(r,c)=>((((r*c)&1)+((r*c)%3))&1)===0,(r,c)=>((((r+c)&1)+((r*c)%3))&1)===0];
+  const drawFmt=(g,m)=>{let d=m<<10;for(let i=0;i<5;i++)if(d&(1<<(14-i)))d^=0x537<<(4-i);const fb=((m<<10)|d)^0x5412;const p1=[[8,0],[8,1],[8,2],[8,3],[8,4],[8,5],[8,7],[8,8],[7,8],[5,8],[4,8],[3,8],[2,8],[1,8],[0,8]],p2=[[n-1,8],[n-2,8],[n-3,8],[n-4,8],[n-5,8],[n-6,8],[n-7,8],[8,n-8],[8,n-7],[8,n-6],[8,n-5],[8,n-4],[8,n-3],[8,n-2],[8,n-1]];for(let i=0;i<15;i++){const b=(fb>>(14-i))&1;g[p1[i][0]][p1[i][1]]=b;g[p2[i][0]][p2[i][1]]=b;}};
+  let bestG=null,bestPen=1e9;
+  for(let m=0;m<8;m++){
+    const g=mod.map((row,r)=>row.map((v,c)=>func[r][c]?v:(maskFn[m](r,c)?v^1:v)));
+    drawFmt(g,m);
+    let pen=0,dark=0;
+    for(let r=0;r<n;r++){let rr=1,rc=1;for(let c=0;c<n;c++){dark+=g[r][c];if(c){if(g[r][c]===g[r][c-1]){rr++;if(rr===5)pen+=3;else if(rr>5)pen++;}else rr=1;if(g[c][r]===g[c-1][r]){rc++;if(rc===5)pen+=3;else if(rc>5)pen++;}else rc=1;}if(r&&c&&g[r][c]===g[r-1][c]&&g[r][c]===g[r][c-1]&&g[r][c]===g[r-1][c-1])pen+=3;}}
+    pen+=Math.abs(Math.round(dark*100/(n*n))-50)*2;
+    if(pen<bestPen){bestPen=pen;bestG=g;}
+  }
+  const q=2,sz=n+q*2;
+  let path='';
+  for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(bestG[r][c])path+=`M${c+q},${r+q}h1v1h-1z`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${sz} ${sz}" width="248" height="248" shape-rendering="crispEdges"><rect width="${sz}" height="${sz}" fill="#fff"/><path d="${path}" fill="#000"/></svg>`;
+}
+function getRnsLxmaUri(){
+  const h=S&&S.mesh&&S.mesh.reticulumHash;
+  const pk=S&&S.mesh&&S.mesh.reticulumPubKeyHex;
+  if(!h)return '';
+  return pk&&pk.length===128?`lxma://${h}:${pk}`:h;
+}
+function openRnsQrModal(){
+  const uri=getRnsLxmaUri();
+  if(!uri){toast('Reticulum identity still loading…','err');return;}
+  const nm=(S&&S.device&&S.device.nodeName)||'Off-Grid Radio';
+  $('rnsQrTitle').textContent=`${nm} · Reticulum QR`;
+  $('rnsQrBox').innerHTML=buildQrSvg(uri);
+  $('rnsQrHash').textContent=S.mesh.reticulumHash;
+  $('rnsQrModal').classList.add('open');
+}
+function copyRnsLxma(){
+  const uri=getRnsLxmaUri();
+  if(!uri){toast('Reticulum identity not ready','err');return;}
+  if(navigator.clipboard)navigator.clipboard.writeText(uri).then(()=>toast('Copied lxma:// URI','ok'),()=>toast(uri));
+  else toast(uri);
 }
 async function saveWebSec(){
   const body={hostname:$('webHost').value,pinEnabled:$('webPinEn').checked,mirrorEnabled:$('webMirEn').checked};

@@ -3194,33 +3194,38 @@ void MeshService::tick(uint32_t nowMs) {
     ++revision_;
     Serial.println("[RNS] 23.5-bit destination stamp ready & saved to NVS");
   }
+  const uint32_t rnsNowMs = millis();
   if (rnsTxStage_ == 3U && radio_ != nullptr && !radio_->metrics().transmitting &&
-      static_cast<int32_t>(nowMs - rnsSplitPart2AtMs_) >= 0) {
+      static_cast<int32_t>(rnsNowMs - rnsSplitPart2AtMs_) >= 0) {
     rnsTxStage_ = 2U;
-    rnsTxStartedMs_ = nowMs;
+    rnsTxStartedMs_ = rnsNowMs;
     if (radio_->transmit(rnsActiveSplit_.part2, rnsActiveSplit_.part2Len) != core::Error::Ok) {
       rnsTxStage_ = 0U;
       rnsActiveTxMsgSeq_ = 0U;
     }
   }
   if (rnsTxStage_ != 0U && rnsTxStage_ != 3U && radio_ != nullptr &&
-      !radio_->metrics().transmitting && (nowMs - rnsTxStartedMs_) >= 6500U) {
+      !radio_->metrics().transmitting &&
+      static_cast<int32_t>(rnsNowMs - rnsTxStartedMs_) >= 6500) {
     rnsTxStage_ = 0U;
     rnsActiveTxMsgSeq_ = 0U;
   }
   pumpRnsTx();
   for (size_t i = 0; i < kMaxRnsLinks; ++i) {
-    if (rnsLinks_[i].active && (nowMs - rnsLinks_[i].lastActiveMs) > 120000U) {
+    if (rnsLinks_[i].active &&
+        static_cast<int32_t>(rnsNowMs - rnsLinks_[i].lastActiveMs) > 120000) {
       rnsLinks_[i].active = false;
     }
   }
   for (size_t i = 0; i < kPendingRnsProofCap; ++i) {
-    if (pendingRnsProofs_[i].active && (nowMs - pendingRnsProofs_[i].sentMs) > 45000U) {
+    if (pendingRnsProofs_[i].active &&
+        static_cast<int32_t>(rnsNowMs - pendingRnsProofs_[i].sentMs) > 45000) {
       pendingRnsProofs_[i].active = false;
     }
   }
   for (size_t i = 0; i < kRnsReverseCap; ++i) {
-    if (rnsReverse_[i].active && (nowMs - rnsReverse_[i].seenMs) > 60000U) {
+    if (rnsReverse_[i].active &&
+        static_cast<int32_t>(rnsNowMs - rnsReverse_[i].seenMs) > 90000) {
       rnsReverse_[i].active = false;
     }
   }
@@ -3475,6 +3480,13 @@ void MeshService::formatReticulumDestHex(char out[33]) const {
   core::crypto::hexEncode(rnsId_.lxmfDestHash, core::reticulum::kTruncHashLen, out, 33);
 }
 
+void MeshService::formatReticulumPubKeyHex(char out[129]) const {
+  uint8_t pub64[64]{};
+  std::memcpy(pub64, rnsId_.x25519Pub, 32);
+  std::memcpy(pub64 + 32, rnsId_.ed25519Pub, 32);
+  core::crypto::hexEncode(pub64, sizeof(pub64), out, 129);
+}
+
 bool MeshService::formatReticulumPeerHashHex(uint32_t nodeId, char out[33]) const {
   const ReticulumPeerInfo* rp = findRnsPeerByNodeId(nodeId);
   if (rp == nullptr) {
@@ -3514,6 +3526,7 @@ void MeshService::clearTransientReticulumTcpPeers() {
     const core::MeshPeer* mp = findPeer(core::MeshProtocol::Reticulum, rnsPeers_[i].nodeId);
     if (mp == nullptr || (!mp->pinned && mp->unread == 0U && mp->lastPreview[0] == '\0')) {
       rnsPeers_[i].active = false;
+      rnsPeerHasAnnRand_[i] = false;
       removed = true;
     }
   }
@@ -3609,7 +3622,8 @@ MeshService::ReticulumPeerInfo* MeshService::upsertRnsPeer(
     bool viaTcp,
     const uint8_t* transportNextHop,
     bool forceViaTcp,
-    uint32_t* outEvictedNodeId) {
+    uint32_t* outEvictedNodeId,
+    const uint8_t* annRandomHash) {
   if (outEvictedNodeId != nullptr) *outEvictedNodeId = 0U;
   const uint32_t nowSec = currentEpochSec();
 
@@ -3619,8 +3633,9 @@ MeshService::ReticulumPeerInfo* MeshService::upsertRnsPeer(
         std::memcmp(rnsPeers_[i].destHash, destHash, core::reticulum::kTruncHashLen) == 0) {
       auto& rp = rnsPeers_[i];
       const bool allowRouteUpdate =
-          !viaTcp || core::reticulum::shouldSwitchPeerRouteToTcp(rp.viaTcp, rp.lastSeenSec, nowSec,
-                                                                 forceViaTcp);
+          !viaTcp || core::reticulum::shouldSwitchPeerRouteToTcp(
+                         rp.viaTcp, rp.lastSeenSec, nowSec, forceViaTcp, 30U, rnsPeerAnnRand_[i],
+                         rnsPeerHasAnnRand_[i], annRandomHash);
       if (allowRouteUpdate) {
         rp.viaTcp = viaTcp;
         if (transportNextHop != nullptr) {
@@ -3630,6 +3645,12 @@ MeshService::ReticulumPeerInfo* MeshService::upsertRnsPeer(
           rp.hasTransportNextHop = false;
         }
         rp.lastSeenSec = nowSec;
+        if (!viaTcp && annRandomHash != nullptr) {
+          std::memcpy(rnsPeerAnnRand_[i], annRandomHash, 10U);
+          rnsPeerHasAnnRand_[i] = true;
+        } else if (viaTcp) {
+          rnsPeerHasAnnRand_[i] = false;
+        }
       }
       std::memcpy(rp.identityHash, idHash, core::reticulum::kTruncHashLen);
       std::memcpy(rp.x25519Pub, xPub, 32);
@@ -3712,6 +3733,12 @@ MeshService::ReticulumPeerInfo* MeshService::upsertRnsPeer(
     std::memcpy(rp.ratchetPub, ratchetPub, core::reticulum::kRatchetLen);
   }
   rp.lastSeenSec = nowSec;
+  if (!viaTcp && annRandomHash != nullptr) {
+    std::memcpy(rnsPeerAnnRand_[pick], annRandomHash, 10U);
+    rnsPeerHasAnnRand_[pick] = true;
+  } else {
+    rnsPeerHasAnnRand_[pick] = false;
+  }
   return &rp;
 }
 
@@ -4208,6 +4235,21 @@ void MeshService::deliverIncomingLxmf(const core::reticulum::LxmfParsed& lx,
     copyStr(msg.text, lx.text);
   }
   appendMessage(msg);
+
+  // Auto-fetch sender's public keys & route if we just received a DM from an unknown Reticulum
+  // peer (e.g. Node AF50 over LoRa gateway) so replying works immediately without manual Find Peer.
+  if (findRnsPeerByDestHash(lx.sourceHash) == nullptr) {
+    const uint32_t nowMs = millis();
+    const bool sameRecent =
+        (lastAutoPrMs_ != 0U &&
+         std::memcmp(lastAutoPrHash_, lx.sourceHash, core::reticulum::kTruncHashLen) == 0 &&
+         (nowMs - lastAutoPrMs_) < 30000U);
+    if (!sameRecent) {
+      std::memcpy(lastAutoPrHash_, lx.sourceHash, core::reticulum::kTruncHashLen);
+      lastAutoPrMs_ = nowMs;
+      sendReticulumPathRequest(lx.sourceHash);
+    }
+  }
   Serial.printf("[RNS LXMF %s] from=%s sig=%s hops=%u: %s\n", fromTcp ? "TCP" : "LORA",
                 msg.senderName,
                 lx.signatureChecked ? (lx.signatureValid ? "OK" : "BAD") : "UNVERIFIED",
@@ -4238,6 +4280,13 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
     if (fromTcp) {
       if (rnsTcpTxCb_ != nullptr) rnsTcpTxCb_(buf, n, rnsTcpTxCtx_);
     } else {
+      // Give the sender's half-duplex SX1262 + FEM a brief 120 ms window to settle back into RX
+      // mode (and let RadioService::handleDio1Event finish) before transmitting our PROOF/LRPROOF.
+      const uint32_t minReadyMs = millis() + 120U;
+      if (rnsTxCooldownUntilMs_ == 0U ||
+          static_cast<int32_t>(minReadyMs - rnsTxCooldownUntilMs_) > 0) {
+        rnsTxCooldownUntilMs_ = minReadyMs;
+      }
       enqueueRnsTx(buf, n, 0U);
     }
   };
@@ -4263,9 +4312,10 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
     if (ann.isLxmfDelivery) {
       const uint8_t* nextHop = pv.hasTransportId ? pv.transportId : nullptr;
       uint32_t evictedNodeId = 0U;
-      ReticulumPeerInfo* rp = upsertRnsPeer(ann.destHash, ann.identityHash, ann.x25519Pub,
-                                            ann.ed25519Pub, ann.hasRatchet ? ann.ratchetPub : nullptr,
-                                            fromTcp, nextHop, isRequestedGwPathResp, &evictedNodeId);
+      ReticulumPeerInfo* rp =
+          upsertRnsPeer(ann.destHash, ann.identityHash, ann.x25519Pub, ann.ed25519Pub,
+                        ann.hasRatchet ? ann.ratchetPub : nullptr, fromTcp, nextHop,
+                        isRequestedGwPathResp, &evictedNodeId, ann.randomHash);
       if (rp != nullptr) {
         const uint32_t nodeId = rn::destHashToNodeId(ann.destHash);
         core::MeshPeer* peer = upsertRnsDisplayPeer(nodeId, fromTcp, evictedNodeId);

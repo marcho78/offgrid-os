@@ -415,6 +415,18 @@ static void test_peer_route_lora_to_tcp_transition_policy() {
   TEST_ASSERT_TRUE(shouldSwitchPeerRouteToTcp(false, 1000U, 1031U, false));
   // Clock jump backward (e.g. NTP sync) -> allow update safely
   TEST_ASSERT_TRUE(shouldSwitchPeerRouteToTcp(false, 2000U, 1000U, false));
+
+  // Internet loopback echo guard: identical randomHash or older/equal announce timestamp
+  // must NEVER overwrite a local LoRa peer even 30 minutes later!
+  const uint8_t loraRand[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x00, 0x67, 0x00, 0x01, 0x00};
+  const uint8_t olderRand[10] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x00, 0x67, 0x00, 0x00, 0xFF};
+  const uint8_t newerRand[10] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x00, 0x67, 0x00, 0x01, 0x20};
+  TEST_ASSERT_TRUE(isStaleOrEchoTcpAnnounce(loraRand, true, loraRand));
+  TEST_ASSERT_TRUE(isStaleOrEchoTcpAnnounce(loraRand, true, olderRand));
+  TEST_ASSERT_FALSE(isStaleOrEchoTcpAnnounce(loraRand, true, newerRand));
+  TEST_ASSERT_FALSE(shouldSwitchPeerRouteToTcp(false, 1000U, 3000U, false, 30U, loraRand, true, loraRand));
+  TEST_ASSERT_FALSE(shouldSwitchPeerRouteToTcp(false, 1000U, 3000U, false, 30U, loraRand, true, olderRand));
+  TEST_ASSERT_TRUE(shouldSwitchPeerRouteToTcp(false, 1000U, 3000U, false, 30U, loraRand, true, newerRand));
 }
 
 int main() {

@@ -1403,17 +1403,46 @@ class HdlcStreamDecoder {
   bool escaped_ = false;
 };
 
+// Extracts the 40-bit big-endian Unix creation timestamp embedded in bytes 5..9 of an
+// announce's 10-byte random_hash (per RNS Destination.announce).
+inline uint64_t announceRandomHashTimestamp(const uint8_t randomHash[10]) {
+  if (randomHash == nullptr) return 0ULL;
+  uint64_t ts = 0ULL;
+  for (size_t i = 5; i < 10; ++i) {
+    ts = (ts << 8) | static_cast<uint64_t>(randomHash[i]);
+  }
+  return ts;
+}
+
+// Returns true when an incoming TCP announce is an exact loopback echo (identical 10-byte
+// random_hash) or carries an older/equal announce timestamp compared to the last direct
+// LoRa announce heard from this peer — preventing multi-hop internet echoes of our own
+// gateway uplifts from overwriting a live local LoRa peer route.
+inline bool isStaleOrEchoTcpAnnounce(const uint8_t prevLoRaRand[10],
+                                     bool hasPrevLoRaRand,
+                                     const uint8_t newRand[10]) {
+  if (!hasPrevLoRaRand || prevLoRaRand == nullptr || newRand == nullptr) return false;
+  if (std::memcmp(prevLoRaRand, newRand, 10U) == 0) return true;
+  const uint64_t prevTs = announceRandomHashTimestamp(prevLoRaRand);
+  const uint64_t newTs = announceRandomHashTimestamp(newRand);
+  if (prevTs > 0ULL && newTs > 0ULL && newTs <= prevTs) return true;
+  return false;
+}
+
 // Decides whether an incoming TCP Hub announce may transition an existing Reticulum peer's
-// route to viaTcp=true. Keeps a recent direct LoRa route sticky (default 30s) so a gateway's
-// own LoRa->TCP uplift doesn't immediately clobber a live local LoRa peer, while allowing
-// peers that actually moved onto TCP (or arrived via an explicit gateway PATH_RESPONSE) to
-// switch cleanly.
+// route to viaTcp=true. Keeps a recent direct LoRa route sticky (default 30s) and rejects
+// exact/stale internet loopback echoes of our own uplifted LoRa announces, while allowing
+// genuinely newer TCP announces (or explicit gateway PATH_RESPONSEs) to switch cleanly.
 inline bool shouldSwitchPeerRouteToTcp(bool currentlyViaTcp,
                                        uint32_t lastSeenSec,
                                        uint32_t nowSec,
                                        bool forceViaTcp,
-                                       uint32_t loraStickinessSec = 30U) {
+                                       uint32_t loraStickinessSec = 30U,
+                                       const uint8_t* prevLoRaRand = nullptr,
+                                       bool hasPrevLoRaRand = false,
+                                       const uint8_t* newRand = nullptr) {
   if (currentlyViaTcp || forceViaTcp) return true;
+  if (isStaleOrEchoTcpAnnounce(prevLoRaRand, hasPrevLoRaRand, newRand)) return false;
   if (nowSec < lastSeenSec) return true;
   return (nowSec - lastSeenSec) > loraStickinessSec;
 }

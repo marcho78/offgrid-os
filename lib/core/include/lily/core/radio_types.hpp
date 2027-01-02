@@ -68,7 +68,9 @@ enum class ModemPresetId : uint8_t {
   MeshCoreUsWest,  // West Coast / SoCal MeshCore (927.875 MHz, SF7, BW 62.5, CR 4/5)
 
   Custom,
-  ReticulumDefault,  // Appended after Custom to preserve existing NVS enum values
+  ReticulumDefault,      // Appended after Custom to preserve existing NVS enum values
+  ReticulumColumbaUs,    // Columba US Slot 50: 914.625 MHz, SF11, BW 250 kHz, CR 4/5
+  ReticulumUsCommunity,  // US Community RNode: 914.875 MHz, SF8, BW 125 kHz, CR 4/5
   Count,
 };
 

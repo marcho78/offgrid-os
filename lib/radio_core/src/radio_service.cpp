@@ -737,7 +737,10 @@ void RadioService::handleDio1Event(uint32_t nowMs) {
   if (st != RADIOLIB_ERR_NONE && st != RADIOLIB_ERR_CRC_MISMATCH) {
     static_cast<DiagSx1262*>(radio_)->diagClearIrq();
   }
-  startRxMode();
+  // Never abort a synchronous reply TX (e.g., Reticulum PROOF/LRPROOF) started inside rxCb_
+  if (!metrics_.transmitting) {
+    startRxMode();
+  }
 }
 
 RadioHardwareDiag RadioService::readHardwareDiag() {

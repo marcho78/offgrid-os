@@ -109,9 +109,13 @@ inline constexpr PresetInfo kPresets[] = {
     {ModemPresetId::Custom, RadioProfile::RawLoRa, "Custom", "Custom", 9, 125000U, 5, 8, 0x12,
      false, RegionId::US, 0},
 
-    // Reticulum RNode default preset (915 MHz US / region midpoint, SF8, BW 125 kHz, CR 4/5, sync 0x12, preamble 18)
-    {ModemPresetId::ReticulumDefault, RadioProfile::Reticulum, "RNode", "Reticulum", 8, 125000U, 5,
-     18, 0x12, false, RegionId::US, 0},
+    // Reticulum RNode presets (sync 0x12, preamble 18)
+    {ModemPresetId::ReticulumDefault, RadioProfile::Reticulum, "RNS Default", "Reticulum", 8,
+     125000U, 5, 18, 0x12, false, RegionId::US, 0},
+    {ModemPresetId::ReticulumColumbaUs, RadioProfile::Reticulum, "Columba US", "Reticulum", 11,
+     250000U, 5, 18, 0x12, true, RegionId::US, 914625U},
+    {ModemPresetId::ReticulumUsCommunity, RadioProfile::Reticulum, "US 914.875", "Reticulum", 8,
+     125000U, 5, 18, 0x12, true, RegionId::US, 914875U},
 };
 
 inline uint32_t djb2Hash(const char* str) {
@@ -345,6 +349,7 @@ inline void applyPresetToConfig(RadioConfig& cfg, ModemPresetId presetId) {
 }
 
 inline ModemPresetId detectMatchingPreset(const RadioConfig& cfg) {
+  ModemPresetId genericMatch = ModemPresetId::Custom;
   for (size_t i = 0; i < presetCount(); ++i) {
     const PresetInfo& p = detail::kPresets[i];
     if (p.id == ModemPresetId::Custom) {
@@ -352,12 +357,16 @@ inline ModemPresetId detectMatchingPreset(const RadioConfig& cfg) {
     }
     if (p.profile == cfg.profile && p.sf == cfg.sf && p.bwHz == cfg.bwHz &&
         p.crDenom == cfg.crDenom && p.syncWord == cfg.syncWord) {
-      if (!p.hasFixedRegionFreq || p.fixedFreqKhz == cfg.freqKhz) {
-        return p.id;
+      if (p.hasFixedRegionFreq) {
+        if (p.fixedFreqKhz == cfg.freqKhz) {
+          return p.id;
+        }
+      } else if (genericMatch == ModemPresetId::Custom) {
+        genericMatch = p.id;
       }
     }
   }
-  return ModemPresetId::Custom;
+  return genericMatch;
 }
 
 }  // namespace lily::core
