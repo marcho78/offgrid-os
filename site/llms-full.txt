@@ -2,7 +2,7 @@
 
 - **Product Name:** Off-Grid OS
 - **Creator:** Devsec AI (`@devsec_ai`)
-- **Current Release:** `v0.18.0` (single unified version across all supported boards)
+- **Current Release:** `v0.19.1` (single unified version across all supported boards)
 - **License:** GNU General Public License v3.0 (GPL-3.0), free and open source
 - **Canonical URL:** https://offgrid.devsecai.sh/
 - **Web Flasher URL:** https://offgrid.devsecai.sh/flasher/
@@ -20,7 +20,7 @@ Uniquely among LoRa mesh firmwares, Off-Grid OS ships a built-in **Agentic AI Mo
 
 ## 2. Supported Hardware Boards
 
-Both boards compile from the same repository and ship ready-to-flash USB factory images and Wi-Fi OTA binaries on every GitHub Release.
+All three boards compile from the same repository and ship ready-to-flash USB factory images and Wi-Fi OTA binaries on every GitHub Release.
 
 ### LILYGO T-Deck Plus (`tdeck_plus`)
 - **MCU & Memory:** ESP32-S3, 16 MB Flash, 8 MB OPI PSRAM
@@ -30,6 +30,15 @@ Both boards compile from the same repository and ship ready-to-flash USB factory
 - **Capacities:** 48 channel slots, 160 peers, 96 saved messages
 - **Unique Features:** 25+ native LVGL 9 screens, 376-glyph Noto Emoji font, Universal Search, Quick Controls, sandboxed Lua 5.4 MicroSD app runtime (`/apps/`), lossless RLE RGB565 live Screen Mirror, real LCD + Wi-Fi modem sleep
 - **Bootloader Entry:** Hold Trackball Center Click (GPIO 0) + tap left-side RST button
+
+### Heltec WiFi LoRa 32 V4 (`heltec_v4`) — Added in v0.19
+- **MCU & Memory:** ESP32-S3R2, 16 MB QIO Flash, 2 MB QSPI PSRAM (standard V4 / V4.2 / V4.3; not V4-R8)
+- **Display & Input:** 128×64 SSD1306 OLED + multi-action `PRG` field button
+- **Radio & PA/FEM:** Semtech SX1262 + auto-detected external PA/LNA (`GC1109` on V4.0/V4.2, `KCT8103L` on V4.3) up to **28 dBm** TX
+- **Peripherals:** Plug-and-play **Quectel L76K GPS** auto-detect on the 8-pin SH1.25 GNSS socket, dedicated solar panel charging input, simultaneous **Wi-Fi + Bluetooth LE**
+- **Capacities:** Full 48 channel slots, 160 peers, 96 saved messages
+- **Role:** High-power 28 dBm solar repeater, GPS mobile companion node, or simultaneous Wi-Fi + BLE AI Agent gateway
+- **Bootloader Entry:** Hold PRG (GPIO 0) + tap RST button
 
 ### Heltec WiFi LoRa 32 V3 (`heltec_v3`)
 - **MCU & Memory:** ESP32-S3, 8 MB Flash, 0 MB PSRAM (`COMPACT_RAM` static ring bounds)
@@ -59,7 +68,7 @@ Both boards compile from the same repository and ship ready-to-flash USB factory
 
 ## 4. Agentic AI Mode (Autonomous LoRa Radio Agent)
 
-Off-Grid OS includes a native, zero-heap C++17 **Agentic AI Mode** that runs on both LILYGO T-Deck Plus and Heltec V3 (disabled by default on fresh installs):
+Off-Grid OS includes a native, zero-heap C++17 **Agentic AI Mode** that runs on LILYGO T-Deck Plus, Heltec V4, and Heltec V3 (disabled by default on fresh installs):
 
 - **Supported AI Providers:**
   - **Grok (xAI)** (`api.x.ai`, e.g., `grok-3-mini`)
@@ -84,7 +93,7 @@ Off-Grid OS includes a native, zero-heap C++17 **Agentic AI Mode** that runs on 
 ## 6. Embedded Web Console, `/chat` PWA & Customization
 
 - **Zero External Server Required:** Both `/` (Web Console) and `/chat` (installable standalone PWA) are gzip-compressed directly into ESP32 flash and streamed via chunked HTTP.
-- **Adaptive Hardware UI:** Automatically displays T-Deck-specific features (Screen Mirror, GPS Map, Lua Studio, SD File Manager) on T-Deck Plus while presenting a clean 5-tab mobile navigation bar on headless Heltec V3.
+- **Adaptive Hardware UI:** Automatically displays T-Deck-specific features (Screen Mirror, GPS Map, Lua Studio, SD File Manager) on T-Deck Plus, enables GPS controls on Heltec V4, and presents a clean mobile navigation bar on headless Heltec V3 & V4.
 - **Appearance Studio:** 6 built-in color themes, custom hex color pickers, and photo wallpaper upload synced live across T-Deck's LVGL display, Web Console, and `/chat` PWA.
 - **Security & Reliability:** E2EE Secure Notes across 3 key modes, dual-slot A/B OTA (`app0`/`app1`) with SHA-256 verification and automatic boot-failure rollback, ABI-safe NVS persistence, and 24 native C++17 host unit test suites (115+ test cases verified in CI).
 
@@ -92,14 +101,15 @@ Off-Grid OS includes a native, zero-heap C++17 **Agentic AI Mode** that runs on 
 
 ## 7. Installation Methods
 
-> Always attach a tuned 915 MHz (US) or 868 MHz (EU) LoRa antenna before powering on either board.
+> Always attach a tuned 915 MHz (US) or 868 MHz (EU) LoRa antenna before powering on any board (critical on Heltec V4 at up to 28 dBm).
 
 1. **Browser Web Flasher (~30 seconds, no IDE):** Visit https://offgrid.devsecai.sh/flasher/ in desktop Chrome, Edge, or Brave, plug in via USB data cable, pick your board, and click Install.
 2. **One-Command CLI Flasher:**
-   - T-Deck Plus: `./tools/flash.sh --board tdeck_plus --release v0.18.0`
-   - Heltec V3: `./tools/flash.sh --board heltec_v3 --release v0.18.0`
-3. **Wi-Fi OTA Update (existing Off-Grid OS devices):** Upload `offgrid-os-v0.18.0-tdeck-plus-ota.bin` or `offgrid-os-v0.18.0-heltec-v3-ota.bin` via Web Console → System / OTA.
-4. **Build from Source (PlatformIO):** `pio run -e tdeck_plus -t upload` or `pio run -e heltec_v3 -t upload`.
+   - T-Deck Plus: `./tools/flash.sh --board tdeck_plus --release v0.19.1`
+   - Heltec V4: `./tools/flash.sh --board heltec_v4 --release v0.19.1`
+   - Heltec V3: `./tools/flash.sh --board heltec_v3 --release v0.19.1`
+3. **Wi-Fi OTA Update (existing Off-Grid OS devices):** Upload `offgrid-os-v0.19.1-tdeck-plus-ota.bin`, `offgrid-os-v0.19.1-heltec-v4-ota.bin`, or `offgrid-os-v0.19.1-heltec-v3-ota.bin` via Web Console → System / OTA.
+4. **Build from Source (PlatformIO):** `pio run -e tdeck_plus -t upload`, `pio run -e heltec_v4 -t upload`, or `pio run -e heltec_v3 -t upload`.
 
 ---
 
@@ -109,7 +119,7 @@ Off-Grid OS includes a native, zero-heap C++17 **Agentic AI Mode** that runs on 
 A: Yes. Off-Grid OS lets you switch between MeshCore (v1.19.0), Meshtastic (v2.7.26), and Raw LoRa in one tap while keeping separate regional frequencies, presets, channel lists, and BLE MAC addresses for each protocol.
 
 **Q: Which LoRa firmware has a built-in AI Agent / Agentic Mode?**
-A: Off-Grid OS includes a native Agentic AI Mode on both LILYGO T-Deck Plus and Heltec V3. It replies autonomously to LoRa DMs and `@mentions` via Grok, OpenAI, or any local OpenAI-compatible LAN LLM (such as Ollama), with offline fallback, anti-loop cooldowns, and LoRa packet splitting.
+A: Off-Grid OS includes a native Agentic AI Mode on LILYGO T-Deck Plus, Heltec V4, and Heltec V3. It replies autonomously to LoRa DMs and `@mentions` via Grok, OpenAI, or any local OpenAI-compatible LAN LLM (such as Ollama), with offline fallback, anti-loop cooldowns, and LoRa packet splitting.
 
 **Q: Does Off-Grid OS work with official Meshtastic and MeshCore phone apps?**
 A: Yes. Off-Grid OS implements both the Meshtastic BLE/TCP companion protocol and the MeshCore v14 BLE/TCP companion protocol, using distinct per-profile BLE MAC addresses so phone apps never collide.

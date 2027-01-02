@@ -1,7 +1,7 @@
 /* Off-Grid OS Landing Site — Minimal Interactions */
 (() => {
   const REPO = "https://github.com/marcho78/offgrid-os";
-  let VER = "v0.18.1";
+  let VER = "v0.19.1";
 
   // Theme toggle
   const root = document.documentElement;
@@ -83,8 +83,8 @@
     },
     heltec: {
       src: "./screenshots/heltec-mobile-showcase.png",
-      title: "Heltec WiFi LoRa 32 V3 — Mobile Console",
-      cap: "Adaptive 5-tab headless navigation, /chat PWA & 4×PRG Field Hotspot AP."
+      title: "Heltec WiFi LoRa 32 V3 & V4 — Mobile Console",
+      cap: "Adaptive headless navigation, /chat PWA, 28 dBm PA on V4 & 4×PRG Field Hotspot AP."
     },
     trace: {
       src: "./screenshots/web-console-traceroute.png",
@@ -156,6 +156,14 @@
         boot: "Bootloader: Hold Trackball Click (GPIO 0) + tap left RST.",
         guide: `${REPO}/blob/main/boards/lilygo-tdeck-plus/README.md`,
         guideLbl: "T-Deck Plus Guide ›"
+      },
+      heltec_v4: {
+        cli: `./tools/flash.sh --board heltec_v4 --release ${VER}`,
+        ota: `offgrid-os-${VER}-heltec-v4-ota.bin`,
+        pio: "pio run -e heltec_v4 -t upload",
+        boot: "Bootloader: Hold PRG (GPIO 0) + tap RST (standard V4 / V4.2 / V4.3, not V4-R8).",
+        guide: `${REPO}/blob/main/boards/heltec-v4/README.md`,
+        guideLbl: "Heltec V4 Guide ›"
       },
       heltec: {
         cli: `./tools/flash.sh --board heltec_v3 --release ${VER}`,
