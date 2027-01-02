@@ -55,6 +55,14 @@ inline constexpr uint8_t kCtxLinkClose = 0xFCU;
 inline constexpr uint8_t kCtxLrRtt = 0xFEU;
 inline constexpr uint8_t kCtxLrProof = 0xFFU;
 
+// Link keepalive payloads (RNS/Link.py:913,1253-1255: initiator sends 0xFF, responder echoes 0xFE)
+inline constexpr uint8_t kKeepalivePing = 0xFFU;
+inline constexpr uint8_t kKeepaliveReply = 0xFEU;
+
+// LXMF 0-round message stamp constants (LXMF/LXStamper.py:16-22, RNS/Stamps.py:22)
+inline constexpr size_t kLxmfStampLen = 32;
+inline constexpr uint8_t kMaxAutoLxmfStampCost = 16;
+
 // Link constants
 inline constexpr size_t kLinkEcPubSize = 64;      // X25519(32) || Ed25519(32)
 inline constexpr size_t kLinkMtuSignalling = 3;
@@ -112,6 +120,7 @@ struct AnnounceView {
   uint8_t hops = 0;
   bool isLxmfDelivery = false;
   bool signatureValid = false;
+  uint8_t stampCost = 0;
   char displayName[28]{};
 };
 
@@ -573,13 +582,15 @@ inline size_t writeFloat64Be(double val, uint8_t* out, size_t outCap) {
   return 9U;
 }
 
-inline void extractLxmfDisplayName(const uint8_t* appData,
-                                   size_t appDataLen,
-                                   char out[28]) {
-  out[0] = '\0';
+inline void extractLxmfAppData(const uint8_t* appData,
+                               size_t appDataLen,
+                               char outName[28],
+                               uint8_t& outStampCost) {
+  outName[0] = '\0';
+  outStampCost = 0U;
   if (appData == nullptr || appDataLen == 0U) return;
 
-  // LXMF 0.5.0+ msgpack array format: [display_name_bytes_or_nil, stamp_cost, ...]
+  // LXMF 0.5.0+ msgpack array format: [display_name_bytes_or_nil, stamp_cost_or_nil, ...]
   if ((appData[0] >= 0x90U && appData[0] <= 0x9FU) || appData[0] == 0xDCU) {
     size_t pos = 0;
     size_t cnt = 0;
@@ -591,18 +602,30 @@ inline void extractLxmfDisplayName(const uint8_t* appData,
       cnt = appData[0] & 0x0FU;
       pos = 1U;
     }
-    if (cnt < 1U) return;
-    const uint8_t* namePtr = nullptr;
-    size_t nameLen = 0;
-    if (!readBytesOrStr(appData, appDataLen, pos, namePtr, nameLen) || namePtr == nullptr ||
-        nameLen == 0U) {
-      return;
+    if (cnt < 1U || pos >= appDataLen) return;
+    if (appData[pos] == 0xC0U) {
+      ++pos;  // display_name is nil
+    } else {
+      const uint8_t* namePtr = nullptr;
+      size_t nameLen = 0;
+      if (!readBytesOrStr(appData, appDataLen, pos, namePtr, nameLen)) return;
+      if (namePtr != nullptr && nameLen > 0U) {
+        char tmp[32]{};
+        const size_t cp = (nameLen < sizeof(tmp) - 1U) ? nameLen : (sizeof(tmp) - 1U);
+        std::memcpy(tmp, namePtr, cp);
+        tmp[cp] = '\0';
+        sanitizeUtf8Copy(tmp, outName, 28);
+      }
     }
-    char tmp[32]{};
-    const size_t cp = (nameLen < sizeof(tmp) - 1U) ? nameLen : (sizeof(tmp) - 1U);
-    std::memcpy(tmp, namePtr, cp);
-    tmp[cp] = '\0';
-    sanitizeUtf8Copy(tmp, out, 28);
+    if (cnt >= 2U && pos < appDataLen) {
+      const uint8_t b = appData[pos];
+      if (b <= 0x7FU) {
+        outStampCost = (b > 64U) ? 64U : b;
+      } else if (b == 0xCCU && pos + 1U < appDataLen) {
+        const uint8_t v = appData[pos + 1U];
+        outStampCost = (v > 64U) ? 64U : v;
+      }
+    }
     return;
   }
 
@@ -616,7 +639,14 @@ inline void extractLxmfDisplayName(const uint8_t* appData,
   const size_t cp = (rawLen < sizeof(tmp) - 1U) ? rawLen : (sizeof(tmp) - 1U);
   std::memcpy(tmp, appData, cp);
   tmp[cp] = '\0';
-  sanitizeUtf8Copy(tmp, out, 28);
+  sanitizeUtf8Copy(tmp, outName, 28);
+}
+
+inline void extractLxmfDisplayName(const uint8_t* appData,
+                                   size_t appDataLen,
+                                   char out[28]) {
+  uint8_t unusedCost = 0U;
+  extractLxmfAppData(appData, appDataLen, out, unusedCost);
 }
 
 }  // namespace mp
@@ -807,9 +837,73 @@ inline bool parseAndVerifyAnnounce(const PacketView& pkt, AnnounceView& out) {
   out.isLxmfDelivery = crypto::ctEqual(nameHash, kLxmfDeliveryNameHash, kNameHashLen);
   out.signatureValid = true;
   if (out.isLxmfDelivery && appDataLen > 0U) {
-    mp::extractLxmfDisplayName(appDataPtr, appDataLen, out.displayName);
+    mp::extractLxmfAppData(appDataPtr, appDataLen, out.displayName, out.stampCost);
   }
   return true;
+}
+
+// ============================================================================
+// LXMF 0-Round Message Stamp (LXMF/LXStamper.py:16-28 + RNS/Stamps.py:937-950)
+// For integer cost C, target_from_fp(C*256) = 1 << (256 - C), so >= C leading
+// zero bits in SHA-256(message_id || stamp32) is guaranteed valid.
+// ============================================================================
+
+inline bool hashMeetsLeadingZeroBits(const uint8_t hash32[32], uint8_t minBits) {
+  if (minBits == 0U) return true;
+  const size_t fullBytes = minBits / 8U;
+  const uint8_t remBits = static_cast<uint8_t>(minBits % 8U);
+  for (size_t i = 0; i < fullBytes; ++i) {
+    if (hash32[i] != 0U) return false;
+  }
+  if (remBits > 0U) {
+    if ((hash32[fullBytes] >> (8U - remBits)) != 0U) return false;
+  }
+  return true;
+}
+
+inline bool verifyLxmfStamp0Round(const uint8_t msgHash32[32],
+                                  const uint8_t stamp32[kLxmfStampLen],
+                                  uint8_t targetCost) {
+  if (msgHash32 == nullptr || stamp32 == nullptr) return false;
+  if (targetCost == 0U) return true;
+  crypto::Sha256 ctx;
+  ctx.update(msgHash32, 32U);
+  ctx.update(stamp32, kLxmfStampLen);
+  uint8_t digest[32];
+  ctx.finalize(digest);
+  return hashMeetsLeadingZeroBits(digest, targetCost);
+}
+
+inline bool mineLxmfStamp0Round(const uint8_t msgHash32[32],
+                                uint8_t targetCost,
+                                const uint8_t seed16[16],
+                                uint8_t outStamp32[kLxmfStampLen],
+                                uint32_t maxIters = 250000U) {
+  if (msgHash32 == nullptr || outStamp32 == nullptr || targetCost == 0U ||
+      targetCost > kMaxAutoLxmfStampCost) {
+    return false;
+  }
+  crypto::Sha256 base;
+  base.update(msgHash32, 32U);
+  uint8_t cand[kLxmfStampLen]{};
+  if (seed16 != nullptr) {
+    std::memcpy(cand + 16U, seed16, 16U);
+  }
+  for (uint32_t ctr = 0; ctr < maxIters; ++ctr) {
+    cand[0] = static_cast<uint8_t>(ctr & 0xFFU);
+    cand[1] = static_cast<uint8_t>((ctr >> 8) & 0xFFU);
+    cand[2] = static_cast<uint8_t>((ctr >> 16) & 0xFFU);
+    cand[3] = static_cast<uint8_t>((ctr >> 24) & 0xFFU);
+    crypto::Sha256 ctx = base;
+    ctx.update(cand, sizeof(cand));
+    uint8_t digest[32];
+    ctx.finalize(digest);
+    if (hashMeetsLeadingZeroBits(digest, targetCost)) {
+      std::memcpy(outStamp32, cand, sizeof(cand));
+      return true;
+    }
+  }
+  return false;
 }
 
 // ============================================================================
@@ -827,7 +921,8 @@ inline size_t buildLxmfOpportunisticPacket(const ReticulumIdentity& myId,
                                            const uint8_t iv16[16],
                                            uint8_t* out,
                                            size_t outCap,
-                                           uint8_t outPacketHash32[32] = nullptr) {
+                                           uint8_t outPacketHash32[32] = nullptr,
+                                           uint8_t targetStampCost = 0U) {
   if (peerDestHash == nullptr || peerIdHash == nullptr || peerEncryptPub32 == nullptr ||
       text == nullptr || ephPriv32 == nullptr || iv16 == nullptr || out == nullptr) {
     return 0;
@@ -840,7 +935,8 @@ inline size_t buildLxmfOpportunisticPacket(const ReticulumIdentity& myId,
   if (textLen == 0U) return 0;
 
   // 1. Pack msgpack payload: [float64(timestampSec), bin(title), bin(text), {}]
-  uint8_t mpPayload[256]{};
+  //    (+ optional 34B bin8(32) LXMF 0-round stamp if peer requires stamp_cost)
+  uint8_t mpPayload[296]{};
   size_t mpLen = 0;
   mpPayload[mpLen++] = 0x94U;  // fixarray(4)
   const size_t tn = mp::writeFloat64Be(static_cast<double>(timestampSec), mpPayload + mpLen,
@@ -858,7 +954,7 @@ inline size_t buildLxmfOpportunisticPacket(const ReticulumIdentity& myId,
   if (mpLen >= sizeof(mpPayload)) return 0;
   mpPayload[mpLen++] = 0x80U;  // fixmap(0) = {}
 
-  // 2. hashed_part = dest_hash(16) || source_hash(16) || packed_payload
+  // 2. hashed_part = dest_hash(16) || source_hash(16) || packed_payload(4 elements)
   uint8_t hashedBuf[2 * kTruncHashLen + sizeof(mpPayload)];
   std::memcpy(hashedBuf, peerDestHash, kTruncHashLen);
   std::memcpy(hashedBuf + kTruncHashLen, myId.lxmfDestHash, kTruncHashLen);
@@ -868,13 +964,28 @@ inline size_t buildLxmfOpportunisticPacket(const ReticulumIdentity& myId,
   uint8_t msgHash[32];
   crypto::sha256(hashedBuf, hashedLen, msgHash);
 
-  // 3. signed_part = hashed_part || msg_hash(32)
+  // 3. signed_part = hashed_part || msg_hash(32) (always signed over 4-element payload)
   uint8_t signedBuf[sizeof(hashedBuf) + 32U];
   std::memcpy(signedBuf, hashedBuf, hashedLen);
   std::memcpy(signedBuf + hashedLen, msgHash, 32);
 
   uint8_t sig[kSigLen];
   crypto::ed25519Sign(myId.ed25519Seed, myId.ed25519Pub, signedBuf, hashedLen + 32U, sig);
+
+  // 3b. Optional LXMF 0-round stamp (LXMF/LXMessage.py:385-388) if peer requested stamp_cost
+  //     and plaintext still fits comfortably inside 500B MTU even after HEADER_2 wrapping.
+  if (targetStampCost > 0U && targetStampCost <= kMaxAutoLxmfStampCost &&
+      (kTruncHashLen + kSigLen + mpLen + 2U + kLxmfStampLen) <= 350U) {
+    uint8_t stamp32[kLxmfStampLen]{};
+    if (mineLxmfStamp0Round(msgHash, targetStampCost, iv16, stamp32)) {
+      const size_t sn = mp::writeBin(stamp32, sizeof(stamp32), mpPayload + mpLen,
+                                     sizeof(mpPayload) - mpLen);
+      if (sn > 0U) {
+        mpPayload[0] = 0x95U;  // fixarray(5)
+        mpLen += sn;
+      }
+    }
+  }
 
   // 4. Opportunistic packet plaintext omits leading destination_hash(16):
   //    source_hash(16) || sig(64) || packed_payload
@@ -1523,6 +1634,26 @@ inline GatewayTcpPrAction decideGatewayTcpPathRequest(bool isKnownLocalLoraPeer,
     return GatewayTcpPrAction::ForwardToLoRa;
   }
   return GatewayTcpPrAction::Ignore;
+}
+
+// Build a 20-byte Reticulum Link KEEPALIVE echo (0xFE) in response to an initiator's 0xFF ping.
+// Source: https://github.com/markqvist/Reticulum/blob/master/RNS/Link.py#L1252-L1257
+inline size_t buildLinkKeepaliveEcho(const uint8_t linkId[kTruncHashLen],
+                                     uint8_t* out,
+                                     size_t outCap) {
+  if (linkId == nullptr || out == nullptr) return 0;
+  const uint8_t flags = packFlags(kHeader1, 0U, kTransportBroadcast, kDestLink, kPktData);
+  const uint8_t payload[1] = {kKeepaliveReply};
+  return buildPacketHeader1(flags, 0U, linkId, kCtxKeepalive, payload, 1U, out, outCap);
+}
+
+// Polite Reticulum auto-announce interval presets (minutes): 0=Off (default), 30, 60, 180, 360.
+inline uint16_t sanitizeRnsAutoAnnounceMin(uint16_t mins) {
+  if (mins == 0U) return 0U;
+  if (mins < 45U) return 30U;
+  if (mins < 120U) return 60U;
+  if (mins < 270U) return 180U;
+  return 360U;
 }
 
 // Built-in verified public Reticulum community hubs (used for automatic failover only when

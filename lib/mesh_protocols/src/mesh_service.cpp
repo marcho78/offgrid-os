@@ -22,6 +22,7 @@ constexpr const char* kNvsIdKey = "mesh_id_v1";
 constexpr const char* kNvsRnsIdKey = "rns_id_v1";
 constexpr const char* kNvsRnsRelayKey = "rns_relay_v1";
 constexpr const char* kNvsRnsGwKey = "rns_gw_v1";
+constexpr const char* kNvsRnsAutoAnnKey = "rns_ann_min";
 constexpr const char* kNvsRepeaterKey = "rep_v1";
 constexpr const char* kNvsMtRoleKey = "mt_role";
 constexpr const char* kMeshDir = "/mesh";
@@ -975,7 +976,13 @@ void MeshService::loadRepeaterConfigFromNvs() {
   mtClientRebroadcast_ = prefs.getBool(kNvsMtRoleKey, false);
   rnsLoRaRelay_ = prefs.getBool(kNvsRnsRelayKey, false);
   rnsGateway_ = prefs.getBool(kNvsRnsGwKey, false);
+  rnsAutoAnnounceMin_ = core::reticulum::sanitizeRnsAutoAnnounceMin(
+      prefs.getUShort(kNvsRnsAutoAnnKey, 0U));
   prefs.end();
+  nextRnsAutoAnnounceMs_ =
+      (rnsAutoAnnounceMin_ > 0U)
+          ? (millis() + static_cast<uint32_t>(rnsAutoAnnounceMin_) * 60000UL)
+          : 0U;
 }
 
 void MeshService::saveRepeaterConfigToNvs() const {
@@ -985,6 +992,7 @@ void MeshService::saveRepeaterConfigToNvs() const {
   prefs.putBool(kNvsMtRoleKey, mtClientRebroadcast_);
   prefs.putBool(kNvsRnsRelayKey, rnsLoRaRelay_);
   prefs.putBool(kNvsRnsGwKey, rnsGateway_);
+  prefs.putUShort(kNvsRnsAutoAnnKey, rnsAutoAnnounceMin_);
   prefs.end();
 }
 
@@ -1009,6 +1017,19 @@ void MeshService::setRnsGateway(bool on, bool saveToNvs) {
     saveRepeaterConfigToNvs();
   }
   Serial.printf("[RNS] Selective LoRa <-> TCP Gateway -> %s\n", on ? "ON" : "OFF");
+  ++revision_;
+}
+
+void MeshService::setRnsAutoAnnounceMin(uint16_t mins, bool saveToNvs) {
+  const uint16_t clean = core::reticulum::sanitizeRnsAutoAnnounceMin(mins);
+  if (rnsAutoAnnounceMin_ == clean) return;
+  rnsAutoAnnounceMin_ = clean;
+  nextRnsAutoAnnounceMs_ =
+      (clean > 0U) ? (millis() + static_cast<uint32_t>(clean) * 60000UL) : 0U;
+  if (saveToNvs) {
+    saveRepeaterConfigToNvs();
+  }
+  Serial.printf("[RNS] Auto-Announce interval -> %u min\n", static_cast<unsigned>(clean));
   ++revision_;
 }
 
@@ -2682,10 +2703,12 @@ core::Error MeshService::sendDirectMessage(uint32_t peerNodeId,
     esp_fill_random(ephPriv, sizeof(ephPriv));
     esp_fill_random(iv, sizeof(iv));
     const uint8_t* encPub = rp->hasRatchet ? rp->ratchetPub : rp->x25519Pub;
+    const size_t rpIdx = static_cast<size_t>(rp - rnsPeers_);
+    const uint8_t peerStampCost = (rpIdx < kMaxRnsPeers) ? rnsPeerStampCost_[rpIdx] : 0U;
     uint8_t pktHash[32]{};
     const size_t h1Len = core::reticulum::buildLxmfOpportunisticPacket(
         rnsId_, rp->destHash, rp->identityHash, encPub, currentEpochSec(), "", text, ephPriv, iv,
-        rnsScratch_, sizeof(rnsScratch_), pktHash);
+        rnsScratch_, sizeof(rnsScratch_), pktHash, peerStampCost);
     if (h1Len == 0U) return core::Error::InvalidArg;
 
     const uint8_t* txBuf = rnsScratch_;
@@ -3213,9 +3236,27 @@ void MeshService::tick(uint32_t nowMs) {
     rnsActiveTxMsgSeq_ = 0U;
   }
   pumpRnsTx();
+  if (rnsAutoAnnounceMin_ > 0U && nextRnsAutoAnnounceMs_ != 0U &&
+      static_cast<int32_t>(rnsNowMs - nextRnsAutoAnnounceMs_) >= 0) {
+    if (activeProtocol() == core::MeshProtocol::Reticulum && radio_ != nullptr &&
+        radio_->metrics().transmitting) {
+      nextRnsAutoAnnounceMs_ = rnsNowMs + 5000U;
+    } else {
+      nextRnsAutoAnnounceMs_ = rnsNowMs + static_cast<uint32_t>(rnsAutoAnnounceMin_) * 60000UL;
+      if (activeProtocol() == core::MeshProtocol::Reticulum && radio_ != nullptr &&
+          radio_->metrics().enabled && !radio_->metrics().listenOnly) {
+        sendAnnounce(false);
+        Serial.printf("[RNS] Periodic auto-announce sent (%u min)\n",
+                      static_cast<unsigned>(rnsAutoAnnounceMin_));
+      } else if (rnsTcpTxCb_ != nullptr) {
+        sendReticulumAnnounceOverTcp();
+      }
+    }
+  }
   for (size_t i = 0; i < kMaxRnsLinks; ++i) {
+    // 420s (> RNS Link.KEEPALIVE_MAX = 360s) so 0xFF->0xFE keepalives keep links alive
     if (rnsLinks_[i].active &&
-        static_cast<int32_t>(rnsNowMs - rnsLinks_[i].lastActiveMs) > 120000) {
+        static_cast<int32_t>(rnsNowMs - rnsLinks_[i].lastActiveMs) > 420000) {
       rnsLinks_[i].active = false;
     }
   }
@@ -3758,7 +3799,8 @@ MeshService::ReticulumPeerInfo* MeshService::upsertRnsPeer(
     const uint8_t* transportNextHop,
     bool forceViaTcp,
     uint32_t* outEvictedNodeId,
-    const uint8_t* annRandomHash) {
+    const uint8_t* annRandomHash,
+    uint8_t stampCost) {
   if (outEvictedNodeId != nullptr) *outEvictedNodeId = 0U;
   const uint32_t nowSec = currentEpochSec();
 
@@ -3767,6 +3809,7 @@ MeshService::ReticulumPeerInfo* MeshService::upsertRnsPeer(
     if (rnsPeers_[i].active &&
         std::memcmp(rnsPeers_[i].destHash, destHash, core::reticulum::kTruncHashLen) == 0) {
       auto& rp = rnsPeers_[i];
+      rnsPeerStampCost_[i] = stampCost;
       const bool allowRouteUpdate =
           !viaTcp || core::reticulum::shouldSwitchPeerRouteToTcp(
                          rp.viaTcp, rp.lastSeenSec, nowSec, forceViaTcp, 30U, rnsPeerAnnRand_[i],
@@ -3868,6 +3911,7 @@ MeshService::ReticulumPeerInfo* MeshService::upsertRnsPeer(
     std::memcpy(rp.ratchetPub, ratchetPub, core::reticulum::kRatchetLen);
   }
   rp.lastSeenSec = nowSec;
+  rnsPeerStampCost_[pick] = stampCost;
   if (!viaTcp && annRandomHash != nullptr) {
     std::memcpy(rnsPeerAnnRand_[pick], annRandomHash, 10U);
     rnsPeerHasAnnRand_[pick] = true;
@@ -4458,7 +4502,7 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
       ReticulumPeerInfo* rp =
           upsertRnsPeer(ann.destHash, ann.identityHash, ann.x25519Pub, ann.ed25519Pub,
                         ann.hasRatchet ? ann.ratchetPub : nullptr, fromTcp, nextHop,
-                        isRequestedGwPathResp, &evictedNodeId, ann.randomHash);
+                        isRequestedGwPathResp, &evictedNodeId, ann.randomHash, ann.stampCost);
       if (rp != nullptr) {
         if (wasLora && rp->viaTcp) {
           invalidateLocalRnsAnnounce(ann.destHash);
@@ -4783,7 +4827,18 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
         slot.active = false;
         return;
       }
-      if (pv.context == rn::kCtxLrRtt || pv.context == rn::kCtxKeepalive) {
+      if (pv.context == rn::kCtxKeepalive) {
+        // Per RNS/Link.py:1252-1257, responder echoes 0xFE when initiator sends 0xFF keepalive
+        if (pv.dataLen == 1U && pv.data[0] == rn::kKeepalivePing) {
+          const size_t kaLen =
+              rn::buildLinkKeepaliveEcho(slot.linkId, rnsScratch_, sizeof(rnsScratch_));
+          if (kaLen > 0U) {
+            sendReplyRaw(rnsScratch_, kaLen);
+          }
+        }
+        return;
+      }
+      if (pv.context == rn::kCtxLrRtt) {
         return;
       }
       if (pv.context != rn::kCtxNone) return;

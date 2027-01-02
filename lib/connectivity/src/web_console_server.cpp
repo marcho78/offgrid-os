@@ -1005,11 +1005,12 @@ void WebConsoleServer::handleStatus() {
   {
     const auto& rh = companion_->rnsHubConfig();
     const auto& gs = mesh_->rnsGatewayStats();
-    j.appendf("\"enabled\":%s,\"connected\":%s,\"gateway\":%s,\"port\":%u,"
+    j.appendf("\"enabled\":%s,\"connected\":%s,\"gateway\":%s,\"autoAnnounceMin\":%u,\"port\":%u,"
               "\"rxPackets\":%lu,\"txPackets\":%lu,\"gwLoraToTcp\":%lu,\"gwTcpToLora\":%lu,"
               "\"gwPathReqs\":%lu,\"gwPathResps\":%lu,\"gwDroppedRate\":%lu,\"host\":",
               rh.enabled ? "true" : "false", companion_->rnsHubConnected() ? "true" : "false",
-              mesh_->rnsGateway() ? "true" : "false", static_cast<unsigned>(rh.port),
+              mesh_->rnsGateway() ? "true" : "false",
+              static_cast<unsigned>(mesh_->rnsAutoAnnounceMin()), static_cast<unsigned>(rh.port),
               static_cast<unsigned long>(companion_->rnsHubRxCount()),
               static_cast<unsigned long>(companion_->rnsHubTxCount()),
               static_cast<unsigned long>(gs.loraToTcp), static_cast<unsigned long>(gs.tcpToLora),
@@ -2206,6 +2207,10 @@ void WebConsoleServer::handleRnsHubAction() {
   }
   if (core::web::jsonGetBool(s, n, "gateway", bv) && mesh_ != nullptr) {
     mesh_->setRnsGateway(bv, true);
+  }
+  if (core::web::jsonGetInt(s, n, "autoAnnounceMin", iv) && iv >= 0 && iv <= 1440 &&
+      mesh_ != nullptr) {
+    mesh_->setRnsAutoAnnounceMin(static_cast<uint16_t>(iv), true);
   }
   if (core::web::jsonGetBool(s, n, "resetGatewayStats", bv) && bv && mesh_ != nullptr) {
     mesh_->resetRnsGatewayStats();

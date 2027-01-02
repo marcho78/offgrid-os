@@ -1216,6 +1216,21 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           </div>
           <div class="row">
             <div class="row-info">
+              <div class="row-title">Auto-Announce Interval</div>
+              <div class="row-sub">Optional periodic Reticulum announce (Off by default to keep LoRa quiet)</div>
+            </div>
+            <div class="row-ctrl">
+              <select class="input input-sm" id="rnsAutoAnnSel" onchange="setRnsAutoAnnounce(this.value)">
+                <option value="0">Off</option>
+                <option value="30">Every 30 min</option>
+                <option value="60">Every 60 min</option>
+                <option value="180">Every 3 hours</option>
+                <option value="360">Every 6 hours</option>
+              </select>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info">
               <div class="row-title">Find Remote LXMF Peer (Path Request)</div>
               <div class="row-sub">Paste any 32-char hex Reticulum address to query over LoRa gateway or TCP Hub</div>
             </div>
@@ -2866,6 +2881,9 @@ function render(s){
       ? `RX ${rh.rxPackets||0} · TX ${rh.txPackets||0} frames · ${rh.gateway?'Selective LoRa↔TCP Gateway active (anti-flood capped)':'Isolated from LoRa RF (never floods internet announces onto air)'}`
       : `${rh.status||'Off'} · Connect over Wi-Fi to a public Reticulum hub or local rnsd`;
     if($('rnsGwEn'))$('rnsGwEn').checked=!!rh.gateway;
+    if($('rnsAutoAnnSel')&&document.activeElement!==$('rnsAutoAnnSel')){
+      $('rnsAutoAnnSel').value=String(rh.autoAnnounceMin||0);
+    }
     if($('rnsGwSub')){
       $('rnsGwSub').textContent=rh.gateway
         ? `ON · LoRa→TCP ${rh.gwLoraToTcp||0} · TCP→LoRa ${rh.gwTcpToLora||0} · PathReq ${rh.gwPathReqs||0}/${rh.gwPathResps||0} · RateDrop ${rh.gwDroppedRate||0} (max 12 LoRa TX/min)`
@@ -3371,6 +3389,14 @@ async function toggleRnsGateway(on){
   try{
     await api('/api/v1/connectivity/rns_hub',{gateway:!!on});
     toast(on?'Selective LoRa ↔ TCP Gateway ON (anti-flood capped)':'Selective LoRa ↔ TCP Gateway OFF','ok');
+    await pollStatus();
+  }catch(e){toast(e.message,'err');}
+}
+async function setRnsAutoAnnounce(val){
+  const mins=+val||0;
+  try{
+    await api('/api/v1/connectivity/rns_hub',{autoAnnounceMin:mins});
+    toast(mins?`Reticulum Auto-Announce set to every ${mins} min`:'Reticulum Auto-Announce OFF','ok');
     await pollStatus();
   }catch(e){toast(e.message,'err');}
 }

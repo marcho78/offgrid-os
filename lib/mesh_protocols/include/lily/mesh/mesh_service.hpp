@@ -232,6 +232,8 @@ class MeshService {
   };
   bool rnsGateway() const { return rnsGateway_; }
   void setRnsGateway(bool on, bool saveToNvs = true);
+  uint16_t rnsAutoAnnounceMin() const { return rnsAutoAnnounceMin_; }
+  void setRnsAutoAnnounceMin(uint16_t mins, bool saveToNvs = true);
   const ReticulumGatewayStats& rnsGatewayStats() const { return rnsGwStats_; }
   void resetRnsGatewayStats() { rnsGwStats_ = ReticulumGatewayStats{}; }
   core::Error sendReticulumPathRequest(const uint8_t targetDestHash[core::reticulum::kTruncHashLen]);
@@ -470,7 +472,8 @@ class MeshService {
                                    const uint8_t* transportNextHop,
                                    bool forceViaTcp = false,
                                    uint32_t* outEvictedNodeId = nullptr,
-                                   const uint8_t* annRandomHash = nullptr);
+                                   const uint8_t* annRandomHash = nullptr,
+                                   uint8_t stampCost = 0U);
   core::MeshPeer* upsertRnsDisplayPeer(uint32_t nodeId,
                                        bool fromTcp,
                                        uint32_t evictedNodeId = 0U);
@@ -620,6 +623,8 @@ class MeshService {
   volatile bool rnsStampDirtyNvs_ = false;
   bool rnsLoRaRelay_ = false;  // Opt-in multi-hop LoRa Reticulum Transport Relay (OFF by default)
   bool rnsGateway_ = false;    // Opt-in selective LoRa <-> TCP Hub Gateway (OFF by default)
+  uint16_t rnsAutoAnnounceMin_ = 0;  // Opt-in periodic Reticulum announce (0=Off by default)
+  uint32_t nextRnsAutoAnnounceMs_ = 0;
   bool hasRnsTcpHubTransportId_ = false;
   uint8_t rnsTcpHubTransportId_[core::reticulum::kTruncHashLen]{};
   ReticulumGatewayStats rnsGwStats_{};
@@ -628,6 +633,7 @@ class MeshService {
   ReticulumPeerInfo rnsPeers_[kMaxRnsPeers]{};
   uint8_t rnsPeerAnnRand_[kMaxRnsPeers][10]{};
   bool rnsPeerHasAnnRand_[kMaxRnsPeers]{};
+  uint8_t rnsPeerStampCost_[kMaxRnsPeers]{};
   uint32_t rnsPeerTcpPrCacheMs_[kMaxRnsPeers]{};
   uint32_t rnsPeerTcpPrLoraMs_[kMaxRnsPeers]{};
   ReticulumCachedAnnounce rnsLocalAnnCache_[kMaxRnsLocalAnnCache]{};

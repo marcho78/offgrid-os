@@ -539,6 +539,85 @@ static void test_gateway_tcp_path_request_cache_and_lora_fallback() {
       static_cast<uint8_t>(decideGatewayTcpPathRequest(true, false, 71000U, 0U, 10000U)));
 }
 
+static void test_keepalive_auto_announce_and_lxmf_stamp() {
+  // 1. Link KEEPALIVE echo (RNS/Link.py:1252-1257: 0xFF -> 0xFE, 20 bytes)
+  uint8_t linkId[kTruncHashLen]{};
+  for (size_t i = 0; i < sizeof(linkId); ++i) linkId[i] = static_cast<uint8_t>(0x30U + i);
+  uint8_t kaRaw[32]{};
+  const size_t kaLen = buildLinkKeepaliveEcho(linkId, kaRaw, sizeof(kaRaw));
+  TEST_ASSERT_EQUAL_UINT32(20U, static_cast<uint32_t>(kaLen));
+  PacketView kaPv{};
+  TEST_ASSERT_TRUE(parsePacket(kaRaw, kaLen, kaPv));
+  TEST_ASSERT_EQUAL_UINT8(kPktData, kaPv.packetType);
+  TEST_ASSERT_EQUAL_UINT8(kDestLink, kaPv.destType);
+  TEST_ASSERT_EQUAL_UINT8(kCtxKeepalive, kaPv.context);
+  TEST_ASSERT_EQUAL_UINT32(1U, static_cast<uint32_t>(kaPv.dataLen));
+  TEST_ASSERT_EQUAL_UINT8(kKeepaliveReply, kaPv.data[0]);
+  TEST_ASSERT_EQUAL_MEMORY(linkId, kaPv.destHash, kTruncHashLen);
+
+  // 2. Polite auto-announce interval sanitizer (0=Off default)
+  TEST_ASSERT_EQUAL_UINT16(0U, sanitizeRnsAutoAnnounceMin(0U));
+  TEST_ASSERT_EQUAL_UINT16(30U, sanitizeRnsAutoAnnounceMin(15U));
+  TEST_ASSERT_EQUAL_UINT16(30U, sanitizeRnsAutoAnnounceMin(30U));
+  TEST_ASSERT_EQUAL_UINT16(60U, sanitizeRnsAutoAnnounceMin(60U));
+  TEST_ASSERT_EQUAL_UINT16(180U, sanitizeRnsAutoAnnounceMin(180U));
+  TEST_ASSERT_EQUAL_UINT16(360U, sanitizeRnsAutoAnnounceMin(999U));
+
+  // 3. LXMF 0.5+ app_data display_name + stamp_cost extraction (including nil display_name)
+  const uint8_t appNamedCost[] = {0x92U, 0xC4U, 0x05U, 'A', 'l', 'i', 'c', 'e', 0x0CU};
+  char parsedName[28]{};
+  uint8_t parsedCost = 0U;
+  mp::extractLxmfAppData(appNamedCost, sizeof(appNamedCost), parsedName, parsedCost);
+  TEST_ASSERT_EQUAL_STRING("Alice", parsedName);
+  TEST_ASSERT_EQUAL_UINT8(12U, parsedCost);
+
+  const uint8_t appNilNameCost[] = {0x92U, 0xC0U, 0x0EU};
+  mp::extractLxmfAppData(appNilNameCost, sizeof(appNilNameCost), parsedName, parsedCost);
+  TEST_ASSERT_EQUAL_STRING("", parsedName);
+  TEST_ASSERT_EQUAL_UINT8(14U, parsedCost);
+
+  // 4. Outbound LXMF 0-round stamp mining, verification, and full packet roundtrip
+  uint8_t aliceSeed[32]{}, bobSeed[32]{}, aliceX[32]{}, bobX[32]{};
+  for (size_t i = 0; i < 32; ++i) {
+    aliceSeed[i] = static_cast<uint8_t>(0x11U + i);
+    bobSeed[i] = static_cast<uint8_t>(0x55U + i);
+    aliceX[i] = static_cast<uint8_t>(0x22U + i);
+    bobX[i] = static_cast<uint8_t>(0x66U + i);
+  }
+  ReticulumIdentity alice{}, bob{};
+  deriveReticulumIdentity(aliceX, aliceSeed, alice);
+  deriveReticulumIdentity(bobX, bobSeed, bob);
+
+  uint8_t ephPriv[32]{}, iv[16]{};
+  for (size_t i = 0; i < 32; ++i) ephPriv[i] = static_cast<uint8_t>(0x90U + i);
+  for (size_t i = 0; i < 16; ++i) iv[i] = static_cast<uint8_t>(0xA0U + i);
+
+  uint8_t pkt[kMtu]{};
+  uint8_t pktHash[32]{};
+  const size_t pktLen = buildLxmfOpportunisticPacket(
+      alice, bob.lxmfDestHash, bob.identityHash, bob.x25519Pub, 1798872000U, "",
+      "Stamped hello to strict peer", ephPriv, iv, pkt, sizeof(pkt), pktHash, 8U);
+  TEST_ASSERT_GREATER_THAN_UINT32(100U, static_cast<uint32_t>(pktLen));
+
+  PacketView pv{};
+  TEST_ASSERT_TRUE(parsePacket(pkt, pktLen, pv));
+  uint8_t plain[kMtu]{};
+  size_t plainLen = 0U;
+  TEST_ASSERT_TRUE(
+      identityDecrypt(bob.identityHash, bob.x25519Priv, pv.data, pv.dataLen, plain, sizeof(plain), plainLen));
+  LxmfParsed lx{};
+  TEST_ASSERT_TRUE(parseLxmfPlaintext(bob.lxmfDestHash, plain, plainLen, false, alice.ed25519Pub, lx));
+  TEST_ASSERT_TRUE(lx.hasStamp);
+  TEST_ASSERT_TRUE(lx.signatureChecked);
+  TEST_ASSERT_TRUE(lx.signatureValid);
+  TEST_ASSERT_EQUAL_STRING("Stamped hello to strict peer", lx.text);
+
+  // Verify the trailing 32-byte stamp embedded in fixarray(5) meets cost 8 (0-round workblock)
+  TEST_ASSERT_GREATER_THAN_UINT32(34U, static_cast<uint32_t>(plainLen));
+  const uint8_t* embeddedStamp = plain + (plainLen - kLxmfStampLen);
+  TEST_ASSERT_TRUE(verifyLxmfStamp0Round(lx.messageHash, embeddedStamp, 8U));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_identity_matches_official_rns_1_6_2);
@@ -552,5 +631,6 @@ int main() {
   RUN_TEST(test_rns_hub_backoff_and_public_failover);
   RUN_TEST(test_gateway_lora_to_tcp_forwarding_with_stale_lora_peer);
   RUN_TEST(test_gateway_tcp_path_request_cache_and_lora_fallback);
+  RUN_TEST(test_keepalive_auto_announce_and_lxmf_stamp);
   return UNITY_END();
 }
