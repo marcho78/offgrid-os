@@ -3430,6 +3430,37 @@ bool MeshService::isReticulumPeerViaTcp(uint32_t nodeId) const {
   return (rp != nullptr && rp->viaTcp);
 }
 
+void MeshService::clearTransientReticulumTcpPeers() {
+  bool removed = false;
+  size_t outIdx = 0;
+  for (size_t i = 0; i < peerCount_; ++i) {
+    const auto& p = peers_[i];
+    const bool drop = (p.protocol == core::MeshProtocol::Reticulum && !p.pinned && p.unread == 0U &&
+                       p.lastPreview[0] == '\0' && isReticulumPeerViaTcp(p.nodeId));
+    if (drop) {
+      removed = true;
+      continue;
+    }
+    if (outIdx != i) {
+      peers_[outIdx] = peers_[i];
+    }
+    ++outIdx;
+  }
+  peerCount_ = outIdx;
+
+  for (size_t i = 0; i < kMaxRnsPeers; ++i) {
+    if (!rnsPeers_[i].active || !rnsPeers_[i].viaTcp) continue;
+    const core::MeshPeer* mp = findPeer(core::MeshProtocol::Reticulum, rnsPeers_[i].nodeId);
+    if (mp == nullptr || (!mp->pinned && mp->unread == 0U && mp->lastPreview[0] == '\0')) {
+      rnsPeers_[i].active = false;
+      removed = true;
+    }
+  }
+  if (removed) {
+    ++revision_;
+  }
+}
+
 size_t MeshService::reticulumPeerCount() const {
   size_t cnt = 0;
   for (size_t i = 0; i < kMaxRnsPeers; ++i) {

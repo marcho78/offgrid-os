@@ -215,6 +215,7 @@ class MeshService {
   void formatReticulumDestHex(char out[33]) const;
   bool formatReticulumPeerHashHex(uint32_t nodeId, char out[33]) const;
   bool isReticulumPeerViaTcp(uint32_t nodeId) const;
+  void clearTransientReticulumTcpPeers();
   size_t reticulumPeerCount() const;
   bool rnsLoRaRelay() const { return rnsLoRaRelay_; }
   void setRnsLoRaRelay(bool on, bool saveToNvs = true);

@@ -2517,6 +2517,9 @@ core::Error CompanionBridge::setRnsHubConfig(const RnsHubConfig& cfg, bool saveT
     snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "%s",
              rnsHubCfg_.enabled ? "Connecting..." : "Off");
   }
+  if (!rnsHubCfg_.enabled && mesh_ != nullptr) {
+    mesh_->clearTransientReticulumTcpPeers();
+  }
   ++revision_;
   return core::Error::Ok;
 }

@@ -2692,6 +2692,9 @@ void WebConsoleServer::handleMeshSend() {
     JsonWriter j{jsonBuf_, sizeof(jsonBuf_), 0};
     j.appendf("{\"ok\":true,\"revision\":%lu}", static_cast<unsigned long>(mesh_->revision()));
     sendJson(200, jsonBuf_);
+  } else if (err == core::Error::NotInitialized) {
+    sendErrJson(409, "RNS_HUB_OFFLINE",
+                "Peer is on Reticulum TCP Hub — enable TCP Hub in Network to send");
   } else if (err == core::Error::Blocked) {
     sendErrJson(409, "TX_BLOCKED", "Transmit blocked (listen-only or radio off)");
   } else if (err == core::Error::NotFound) {
