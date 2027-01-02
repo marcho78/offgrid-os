@@ -28,6 +28,7 @@ constexpr const char* kMeshDir = "/mesh";
 constexpr const char* kChannelsFile = "/mesh/channels.bin";
 constexpr const char* kPeersFile = "/mesh/peers.bin";
 constexpr const char* kRnsPeersFile = "/mesh/rns_peers.bin";
+constexpr const char* kRnsAnnFile = "/mesh/rns_ann.bin";
 constexpr const char* kMessagesFile = "/mesh/messages.bin";
 constexpr uint32_t kStoreMagic = 0x4C4D5348U;  // "LMSH"
 constexpr uint16_t kStoreVersion = 1;
@@ -181,6 +182,7 @@ core::Error MeshService::init(bsp::Bsp& bsp, radio::RadioService& radio) {
   syncDefaultMeshtasticChannel();
   loadPeersFromFs();
   loadRnsPeersFromFs();
+  loadRnsAnnCacheFromFs();
   // Prune any orphaned Reticulum peers in peers_[] that lack a matching key record in rnsPeers_[]
   {
     size_t outIdx = 0;
@@ -3585,6 +3587,139 @@ void MeshService::saveRnsPeersToFs() {
     }
   }
   f.close();
+  saveRnsAnnCacheToFs();
+}
+
+void MeshService::loadRnsAnnCacheFromFs() {
+  if (!LittleFS.exists(kRnsAnnFile)) return;
+  File f = LittleFS.open(kRnsAnnFile, "r");
+  if (!f) return;
+  FileHeader hdr{};
+  if (f.read(reinterpret_cast<uint8_t*>(&hdr), sizeof(hdr)) == sizeof(hdr) &&
+      hdr.magic == kStoreMagic && hdr.version == 1U && hdr.count <= kMaxRnsLocalAnnCache) {
+    for (uint16_t i = 0; i < hdr.count; ++i) {
+      ReticulumCachedAnnounce ca{};
+      if (f.read(reinterpret_cast<uint8_t*>(&ca), sizeof(ca)) == sizeof(ca) && ca.active &&
+          ca.rawLen > 0U && ca.rawLen <= kMaxRnsAnnRaw) {
+        rnsLocalAnnCache_[i] = ca;
+      }
+    }
+  }
+  f.close();
+}
+
+void MeshService::saveRnsAnnCacheToFs() {
+  if (!LittleFS.exists(kMeshDir)) {
+    LittleFS.mkdir(kMeshDir);
+  }
+  uint16_t activeCnt = 0;
+  for (size_t i = 0; i < kMaxRnsLocalAnnCache; ++i) {
+    if (rnsLocalAnnCache_[i].active && rnsLocalAnnCache_[i].rawLen > 0U &&
+        rnsLocalAnnCache_[i].rawLen <= kMaxRnsAnnRaw) {
+      ++activeCnt;
+    }
+  }
+  File f = LittleFS.open(kRnsAnnFile, "w");
+  if (!f) return;
+  FileHeader hdr{kStoreMagic, 1U, activeCnt};
+  f.write(reinterpret_cast<const uint8_t*>(&hdr), sizeof(hdr));
+  for (size_t i = 0; i < kMaxRnsLocalAnnCache; ++i) {
+    if (rnsLocalAnnCache_[i].active && rnsLocalAnnCache_[i].rawLen > 0U &&
+        rnsLocalAnnCache_[i].rawLen <= kMaxRnsAnnRaw) {
+      f.write(reinterpret_cast<const uint8_t*>(&rnsLocalAnnCache_[i]),
+              sizeof(ReticulumCachedAnnounce));
+    }
+  }
+  f.close();
+}
+
+void MeshService::cacheLocalRnsAnnounce(const uint8_t destHash[core::reticulum::kTruncHashLen],
+                                        const uint8_t* raw,
+                                        size_t len) {
+  if (destHash == nullptr || raw == nullptr || len == 0U || len > kMaxRnsAnnRaw) return;
+  size_t pick = kMaxRnsLocalAnnCache;
+  uint32_t oldestSec = 0xFFFFFFFFU;
+  for (size_t i = 0; i < kMaxRnsLocalAnnCache; ++i) {
+    if (rnsLocalAnnCache_[i].active &&
+        std::memcmp(rnsLocalAnnCache_[i].destHash, destHash, core::reticulum::kTruncHashLen) ==
+            0) {
+      pick = i;
+      break;
+    }
+    if (!rnsLocalAnnCache_[i].active && pick == kMaxRnsLocalAnnCache) {
+      pick = i;
+    } else if (rnsLocalAnnCache_[i].active && rnsLocalAnnCache_[i].heardSec < oldestSec &&
+               (pick == kMaxRnsLocalAnnCache || rnsLocalAnnCache_[pick].active)) {
+      oldestSec = rnsLocalAnnCache_[i].heardSec;
+      pick = i;
+    }
+  }
+  if (pick >= kMaxRnsLocalAnnCache) return;
+  auto& slot = rnsLocalAnnCache_[pick];
+  slot.active = true;
+  std::memcpy(slot.destHash, destHash, core::reticulum::kTruncHashLen);
+  slot.rawLen = static_cast<uint16_t>(len);
+  slot.heardSec = currentEpochSec();
+  std::memcpy(slot.raw, raw, len);
+  for (size_t i = 0; i < kMaxRnsPeers; ++i) {
+    if (rnsPeers_[i].active &&
+        std::memcmp(rnsPeers_[i].destHash, destHash, core::reticulum::kTruncHashLen) == 0) {
+      rnsPeerTcpPrCacheMs_[i] = 0U;
+      break;
+    }
+  }
+}
+
+void MeshService::invalidateLocalRnsAnnounce(
+    const uint8_t destHash[core::reticulum::kTruncHashLen]) {
+  if (destHash == nullptr) return;
+  for (size_t i = 0; i < kMaxRnsLocalAnnCache; ++i) {
+    if (rnsLocalAnnCache_[i].active &&
+        std::memcmp(rnsLocalAnnCache_[i].destHash, destHash, core::reticulum::kTruncHashLen) ==
+            0) {
+      rnsLocalAnnCache_[i].active = false;
+    }
+  }
+}
+
+const MeshService::ReticulumCachedAnnounce* MeshService::findLocalRnsAnnounce(
+    const uint8_t destHash[core::reticulum::kTruncHashLen]) const {
+  if (destHash == nullptr) return nullptr;
+  for (size_t i = 0; i < kMaxRnsLocalAnnCache; ++i) {
+    if (rnsLocalAnnCache_[i].active && rnsLocalAnnCache_[i].rawLen > 0U &&
+        std::memcmp(rnsLocalAnnCache_[i].destHash, destHash, core::reticulum::kTruncHashLen) ==
+            0) {
+      return &rnsLocalAnnCache_[i];
+    }
+  }
+  return nullptr;
+}
+
+size_t MeshService::upliftCachedLocalAnnouncesOverTcp() {
+  if (!initialized_ || !rnsGateway_ || rnsTcpTxCb_ == nullptr) return 0U;
+  namespace rn = core::reticulum;
+  size_t sent = 0U;
+  for (size_t i = 0; i < kMaxRnsLocalAnnCache; ++i) {
+    const auto& ca = rnsLocalAnnCache_[i];
+    if (!ca.active || ca.rawLen == 0U || ca.rawLen > kMaxRnsAnnRaw) continue;
+    const ReticulumPeerInfo* rp = findRnsPeerByDestHash(ca.destHash);
+    if (rp == nullptr || rp->viaTcp) continue;
+    rn::PacketView cpv{};
+    if (!rn::parsePacket(ca.raw, ca.rawLen, cpv) || cpv.packetType != rn::kPktAnnounce) continue;
+    // Per RNS/Transport.py:2722, unsolicited reconnect announces use context=NONE so the TCP hub
+    // inserts into both path_table and announce_table cleanly (Ed25519 signature ignores context).
+    cpv.context = rn::kCtxNone;
+    const size_t upLen =
+        rn::buildRelayedAnnounce(cpv, rnsId_.identityHash, rnsH2Scratch_, sizeof(rnsH2Scratch_));
+    if (upLen > 0U && sendGatewayToTcp(rnsH2Scratch_, upLen)) {
+      ++sent;
+      char hex[33]{};
+      core::crypto::hexEncode(ca.destHash, rn::kTruncHashLen, hex, sizeof(hex));
+      Serial.printf("[RNS GW LoRa->TCP] Re-uplifted cached local announce <%s> on hub connect\n",
+                    hex);
+    }
+  }
+  return sent;
 }
 
 MeshService::ReticulumPeerInfo* MeshService::findRnsPeerByNodeId(uint32_t nodeId) {
@@ -3884,7 +4019,13 @@ bool MeshService::sendReticulumAnnounceOverTcp() {
       rnsId_, bsp_->settings().nodeName, rand5, currentEpochSec(), rnsScratch_,
       sizeof(rnsScratch_), false, nullptr, stampPtr);
   if (rnsLen == 0U) return false;
-  return rnsTcpTxCb_(rnsScratch_, rnsLen, rnsTcpTxCtx_);
+  const bool ok = rnsTcpTxCb_(rnsScratch_, rnsLen, rnsTcpTxCtx_);
+  if (ok && rnsGateway_) {
+    // Per RNS/Interfaces/TCPInterface.py:468, hub teardowns wipe path_table entries on disconnect;
+    // re-uplift cached local LoRa peer announces so inbound internet traffic resumes immediately.
+    upliftCachedLocalAnnouncesOverTcp();
+  }
+  return ok;
 }
 
 core::Error MeshService::sendReticulumPathRequest(
@@ -4320,7 +4461,11 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
                         isRequestedGwPathResp, &evictedNodeId, ann.randomHash);
       if (rp != nullptr) {
         if (wasLora && rp->viaTcp) {
+          invalidateLocalRnsAnnounce(ann.destHash);
           dirtyPeers_ = true;  // Flush stale LoRa route out of /rns_peers.bin
+        }
+        if (!fromTcp) {
+          cacheLocalRnsAnnounce(ann.destHash, raw, len);
         }
         const uint32_t nodeId = rn::destHashToNodeId(ann.destHash);
         core::MeshPeer* peer = upsertRnsDisplayPeer(nodeId, fromTcp, evictedNodeId);
@@ -4512,6 +4657,55 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
         char hex[33]{};
         core::crypto::hexEncode(prTarget, rn::kTruncHashLen, hex, sizeof(hex));
         Serial.printf("[RNS GW LoRa->TCP] Forwarded PATH_REQUEST for <%s>\n", hex);
+      }
+    } else if (fromTcp && canGateway) {
+      // Per official RNS 1.6.2 RNS/Transport.py (path_request): answer TCP PATH_REQUESTs for
+      // known local LoRa peers immediately from cached signed announces (0 LoRa airtime), or
+      // forward at most one rate-limited LoRa PATH_REQUEST if uncached / stale random_blob.
+      size_t peerIdx = kMaxRnsPeers;
+      for (size_t i = 0; i < kMaxRnsPeers; ++i) {
+        if (rnsPeers_[i].active && !rnsPeers_[i].viaTcp &&
+            std::memcmp(rnsPeers_[i].destHash, prTarget, rn::kTruncHashLen) == 0) {
+          peerIdx = i;
+          break;
+        }
+      }
+      if (peerIdx < kMaxRnsPeers) {
+        const ReticulumCachedAnnounce* ca = findLocalRnsAnnounce(prTarget);
+        const uint32_t nowSec = currentEpochSec();
+        const bool recentUnCached =
+            (ca == nullptr && rnsPeers_[peerIdx].lastSeenSec > 0U &&
+             nowSec >= rnsPeers_[peerIdx].lastSeenSec &&
+             (nowSec - rnsPeers_[peerIdx].lastSeenSec) <= 3600U);
+        const bool eligibleLocalPeer = (ca != nullptr) || recentUnCached;
+        const uint32_t nowMs = millis();
+        const auto action = rn::decideGatewayTcpPathRequest(
+            eligibleLocalPeer, ca != nullptr, nowMs, rnsPeerTcpPrCacheMs_[peerIdx],
+            rnsPeerTcpPrLoraMs_[peerIdx]);
+        if (action == rn::GatewayTcpPrAction::AnswerFromCache && ca != nullptr) {
+          rn::PacketView cpv{};
+          if (rn::parsePacket(ca->raw, ca->rawLen, cpv) && cpv.packetType == rn::kPktAnnounce) {
+            const size_t prLen = rn::buildRelayedAnnounce(
+                cpv, rnsId_.identityHash, rnsH2Scratch_, sizeof(rnsH2Scratch_), true);
+            if (prLen > 0U && sendGatewayToTcp(rnsH2Scratch_, prLen)) {
+              rnsPeerTcpPrCacheMs_[peerIdx] = nowMs;
+              char hex[33]{};
+              core::crypto::hexEncode(prTarget, rn::kTruncHashLen, hex, sizeof(hex));
+              Serial.printf("[RNS GW TCP] Answered PATH_REQUEST for local peer <%s> from cache\n",
+                            hex);
+            }
+          }
+        } else if (action == rn::GatewayTcpPrAction::ForwardToLoRa) {
+          const size_t fwdLen =
+              rn::buildIncrementedHopPacket(raw, len, rnsH2Scratch_, sizeof(rnsH2Scratch_));
+          if (fwdLen > 0U && sendGatewayToLoRa(rnsH2Scratch_, fwdLen)) {
+            rnsPeerTcpPrLoraMs_[peerIdx] = nowMs;
+            char hex[33]{};
+            core::crypto::hexEncode(prTarget, rn::kTruncHashLen, hex, sizeof(hex));
+            Serial.printf("[RNS GW TCP->LoRa] Forwarded targeted PATH_REQUEST for local <%s>\n",
+                          hex);
+          }
+        }
       }
     }
     return;

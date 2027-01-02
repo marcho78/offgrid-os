@@ -1481,6 +1481,50 @@ inline GatewayLoRaForwardAction decideGatewayForwardFromLoRa(bool canLoRaRelay,
   return GatewayLoRaForwardAction::Drop;
 }
 
+enum class GatewayTcpPrAction : uint8_t {
+  Ignore = 0,
+  AnswerFromCache = 1,
+  ForwardToLoRa = 2,
+};
+
+// Decides how a LoRa<->TCP Gateway handles an incoming TCP PATH_REQUEST.
+// Grounded in official Reticulum 1.6.2 RNS/Transport.py (path_request):
+// - Ignore anything that is not a known local LoRa peer (anti-flood guard).
+// - Answer immediately over TCP as a HEADER_2 PATH_RESPONSE when a cached signed announce
+//   exists and was not already answered within cacheRetryWindowMs (0 LoRa airtime).
+// - Otherwise, if no cached announce exists yet (cold boot) or the hub retries >= 3s after a
+//   cached answer (e.g. rejected stale random_blob), forward ONE rate-limited PATH_REQUEST
+//   onto LoRa (max once per loraCooldownMs = 60s per peer) so the local node emits a fresh
+//   signed announce.
+inline GatewayTcpPrAction decideGatewayTcpPathRequest(bool isKnownLocalLoraPeer,
+                                                      bool hasCachedAnnounce,
+                                                      uint32_t nowMs,
+                                                      uint32_t lastCacheAnswerMs,
+                                                      uint32_t lastLoraForwardMs,
+                                                      uint32_t cacheRetryWindowMs = 15000U,
+                                                      uint32_t loraCooldownMs = 60000U) {
+  if (!isKnownLocalLoraPeer) return GatewayTcpPrAction::Ignore;
+  const bool answeredCacheRecently =
+      (lastCacheAnswerMs != 0U &&
+       static_cast<int32_t>(nowMs - lastCacheAnswerMs) >= 0 &&
+       static_cast<uint32_t>(nowMs - lastCacheAnswerMs) < cacheRetryWindowMs);
+  if (hasCachedAnnounce && !answeredCacheRecently) {
+    return GatewayTcpPrAction::AnswerFromCache;
+  }
+  const bool tooSoonAfterCache =
+      (hasCachedAnnounce && lastCacheAnswerMs != 0U &&
+       static_cast<int32_t>(nowMs - lastCacheAnswerMs) >= 0 &&
+       static_cast<uint32_t>(nowMs - lastCacheAnswerMs) < 3000U);
+  const bool loraOnCooldown =
+      (lastLoraForwardMs != 0U &&
+       static_cast<int32_t>(nowMs - lastLoraForwardMs) >= 0 &&
+       static_cast<uint32_t>(nowMs - lastLoraForwardMs) < loraCooldownMs);
+  if (!tooSoonAfterCache && !loraOnCooldown) {
+    return GatewayTcpPrAction::ForwardToLoRa;
+  }
+  return GatewayTcpPrAction::Ignore;
+}
+
 // Built-in verified public Reticulum community hubs (used for automatic failover only when
 // the user selected one of these public presets; custom private hosts never rotate).
 inline constexpr const char* kPublicRnsHubs[] = {

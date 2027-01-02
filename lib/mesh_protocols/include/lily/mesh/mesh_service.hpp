@@ -109,6 +109,7 @@ class MeshService {
   static constexpr size_t kMaxRnsTcpPeers = 10;
   static constexpr size_t kMaxRnsLinks = 2;
   static constexpr size_t kRnsTxQueueCap = 2;
+  static constexpr size_t kMaxRnsLocalAnnCache = 4;
 #else
   static constexpr size_t kMaxChannels = 48;
   static constexpr size_t kMaxPeers = 160;
@@ -123,7 +124,9 @@ class MeshService {
   static constexpr size_t kMaxRnsTcpPeers = 32;
   static constexpr size_t kMaxRnsLinks = 4;
   static constexpr size_t kRnsTxQueueCap = 4;
+  static constexpr size_t kMaxRnsLocalAnnCache = 8;
 #endif
+  static constexpr size_t kMaxRnsAnnRaw = 320;
 
   core::Error init(bsp::Bsp& bsp, radio::RadioService& radio);
   void tick(uint32_t nowMs);
@@ -395,6 +398,14 @@ class MeshService {
     uint32_t requestedAtMs = 0;
   };
 
+  struct ReticulumCachedAnnounce {
+    bool active = false;
+    uint8_t destHash[core::reticulum::kTruncHashLen]{};
+    uint16_t rawLen = 0;
+    uint32_t heardSec = 0;
+    uint8_t raw[kMaxRnsAnnRaw]{};
+  };
+
   struct ReticulumLinkSlot {
     bool active = false;
     bool viaTcp = false;
@@ -437,6 +448,15 @@ class MeshService {
   void saveReticulumIdentityToNvs() const;
   void loadRnsPeersFromFs();
   void saveRnsPeersToFs();
+  void loadRnsAnnCacheFromFs();
+  void saveRnsAnnCacheToFs();
+  void cacheLocalRnsAnnounce(const uint8_t destHash[core::reticulum::kTruncHashLen],
+                             const uint8_t* raw,
+                             size_t len);
+  void invalidateLocalRnsAnnounce(const uint8_t destHash[core::reticulum::kTruncHashLen]);
+  const ReticulumCachedAnnounce* findLocalRnsAnnounce(
+      const uint8_t destHash[core::reticulum::kTruncHashLen]) const;
+  size_t upliftCachedLocalAnnouncesOverTcp();
   static void rnsStampMinerTask(void* arg);
   ReticulumPeerInfo* findRnsPeerByNodeId(uint32_t nodeId);
   const ReticulumPeerInfo* findRnsPeerByNodeId(uint32_t nodeId) const;
@@ -608,6 +628,9 @@ class MeshService {
   ReticulumPeerInfo rnsPeers_[kMaxRnsPeers]{};
   uint8_t rnsPeerAnnRand_[kMaxRnsPeers][10]{};
   bool rnsPeerHasAnnRand_[kMaxRnsPeers]{};
+  uint32_t rnsPeerTcpPrCacheMs_[kMaxRnsPeers]{};
+  uint32_t rnsPeerTcpPrLoraMs_[kMaxRnsPeers]{};
+  ReticulumCachedAnnounce rnsLocalAnnCache_[kMaxRnsLocalAnnCache]{};
   uint8_t lastAutoPrHash_[core::reticulum::kTruncHashLen]{};
   uint32_t lastAutoPrMs_ = 0;
   ReticulumLinkSlot rnsLinks_[kMaxRnsLinks]{};

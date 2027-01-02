@@ -493,6 +493,52 @@ static void test_gateway_lora_to_tcp_forwarding_with_stale_lora_peer() {
       static_cast<uint8_t>(decideGatewayForwardFromLoRa(false, false, true, false, 19500U, 20000U)));
 }
 
+static void test_gateway_tcp_path_request_cache_and_lora_fallback() {
+  // Unknown / internet peer -> ALWAYS Ignore (zero LoRa flood)
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayTcpPrAction::Ignore),
+      static_cast<uint8_t>(decideGatewayTcpPathRequest(false, false, 10000U, 0U, 0U)));
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayTcpPrAction::Ignore),
+      static_cast<uint8_t>(decideGatewayTcpPathRequest(false, true, 10000U, 0U, 0U)));
+
+  // Known local LoRa peer with cached announce -> answer immediately over TCP (0 LoRa airtime)
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayTcpPrAction::AnswerFromCache),
+      static_cast<uint8_t>(decideGatewayTcpPathRequest(true, true, 10000U, 0U, 0U)));
+
+  // Duplicate PR within 3s of cached TCP answer -> Ignore (avoid LoRa noise)
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayTcpPrAction::Ignore),
+      static_cast<uint8_t>(decideGatewayTcpPathRequest(true, true, 11500U, 10000U, 0U)));
+
+  // Hub retries PR 5s after cached answer (e.g. stale random_blob rejected) -> single LoRa fallback
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayTcpPrAction::ForwardToLoRa),
+      static_cast<uint8_t>(decideGatewayTcpPathRequest(true, true, 15000U, 10000U, 0U)));
+
+  // Second PR within 60s LoRa cooldown -> Ignore
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayTcpPrAction::Ignore),
+      static_cast<uint8_t>(decideGatewayTcpPathRequest(true, true, 20000U, 10000U, 15000U)));
+
+  // After cache retry window (15s) expires, cached TCP answer works again
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayTcpPrAction::AnswerFromCache),
+      static_cast<uint8_t>(decideGatewayTcpPathRequest(true, true, 26000U, 10000U, 15000U)));
+
+  // Cold boot (known recent local LoRa peer without cached announce yet) -> single LoRa fallback
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayTcpPrAction::ForwardToLoRa),
+      static_cast<uint8_t>(decideGatewayTcpPathRequest(true, false, 10000U, 0U, 0U)));
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayTcpPrAction::Ignore),
+      static_cast<uint8_t>(decideGatewayTcpPathRequest(true, false, 40000U, 0U, 10000U)));
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayTcpPrAction::ForwardToLoRa),
+      static_cast<uint8_t>(decideGatewayTcpPathRequest(true, false, 71000U, 0U, 10000U)));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_identity_matches_official_rns_1_6_2);
@@ -505,5 +551,6 @@ int main() {
   RUN_TEST(test_peer_route_lora_to_tcp_transition_policy);
   RUN_TEST(test_rns_hub_backoff_and_public_failover);
   RUN_TEST(test_gateway_lora_to_tcp_forwarding_with_stale_lora_peer);
+  RUN_TEST(test_gateway_tcp_path_request_cache_and_lora_fallback);
   return UNITY_END();
 }
