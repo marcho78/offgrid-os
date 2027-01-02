@@ -1017,6 +1017,8 @@ void WebConsoleServer::handleStatus() {
               static_cast<unsigned long>(gs.pathResponses),
               static_cast<unsigned long>(gs.droppedRate));
     j.appendQuoted(rh.host);
+    j.append(",\"activeHost\":");
+    j.appendQuoted(companion_->rnsHubActiveHost());
     j.append(",\"status\":");
     j.appendQuoted(companion_->rnsHubStatus());
   }

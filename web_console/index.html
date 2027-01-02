@@ -2856,8 +2856,12 @@ function render(s){
   }
   if(c.rnsHub&&$('rnsHubEn')){
     const rh=c.rnsHub;
+    const liveHost=rh.activeHost||rh.host;
+    const isFailover=rh.connected&&rh.activeHost&&rh.host&&rh.activeHost!==rh.host;
     $('rnsHubEn').checked=!!rh.enabled;
-    $('rnsHubTitle').textContent=rh.connected?`Connected · ${rh.host}:${rh.port}`:(rh.enabled?`Reticulum TCP Hub · ${rh.status||'Connecting…'}`:'Reticulum TCP Hub · Off');
+    $('rnsHubTitle').textContent=rh.connected
+      ? `Connected · ${liveHost}:${rh.port}${isFailover?' (failover)':''}`
+      : (rh.enabled?`Reticulum TCP Hub · ${rh.status||'Connecting…'}`:'Reticulum TCP Hub · Off');
     $('rnsHubSub').textContent=rh.connected
       ? `RX ${rh.rxPackets||0} · TX ${rh.txPackets||0} frames · ${rh.gateway?'Selective LoRa↔TCP Gateway active (anti-flood capped)':'Isolated from LoRa RF (never floods internet announces onto air)'}`
       : `${rh.status||'Off'} · Connect over Wi-Fi to a public Reticulum hub or local rnsd`;

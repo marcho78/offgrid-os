@@ -2481,6 +2481,9 @@ void CompanionBridge::loadRnsHubConfigFromNvs() {
     if (rnsHubCfg_.port == 0U) rnsHubCfg_.port = 4242U;
   }
   prefs.end();
+  snprintf(rnsHubActiveHost_, sizeof(rnsHubActiveHost_), "%s", rnsHubCfg_.host);
+  rnsHubFailStreak_ = 0U;
+  rnsHubBackoffMs_ = 5000U;
   snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "%s", rnsHubCfg_.enabled ? "Waiting Wi-Fi" : "Off");
 }
 
@@ -2511,7 +2514,10 @@ core::Error CompanionBridge::setRnsHubConfig(const RnsHubConfig& cfg, bool saveT
     if (rnsHubClient_) rnsHubClient_.stop();
     rnsHubConn_ = false;
     rnsHubDecoder_.reset();
+    snprintf(rnsHubActiveHost_, sizeof(rnsHubActiveHost_), "%s", rnsHubCfg_.host);
     rnsHubBackoffMs_ = 5000U;
+    rnsHubFailStreak_ = 0U;
+    rnsHubConnectedAtMs_ = 0U;
     rnsHubNextConnectMs_ = 0U;
     rnsHubAutoAnnounceAtMs_ = 0U;
     snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "%s",
@@ -2539,8 +2545,24 @@ bool CompanionBridge::sendRnsHubPacket(const uint8_t* raw, size_t len) {
   if (wrote != encLen) {
     rnsHubClient_.stop();
     rnsHubConn_ = false;
-    snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "Write err · retrying");
-    rnsHubNextConnectMs_ = millis() + 5000U;
+    const uint32_t curMs = millis();
+    const bool healthy =
+        (rnsHubConnectedAtMs_ != 0U && static_cast<int32_t>(curMs - rnsHubConnectedAtMs_) >= 15000);
+    rnsHubFailStreak_ = healthy ? 1U : static_cast<uint8_t>(rnsHubFailStreak_ + 1U);
+    bool didRotate = false;
+    const char* nextHost = core::reticulum::selectRnsHubHostAfterFailure(
+        rnsHubCfg_.host, rnsHubCfg_.port, rnsHubActiveHost_, rnsHubFailStreak_, didRotate);
+    if (didRotate) {
+      snprintf(rnsHubActiveHost_, sizeof(rnsHubActiveHost_), "%s", nextHost);
+      rnsHubFailStreak_ = 0U;
+      rnsHubBackoffMs_ = 5000U;
+      rnsHubNextConnectMs_ = curMs + 2000U;
+      snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "Failover · retrying");
+    } else {
+      rnsHubNextConnectMs_ = curMs + rnsHubBackoffMs_;
+      rnsHubBackoffMs_ = core::reticulum::nextRnsHubBackoffMs(rnsHubBackoffMs_, healthy);
+      snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "Write err · retrying");
+    }
     ++revision_;
     return false;
   }
@@ -2548,7 +2570,8 @@ bool CompanionBridge::sendRnsHubPacket(const uint8_t* raw, size_t len) {
   return true;
 }
 
-void CompanionBridge::tickRnsHub(uint32_t nowMs) {
+void CompanionBridge::tickRnsHub(uint32_t /*nowMs*/) {
+  const uint32_t curMs = millis();
   const bool netReady = (wifi_ != nullptr && wifi_->hasConsoleNetwork());
   if (!rnsHubCfg_.enabled || !netReady) {
     if (rnsHubConn_ || rnsHubClient_) {
@@ -2565,28 +2588,46 @@ void CompanionBridge::tickRnsHub(uint32_t nowMs) {
     return;
   }
 
+  if (rnsHubActiveHost_[0] == '\0') {
+    snprintf(rnsHubActiveHost_, sizeof(rnsHubActiveHost_), "%s", rnsHubCfg_.host);
+  }
+
   if (!rnsHubConn_) {
-    if (rnsHubNextConnectMs_ != 0U && static_cast<int32_t>(nowMs - rnsHubNextConnectMs_) < 0) {
+    if (rnsHubNextConnectMs_ != 0U && static_cast<int32_t>(curMs - rnsHubNextConnectMs_) < 0) {
       return;
     }
     rnsHubClient_.stop();
-    if (rnsHubClient_.connect(rnsHubCfg_.host, rnsHubCfg_.port, 1500)) {
+    if (rnsHubClient_.connect(rnsHubActiveHost_, rnsHubCfg_.port, 1500)) {
       rnsHubClient_.setNoDelay(true);
       rnsHubDecoder_.reset();
       rnsHubConn_ = true;
-      rnsHubBackoffMs_ = 5000U;
-      rnsHubAutoAnnounceAtMs_ = nowMs + 1500U;
-      snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "Connected");
+      rnsHubConnectedAtMs_ = curMs;
+      rnsHubAutoAnnounceAtMs_ = curMs + 1500U;
+      const bool onFailover = (std::strcmp(rnsHubActiveHost_, rnsHubCfg_.host) != 0);
+      snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "%s",
+               onFailover ? "Connected (failover)" : "Connected");
       ++revision_;
-      Serial.printf("[RNS TCP] Connected to %s:%u\n", rnsHubCfg_.host,
-                    static_cast<unsigned>(rnsHubCfg_.port));
+      Serial.printf("[RNS TCP] Connected to %s:%u%s\n", rnsHubActiveHost_,
+                    static_cast<unsigned>(rnsHubCfg_.port), onFailover ? " (failover)" : "");
     } else {
       rnsHubClient_.stop();
-      rnsHubNextConnectMs_ = nowMs + rnsHubBackoffMs_;
-      if (rnsHubBackoffMs_ < 30000U) {
-        rnsHubBackoffMs_ = (rnsHubBackoffMs_ * 2U > 30000U) ? 30000U : (rnsHubBackoffMs_ * 2U);
+      ++rnsHubFailStreak_;
+      bool didRotate = false;
+      const char* nextHost = core::reticulum::selectRnsHubHostAfterFailure(
+          rnsHubCfg_.host, rnsHubCfg_.port, rnsHubActiveHost_, rnsHubFailStreak_, didRotate);
+      if (didRotate) {
+        snprintf(rnsHubActiveHost_, sizeof(rnsHubActiveHost_), "%s", nextHost);
+        rnsHubFailStreak_ = 0U;
+        rnsHubBackoffMs_ = 5000U;
+        rnsHubNextConnectMs_ = curMs + 2000U;
+        snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "Failover · retrying");
+        Serial.printf("[RNS TCP] Hub unreachable — failing over to %s:%u\n", rnsHubActiveHost_,
+                      static_cast<unsigned>(rnsHubCfg_.port));
+      } else {
+        rnsHubNextConnectMs_ = curMs + rnsHubBackoffMs_;
+        rnsHubBackoffMs_ = core::reticulum::nextRnsHubBackoffMs(rnsHubBackoffMs_, false);
+        snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "Connect failed · retrying");
       }
-      snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "Connect failed · retrying");
       ++revision_;
     }
     return;
@@ -2597,15 +2638,46 @@ void CompanionBridge::tickRnsHub(uint32_t nowMs) {
     rnsHubConn_ = false;
     rnsHubDecoder_.reset();
     rnsHubAutoAnnounceAtMs_ = 0U;
-    rnsHubNextConnectMs_ = nowMs + 5000U;
-    snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "Disconnected · retrying");
+    const bool healthy =
+        (rnsHubConnectedAtMs_ != 0U && static_cast<int32_t>(curMs - rnsHubConnectedAtMs_) >= 15000);
+    if (healthy) {
+      rnsHubFailStreak_ = 0U;
+      rnsHubBackoffMs_ = 5000U;
+      rnsHubNextConnectMs_ = curMs + 5000U;
+      snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "Disconnected · retrying");
+    } else {
+      ++rnsHubFailStreak_;
+      bool didRotate = false;
+      const char* nextHost = core::reticulum::selectRnsHubHostAfterFailure(
+          rnsHubCfg_.host, rnsHubCfg_.port, rnsHubActiveHost_, rnsHubFailStreak_, didRotate);
+      if (didRotate) {
+        snprintf(rnsHubActiveHost_, sizeof(rnsHubActiveHost_), "%s", nextHost);
+        rnsHubFailStreak_ = 0U;
+        rnsHubBackoffMs_ = 5000U;
+        rnsHubNextConnectMs_ = curMs + 2000U;
+        snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "Failover · retrying");
+        Serial.printf("[RNS TCP] Rapid hub drop — failing over to %s:%u\n", rnsHubActiveHost_,
+                      static_cast<unsigned>(rnsHubCfg_.port));
+      } else {
+        rnsHubNextConnectMs_ = curMs + rnsHubBackoffMs_;
+        rnsHubBackoffMs_ = core::reticulum::nextRnsHubBackoffMs(rnsHubBackoffMs_, false);
+        snprintf(rnsHubStatus_, sizeof(rnsHubStatus_), "Disconnected · retrying");
+      }
+    }
     ++revision_;
     Serial.println("[RNS TCP] Hub disconnected");
     return;
   }
 
+  // Only reset backoff & fail streak once the TCP session has stayed healthy for >= 15s
+  if (rnsHubConnectedAtMs_ != 0U && (rnsHubFailStreak_ > 0U || rnsHubBackoffMs_ > 5000U) &&
+      static_cast<int32_t>(curMs - rnsHubConnectedAtMs_) >= 15000) {
+    rnsHubFailStreak_ = 0U;
+    rnsHubBackoffMs_ = 5000U;
+  }
+
   if (rnsHubAutoAnnounceAtMs_ != 0U &&
-      static_cast<int32_t>(nowMs - rnsHubAutoAnnounceAtMs_) >= 0) {
+      static_cast<int32_t>(curMs - rnsHubAutoAnnounceAtMs_) >= 0) {
     rnsHubAutoAnnounceAtMs_ = 0U;
     if (mesh_ != nullptr) {
       mesh_->sendReticulumAnnounceOverTcp();

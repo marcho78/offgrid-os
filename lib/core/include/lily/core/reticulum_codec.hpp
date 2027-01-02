@@ -1447,4 +1447,54 @@ inline bool shouldSwitchPeerRouteToTcp(bool currentlyViaTcp,
   return (nowSec - lastSeenSec) > loraStickinessSec;
 }
 
+// Built-in verified public Reticulum community hubs (used for automatic failover only when
+// the user selected one of these public presets; custom private hosts never rotate).
+inline constexpr const char* kPublicRnsHubs[] = {
+    "rns.beleth.net",
+    "intr.cx",
+    "rmap.world",
+};
+
+inline int findPublicRnsHubIndex(const char* host, uint16_t port) {
+  if (host == nullptr || port != 4242U) return -1;
+  constexpr size_t kCount = sizeof(kPublicRnsHubs) / sizeof(kPublicRnsHubs[0]);
+  for (size_t i = 0; i < kCount; ++i) {
+    if (std::strcmp(host, kPublicRnsHubs[i]) == 0) {
+      return static_cast<int>(i);
+    }
+  }
+  return -1;
+}
+
+// Polite exponential reconnect backoff (5s -> 10s -> 20s -> 40s -> 60s cap) so rapid hub drops
+// or rate-limits never hammer community servers every 5 seconds.
+inline uint32_t nextRnsHubBackoffMs(uint32_t currentBackoffMs, bool wasHealthySession) {
+  if (wasHealthySession) return 5000U;
+  const uint32_t base = (currentBackoffMs < 5000U) ? 5000U : currentBackoffMs;
+  const uint32_t doubled = base * 2U;
+  return (doubled > 60000U) ? 60000U : doubled;
+}
+
+// After 2 consecutive connect failures or rapid (<15s) drops on a built-in public preset, rotate
+// in RAM to the next healthy community hub without overwriting the user's saved NVS config.
+inline const char* selectRnsHubHostAfterFailure(const char* configuredHost,
+                                                uint16_t port,
+                                                const char* currentActiveHost,
+                                                uint8_t consecutiveFailures,
+                                                bool& outDidRotate) {
+  outDidRotate = false;
+  if (configuredHost == nullptr) return "";
+  const int cfgIdx = findPublicRnsHubIndex(configuredHost, port);
+  if (cfgIdx < 0 || consecutiveFailures < 2U) {
+    return (currentActiveHost != nullptr && currentActiveHost[0] != '\0') ? currentActiveHost
+                                                                          : configuredHost;
+  }
+  const int curIdx = findPublicRnsHubIndex(currentActiveHost, port);
+  constexpr size_t kCount = sizeof(kPublicRnsHubs) / sizeof(kPublicRnsHubs[0]);
+  const size_t nextIdx = (curIdx >= 0) ? ((static_cast<size_t>(curIdx) + 1U) % kCount)
+                                       : ((static_cast<size_t>(cfgIdx) + 1U) % kCount);
+  outDidRotate = true;
+  return kPublicRnsHubs[nextIdx];
+}
+
 }  // namespace lily::core::reticulum

@@ -103,6 +103,9 @@ class CompanionBridge {
   uint32_t rnsHubRxCount() const { return rnsHubRxPkts_; }
   uint32_t rnsHubTxCount() const { return rnsHubTxPkts_; }
   const char* rnsHubStatus() const { return rnsHubStatus_; }
+  const char* rnsHubActiveHost() const {
+    return (rnsHubActiveHost_[0] != '\0') ? rnsHubActiveHost_ : rnsHubCfg_.host;
+  }
   bool sendRnsHubPacket(const uint8_t* raw, size_t len);
 
   uint32_t rxCmdCount() const { return rxCmdCount_; }
@@ -231,11 +234,14 @@ class CompanionBridge {
 
   // Opt-in Reticulum TCP Hub Client (HDLC TCPClientInterface)
   RnsHubConfig rnsHubCfg_{};
+  char rnsHubActiveHost_[64] = "rmap.world";
   WiFiClient rnsHubClient_{};
   core::reticulum::HdlcStreamDecoder rnsHubDecoder_{};
   bool rnsHubConn_ = false;
+  uint32_t rnsHubConnectedAtMs_ = 0;
   uint32_t rnsHubNextConnectMs_ = 0;
   uint32_t rnsHubBackoffMs_ = 5000;
+  uint8_t rnsHubFailStreak_ = 0;
   uint32_t rnsHubAutoAnnounceAtMs_ = 0;
   uint32_t rnsHubRxPkts_ = 0;
   uint32_t rnsHubTxPkts_ = 0;

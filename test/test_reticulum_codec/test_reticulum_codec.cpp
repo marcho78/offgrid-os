@@ -429,6 +429,36 @@ static void test_peer_route_lora_to_tcp_transition_policy() {
   TEST_ASSERT_TRUE(shouldSwitchPeerRouteToTcp(false, 1000U, 3000U, false, 30U, loraRand, true, newerRand));
 }
 
+static void test_rns_hub_backoff_and_public_failover() {
+  // Polite exponential backoff: 5s -> 10s -> 20s -> 40s -> 60s cap; healthy session resets to 5s
+  TEST_ASSERT_EQUAL_UINT32(10000U, nextRnsHubBackoffMs(5000U, false));
+  TEST_ASSERT_EQUAL_UINT32(20000U, nextRnsHubBackoffMs(10000U, false));
+  TEST_ASSERT_EQUAL_UINT32(40000U, nextRnsHubBackoffMs(20000U, false));
+  TEST_ASSERT_EQUAL_UINT32(60000U, nextRnsHubBackoffMs(40000U, false));
+  TEST_ASSERT_EQUAL_UINT32(60000U, nextRnsHubBackoffMs(60000U, false));
+  TEST_ASSERT_EQUAL_UINT32(5000U, nextRnsHubBackoffMs(60000U, true));
+
+  // Public preset rotates after 2 consecutive rapid drops/failures: rmap.world -> rns.beleth.net -> intr.cx
+  bool rotated = false;
+  TEST_ASSERT_EQUAL_STRING(
+      "rmap.world", selectRnsHubHostAfterFailure("rmap.world", 4242U, "rmap.world", 1U, rotated));
+  TEST_ASSERT_FALSE(rotated);
+  TEST_ASSERT_EQUAL_STRING(
+      "rns.beleth.net", selectRnsHubHostAfterFailure("rmap.world", 4242U, "rmap.world", 2U, rotated));
+  TEST_ASSERT_TRUE(rotated);
+  TEST_ASSERT_EQUAL_STRING(
+      "intr.cx", selectRnsHubHostAfterFailure("rmap.world", 4242U, "rns.beleth.net", 2U, rotated));
+  TEST_ASSERT_TRUE(rotated);
+
+  // Custom private host or non-4242 port NEVER auto-rotates
+  TEST_ASSERT_EQUAL_STRING(
+      "192.168.1.50", selectRnsHubHostAfterFailure("192.168.1.50", 4242U, "192.168.1.50", 5U, rotated));
+  TEST_ASSERT_FALSE(rotated);
+  TEST_ASSERT_EQUAL_STRING(
+      "rmap.world", selectRnsHubHostAfterFailure("rmap.world", 5555U, "rmap.world", 5U, rotated));
+  TEST_ASSERT_FALSE(rotated);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_identity_matches_official_rns_1_6_2);
@@ -439,5 +469,6 @@ int main() {
   RUN_TEST(test_hdlc_framing_and_transport_header2_relay);
   RUN_TEST(test_gateway_path_request_stamp_and_link_mtu_clamp);
   RUN_TEST(test_peer_route_lora_to_tcp_transition_policy);
+  RUN_TEST(test_rns_hub_backoff_and_public_failover);
   return UNITY_END();
 }
