@@ -1447,6 +1447,40 @@ inline bool shouldSwitchPeerRouteToTcp(bool currentlyViaTcp,
   return (nowSec - lastSeenSec) > loraStickinessSec;
 }
 
+enum class GatewayLoRaForwardAction : uint8_t {
+  Drop = 0,
+  ForwardLoRa = 1,
+  ForwardTcp = 2,
+};
+
+// Decides how to forward a HEADER_2 DATA/LINKREQ packet received over LoRa that is
+// explicitly addressed to this node's transportId.
+// - If LoRa relay is enabled and dstPeer is a fresh local LoRa peer (or Gateway is off),
+//   forward over LoRa.
+// - Otherwise, if Gateway is enabled, forward up to the TCP Hub — including when a peer
+//   has a stale historical LoRa record (e.g. a mobile client that moved from RNode LoRa
+//   to an internet TCP hub) or when LoRa relay is disabled.
+inline GatewayLoRaForwardAction decideGatewayForwardFromLoRa(bool canLoRaRelay,
+                                                             bool canGateway,
+                                                             bool hasDstPeer,
+                                                             bool dstViaTcp,
+                                                             uint32_t dstLastSeenSec,
+                                                             uint32_t nowSec,
+                                                             uint32_t loraRouteFreshSec = 1800U) {
+  if (hasDstPeer && !dstViaTcp && canLoRaRelay) {
+    if (!canGateway) return GatewayLoRaForwardAction::ForwardLoRa;
+    const bool isFresh =
+        (dstLastSeenSec > 0U && nowSec >= dstLastSeenSec &&
+         (nowSec - dstLastSeenSec) <= loraRouteFreshSec);
+    if (isFresh) return GatewayLoRaForwardAction::ForwardLoRa;
+    return GatewayLoRaForwardAction::ForwardTcp;
+  }
+  if (canGateway) {
+    return GatewayLoRaForwardAction::ForwardTcp;
+  }
+  return GatewayLoRaForwardAction::Drop;
+}
+
 // Built-in verified public Reticulum community hubs (used for automatic failover only when
 // the user selected one of these public presets; custom private hosts never rotate).
 inline constexpr const char* kPublicRnsHubs[] = {

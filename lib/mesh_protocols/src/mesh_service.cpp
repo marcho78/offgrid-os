@@ -4310,6 +4310,8 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
     if (std::memcmp(ann.destHash, rnsId_.lxmfDestHash, rn::kTruncHashLen) == 0) return;
 
     if (ann.isLxmfDelivery) {
+      const ReticulumPeerInfo* prevRp = findRnsPeerByDestHash(ann.destHash);
+      const bool wasLora = (prevRp != nullptr && !prevRp->viaTcp);
       const uint8_t* nextHop = pv.hasTransportId ? pv.transportId : nullptr;
       uint32_t evictedNodeId = 0U;
       ReticulumPeerInfo* rp =
@@ -4317,6 +4319,9 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
                         ann.hasRatchet ? ann.ratchetPub : nullptr, fromTcp, nextHop,
                         isRequestedGwPathResp, &evictedNodeId, ann.randomHash);
       if (rp != nullptr) {
+        if (wasLora && rp->viaTcp) {
+          dirtyPeers_ = true;  // Flush stale LoRa route out of /rns_peers.bin
+        }
         const uint32_t nodeId = rn::destHashToNodeId(ann.destHash);
         core::MeshPeer* peer = upsertRnsDisplayPeer(nodeId, fromTcp, evictedNodeId);
         if (peer != nullptr) {
@@ -4415,12 +4420,18 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
     const uint8_t* nextHop = nullptr;
 
     if (!fromTcp) {
-      if (dstPeer != nullptr && !dstPeer->viaTcp && canLoRaRelay) {
+      const auto action = rn::decideGatewayForwardFromLoRa(
+          canLoRaRelay, canGateway, dstPeer != nullptr,
+          dstPeer != nullptr ? dstPeer->viaTcp : false,
+          dstPeer != nullptr ? dstPeer->lastSeenSec : 0U, currentEpochSec());
+      if (action == rn::GatewayLoRaForwardAction::ForwardLoRa) {
         routeToLora = true;
-        nextHop = dstPeer->hasTransportNextHop ? dstPeer->transportNextHop : nullptr;
-      } else if (canGateway && (dstPeer == nullptr || dstPeer->viaTcp)) {
-        // Targeted LoRa -> TCP outbound (uses peer's TCP next-hop or TCP Hub's learned transportId)
-        if (dstPeer != nullptr && dstPeer->hasTransportNextHop) {
+        nextHop = (dstPeer != nullptr && dstPeer->hasTransportNextHop) ? dstPeer->transportNextHop
+                                                                       : nullptr;
+      } else if (action == rn::GatewayLoRaForwardAction::ForwardTcp) {
+        // Targeted LoRa -> TCP outbound: use peer's TCP next-hop only when peer is a TCP route;
+        // never copy a stale LoRa next-hop onto a TCP-bound frame.
+        if (dstPeer != nullptr && dstPeer->viaTcp && dstPeer->hasTransportNextHop) {
           nextHop = dstPeer->transportNextHop;
         } else if (hasRnsTcpHubTransportId_) {
           nextHop = rnsTcpHubTransportId_;

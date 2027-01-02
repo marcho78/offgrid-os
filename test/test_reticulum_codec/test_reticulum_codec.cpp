@@ -459,6 +459,40 @@ static void test_rns_hub_backoff_and_public_failover() {
   TEST_ASSERT_FALSE(rotated);
 }
 
+static void test_gateway_lora_to_tcp_forwarding_with_stale_lora_peer() {
+  // Gateway ON, LoRa relay OFF: even if peer has a stale historical viaTcp=false record
+  // (e.g. mobile client previously heard over RNode LoRa, now on internet TCP hub),
+  // explicitly addressed HEADER_2 packets from LoRa MUST forward up to TCP instead of dropping!
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayLoRaForwardAction::ForwardTcp),
+      static_cast<uint8_t>(decideGatewayForwardFromLoRa(false, true, true, false, 1000U, 20000U)));
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayLoRaForwardAction::ForwardTcp),
+      static_cast<uint8_t>(decideGatewayForwardFromLoRa(false, true, false, false, 0U, 20000U)));
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayLoRaForwardAction::ForwardTcp),
+      static_cast<uint8_t>(decideGatewayForwardFromLoRa(false, true, true, true, 19900U, 20000U)));
+
+  // Both LoRa relay AND Gateway ON: fresh LoRa peer stays on LoRa, stale LoRa peer falls back to TCP
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayLoRaForwardAction::ForwardLoRa),
+      static_cast<uint8_t>(decideGatewayForwardFromLoRa(true, true, true, false, 19500U, 20000U, 1800U)));
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayLoRaForwardAction::ForwardTcp),
+      static_cast<uint8_t>(decideGatewayForwardFromLoRa(true, true, true, false, 1000U, 20000U, 1800U)));
+
+  // Pure LoRa relay (Gateway OFF): known LoRa peer relays over LoRa, TCP/unknown drops
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayLoRaForwardAction::ForwardLoRa),
+      static_cast<uint8_t>(decideGatewayForwardFromLoRa(true, false, true, false, 1000U, 20000U)));
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayLoRaForwardAction::Drop),
+      static_cast<uint8_t>(decideGatewayForwardFromLoRa(true, false, false, false, 0U, 20000U)));
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(GatewayLoRaForwardAction::Drop),
+      static_cast<uint8_t>(decideGatewayForwardFromLoRa(false, false, true, false, 19500U, 20000U)));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_identity_matches_official_rns_1_6_2);
@@ -470,5 +504,6 @@ int main() {
   RUN_TEST(test_gateway_path_request_stamp_and_link_mtu_clamp);
   RUN_TEST(test_peer_route_lora_to_tcp_transition_policy);
   RUN_TEST(test_rns_hub_backoff_and_public_failover);
+  RUN_TEST(test_gateway_lora_to_tcp_forwarding_with_stale_lora_peer);
   return UNITY_END();
 }
