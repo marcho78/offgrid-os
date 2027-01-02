@@ -403,6 +403,20 @@ static void test_gateway_path_request_stamp_and_link_mtu_clamp() {
   TEST_ASSERT_EQUAL_UINT8_ARRAY(prRaw + 2, bumped + 2, prLen - 2U);
 }
 
+static void test_peer_route_lora_to_tcp_transition_policy() {
+  // Already on TCP -> stays TCP
+  TEST_ASSERT_TRUE(shouldSwitchPeerRouteToTcp(true, 1000U, 1005U, false));
+  // Recent direct LoRa (<= 30s) -> stay sticky on LoRa against unsolicited TCP echoes
+  TEST_ASSERT_FALSE(shouldSwitchPeerRouteToTcp(false, 1000U, 1010U, false));
+  TEST_ASSERT_FALSE(shouldSwitchPeerRouteToTcp(false, 1000U, 1030U, false));
+  // Explicit gateway PATH_RESPONSE overrides stickiness immediately
+  TEST_ASSERT_TRUE(shouldSwitchPeerRouteToTcp(false, 1000U, 1005U, true));
+  // Stale LoRa (> 30s) -> peer moved to TCP Hub, switch cleanly to TCP
+  TEST_ASSERT_TRUE(shouldSwitchPeerRouteToTcp(false, 1000U, 1031U, false));
+  // Clock jump backward (e.g. NTP sync) -> allow update safely
+  TEST_ASSERT_TRUE(shouldSwitchPeerRouteToTcp(false, 2000U, 1000U, false));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_identity_matches_official_rns_1_6_2);
@@ -412,5 +426,6 @@ int main() {
   RUN_TEST(test_roundtrip_announce_lxmf_and_proof);
   RUN_TEST(test_hdlc_framing_and_transport_header2_relay);
   RUN_TEST(test_gateway_path_request_stamp_and_link_mtu_clamp);
+  RUN_TEST(test_peer_route_lora_to_tcp_transition_policy);
   return UNITY_END();
 }

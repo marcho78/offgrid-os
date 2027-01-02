@@ -446,8 +446,12 @@ class MeshService {
                                    const uint8_t edPub[32],
                                    const uint8_t* ratchetPub,
                                    bool viaTcp,
-                                   const uint8_t* transportNextHop);
-  core::MeshPeer* upsertRnsDisplayPeer(uint32_t nodeId, bool fromTcp);
+                                   const uint8_t* transportNextHop,
+                                   bool forceViaTcp = false,
+                                   uint32_t* outEvictedNodeId = nullptr);
+  core::MeshPeer* upsertRnsDisplayPeer(uint32_t nodeId,
+                                       bool fromTcp,
+                                       uint32_t evictedNodeId = 0U);
   bool enqueueRnsTx(const uint8_t* rnsRaw, size_t len, uint32_t msgSeqId = 0);
   void pumpRnsTx();
   void handleReticulumRx(const radio::RadioPacket& pkt);

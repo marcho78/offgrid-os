@@ -1403,4 +1403,19 @@ class HdlcStreamDecoder {
   bool escaped_ = false;
 };
 
+// Decides whether an incoming TCP Hub announce may transition an existing Reticulum peer's
+// route to viaTcp=true. Keeps a recent direct LoRa route sticky (default 30s) so a gateway's
+// own LoRa->TCP uplift doesn't immediately clobber a live local LoRa peer, while allowing
+// peers that actually moved onto TCP (or arrived via an explicit gateway PATH_RESPONSE) to
+// switch cleanly.
+inline bool shouldSwitchPeerRouteToTcp(bool currentlyViaTcp,
+                                       uint32_t lastSeenSec,
+                                       uint32_t nowSec,
+                                       bool forceViaTcp,
+                                       uint32_t loraStickinessSec = 30U) {
+  if (currentlyViaTcp || forceViaTcp) return true;
+  if (nowSec < lastSeenSec) return true;
+  return (nowSec - lastSeenSec) > loraStickinessSec;
+}
+
 }  // namespace lily::core::reticulum

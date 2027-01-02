@@ -3496,7 +3496,8 @@ void MeshService::clearTransientReticulumTcpPeers() {
   for (size_t i = 0; i < peerCount_; ++i) {
     const auto& p = peers_[i];
     const bool drop = (p.protocol == core::MeshProtocol::Reticulum && !p.pinned && p.unread == 0U &&
-                       p.lastPreview[0] == '\0' && isReticulumPeerViaTcp(p.nodeId));
+                       p.lastPreview[0] == '\0' &&
+                       (isReticulumPeerViaTcp(p.nodeId) || findRnsPeerByNodeId(p.nodeId) == nullptr));
     if (drop) {
       removed = true;
       continue;
@@ -3606,14 +3607,21 @@ MeshService::ReticulumPeerInfo* MeshService::upsertRnsPeer(
     const uint8_t edPub[32],
     const uint8_t* ratchetPub,
     bool viaTcp,
-    const uint8_t* transportNextHop) {
+    const uint8_t* transportNextHop,
+    bool forceViaTcp,
+    uint32_t* outEvictedNodeId) {
+  if (outEvictedNodeId != nullptr) *outEvictedNodeId = 0U;
+  const uint32_t nowSec = currentEpochSec();
+
   // 1. Update existing entry if already known
   for (size_t i = 0; i < kMaxRnsPeers; ++i) {
     if (rnsPeers_[i].active &&
         std::memcmp(rnsPeers_[i].destHash, destHash, core::reticulum::kTruncHashLen) == 0) {
       auto& rp = rnsPeers_[i];
-      // Prefer direct LoRa over TCP if peer was already heard on LoRa recently
-      if (!viaTcp || rp.viaTcp) {
+      const bool allowRouteUpdate =
+          !viaTcp || core::reticulum::shouldSwitchPeerRouteToTcp(rp.viaTcp, rp.lastSeenSec, nowSec,
+                                                                 forceViaTcp);
+      if (allowRouteUpdate) {
         rp.viaTcp = viaTcp;
         if (transportNextHop != nullptr) {
           rp.hasTransportNextHop = true;
@@ -3621,6 +3629,7 @@ MeshService::ReticulumPeerInfo* MeshService::upsertRnsPeer(
         } else if (!viaTcp) {
           rp.hasTransportNextHop = false;
         }
+        rp.lastSeenSec = nowSec;
       }
       std::memcpy(rp.identityHash, idHash, core::reticulum::kTruncHashLen);
       std::memcpy(rp.x25519Pub, xPub, 32);
@@ -3629,7 +3638,6 @@ MeshService::ReticulumPeerInfo* MeshService::upsertRnsPeer(
         rp.hasRatchet = true;
         std::memcpy(rp.ratchetPub, ratchetPub, core::reticulum::kRatchetLen);
       }
-      rp.lastSeenSec = currentEpochSec();
       return &rp;
     }
   }
@@ -3684,6 +3692,9 @@ MeshService::ReticulumPeerInfo* MeshService::upsertRnsPeer(
   if (pick >= kMaxRnsPeers) return nullptr;
 
   auto& rp = rnsPeers_[pick];
+  if (rp.active && outEvictedNodeId != nullptr) {
+    *outEvictedNodeId = rp.nodeId;
+  }
   rp = ReticulumPeerInfo{};
   rp.active = true;
   rp.viaTcp = viaTcp;
@@ -3700,36 +3711,85 @@ MeshService::ReticulumPeerInfo* MeshService::upsertRnsPeer(
     rp.hasRatchet = true;
     std::memcpy(rp.ratchetPub, ratchetPub, core::reticulum::kRatchetLen);
   }
-  rp.lastSeenSec = currentEpochSec();
+  rp.lastSeenSec = nowSec;
   return &rp;
 }
 
-core::MeshPeer* MeshService::upsertRnsDisplayPeer(uint32_t nodeId, bool fromTcp) {
+core::MeshPeer* MeshService::upsertRnsDisplayPeer(uint32_t nodeId,
+                                                  bool fromTcp,
+                                                  uint32_t evictedNodeId) {
+  auto isTransientDisplay = [](const core::MeshPeer& p) -> bool {
+    return (p.protocol == core::MeshProtocol::Reticulum && !p.pinned && p.unread == 0U &&
+            p.lastPreview[0] == '\0');
+  };
+
+  // If nodeId already exists in peers_[], clean up any evicted transient peer slot first so
+  // peers_[] never accumulates orphaned Reticulum records lacking an rnsPeers_[] entry.
+  size_t existingIdx = kMaxPeers;
   for (size_t i = 0; i < peerCount_; ++i) {
     if (peers_[i].protocol == core::MeshProtocol::Reticulum && peers_[i].nodeId == nodeId) {
-      return &peers_[i];
+      existingIdx = i;
+      break;
     }
   }
+  if (existingIdx < peerCount_) {
+    if (evictedNodeId != 0U && evictedNodeId != nodeId) {
+      for (size_t i = 0; i < peerCount_; ++i) {
+        if (peers_[i].nodeId == evictedNodeId && isTransientDisplay(peers_[i])) {
+          for (size_t j = i + 1U; j < peerCount_; ++j) {
+            peers_[j - 1U] = peers_[j];
+          }
+          --peerCount_;
+          if (existingIdx > i) --existingIdx;
+          break;
+        }
+      }
+    }
+    return &peers_[existingIdx];
+  }
+
+  // Recycle the exact evicted rnsPeers_[] display slot in-place (keeps peers_[] strictly 1:1
+  // with rnsPeers_[] and never displaces Meshtastic/MeshCore peers on TCP cache rollover).
+  if (evictedNodeId != 0U && evictedNodeId != nodeId) {
+    for (size_t i = 0; i < peerCount_; ++i) {
+      if (peers_[i].nodeId == evictedNodeId && isTransientDisplay(peers_[i])) {
+        peers_[i] = core::MeshPeer{};
+        peers_[i].protocol = core::MeshProtocol::Reticulum;
+        peers_[i].nodeId = nodeId;
+        return &peers_[i];
+      }
+    }
+  }
+
   if (!fromTcp) {
     return upsertPeer(core::MeshProtocol::Reticulum, nodeId, false);
   }
 
-  // Cap transient TCP Reticulum peers inside peers_[] to kMaxRnsTcpPeers.
-  // Once the cap is reached, recycle ONLY among existing transient TCP Reticulum slots.
-  // Below the cap on a full table, reclaim at most 1 lowest-tier unpinned/unchatted slot
-  // without marking dirtyPeers_ (avoiding flash wear).
+  // Cap transient TCP Reticulum peers inside peers_[] to kMaxRnsTcpPeers and self-heal any
+  // orphaned transient Reticulum entry (lacking an rnsPeers_[] key record) before allocating.
   size_t tcpCount = 0;
   size_t oldestTcpIdx = kMaxPeers;
   uint32_t oldestTcpTs = 0xFFFFFFFFU;
+  size_t orphanIdx = kMaxPeers;
   for (size_t i = 0; i < peerCount_; ++i) {
-    if (peers_[i].protocol != core::MeshProtocol::Reticulum) continue;
-    if (peers_[i].pinned || peers_[i].unread > 0U || peers_[i].lastPreview[0] != '\0') continue;
-    if (!isReticulumPeerViaTcp(peers_[i].nodeId)) continue;
+    if (!isTransientDisplay(peers_[i])) continue;
+    const ReticulumPeerInfo* rp = findRnsPeerByNodeId(peers_[i].nodeId);
+    if (rp == nullptr) {
+      if (orphanIdx == kMaxPeers) orphanIdx = i;
+      continue;
+    }
+    if (!rp->viaTcp) continue;
     ++tcpCount;
     if (peers_[i].lastHeardSec < oldestTcpTs) {
       oldestTcpTs = peers_[i].lastHeardSec;
       oldestTcpIdx = i;
     }
+  }
+  if (orphanIdx < peerCount_) {
+    peers_[orphanIdx] = core::MeshPeer{};
+    peers_[orphanIdx].protocol = core::MeshProtocol::Reticulum;
+    peers_[orphanIdx].nodeId = nodeId;
+    return &peers_[orphanIdx];
   }
   if (tcpCount >= kMaxRnsTcpPeers) {
     if (oldestTcpIdx < peerCount_) {
@@ -4202,12 +4262,13 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
 
     if (ann.isLxmfDelivery) {
       const uint8_t* nextHop = pv.hasTransportId ? pv.transportId : nullptr;
+      uint32_t evictedNodeId = 0U;
       ReticulumPeerInfo* rp = upsertRnsPeer(ann.destHash, ann.identityHash, ann.x25519Pub,
                                             ann.ed25519Pub, ann.hasRatchet ? ann.ratchetPub : nullptr,
-                                            fromTcp, nextHop);
+                                            fromTcp, nextHop, isRequestedGwPathResp, &evictedNodeId);
       if (rp != nullptr) {
         const uint32_t nodeId = rn::destHashToNodeId(ann.destHash);
-        core::MeshPeer* peer = upsertRnsDisplayPeer(nodeId, fromTcp);
+        core::MeshPeer* peer = upsertRnsDisplayPeer(nodeId, fromTcp, evictedNodeId);
         if (peer != nullptr) {
           std::memcpy(peer->pubKey, ann.ed25519Pub, 32);
           peer->hasPubKey = true;
@@ -4220,10 +4281,12 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
                      static_cast<unsigned long>(nodeId));
           }
           formatShortFromName(peer->longName, nodeId, peer->shortName);
-          peer->lastRssiDbm = fromTcp ? 0.0f : rssiDbm;
-          peer->lastSnrDb = fromTcp ? 0.0f : snrDb;
-          peer->lastHops = ann.hops;
-          peer->lastHeardSec = currentEpochSec();
+          if (!fromTcp || rp->viaTcp) {
+            peer->lastRssiDbm = rp->viaTcp ? 0.0f : rssiDbm;
+            peer->lastSnrDb = rp->viaTcp ? 0.0f : snrDb;
+            peer->lastHops = ann.hops;
+            peer->lastHeardSec = currentEpochSec();
+          }
           if (!fromTcp) {
             dirtyPeers_ = true;
           }
