@@ -1642,6 +1642,64 @@ inline GatewayTcpPrAction decideGatewayTcpPathRequest(bool isKnownLocalLoraPeer,
   return GatewayTcpPrAction::Ignore;
 }
 
+// Decides whether the LoRa->TCP Gateway should send a TCP-only stamped PATH_REQUEST and
+// briefly hold an outbound DATA/LINKREQ packet (~3.5s) before forwarding it over TCP.
+// Grounded in official Reticulum 1.6.2 RNS/Transport.py:
+// - Line 2339 adds every inbound DATA packet_hash to packet_hashlist BEFORE checking
+//   path_table (line 2399), so forwarding before the hub has a fresh route both drops the
+//   packet AND poisons packet_hashlist against any later replay.
+// - Probing first triggers Transport.py:4018-4022 on a reopened peer (e.g. Columba) to
+//   automatically emit a fresh announce, rebuilding hub routes BEFORE the held packet is
+//   transmitted (0 LoRa airtime).
+inline bool shouldProbeTcpPathBeforeGatewayForward(bool hasDstPeer,
+                                                   bool dstViaTcp,
+                                                   uint32_t dstLastSeenSec,
+                                                   uint32_t nowSec,
+                                                   uint32_t nowMs,
+                                                   uint32_t lastProbeMs,
+                                                   bool sameProbeTarget,
+                                                   uint32_t tcpRouteFreshSec = 120U,
+                                                   uint32_t probeCooldownMs = 15000U) {
+  const bool hasFreshTcpRoute =
+      hasDstPeer && dstViaTcp && dstLastSeenSec > 0U && nowSec >= dstLastSeenSec &&
+      (nowSec - dstLastSeenSec) <= tcpRouteFreshSec;
+  if (hasFreshTcpRoute) return false;
+  if (sameProbeTarget && lastProbeMs != 0U &&
+      static_cast<int32_t>(nowMs - lastProbeMs) >= 0 &&
+      static_cast<uint32_t>(nowMs - lastProbeMs) < probeCooldownMs) {
+    return false;
+  }
+  return true;
+}
+
+// Patches an already-built forwarded packet's next-hop transportId in-place (or upgrades
+// HEADER_1 to HEADER_2 preserving hops and packetHash) once a TCP PATH_RESPONSE arrives.
+inline bool updateForwardedPacketNextHop(uint8_t* pkt,
+                                         size_t& len,
+                                         size_t cap,
+                                         const uint8_t nextHop[kTruncHashLen]) {
+  if (pkt == nullptr || nextHop == nullptr || len < kHeader1Len + 1U) return false;
+  const uint8_t hdrType = static_cast<uint8_t>((pkt[0] >> 6) & 0x03U);
+  if (hdrType == kHeader2) {
+    if (len < kHeader2Len + 1U) return false;
+    std::memcpy(pkt + 2, nextHop, kTruncHashLen);
+    return true;
+  }
+  if (hdrType == kHeader1) {
+    const size_t newLen = len + kTruncHashLen;
+    if (newLen > cap || newLen > kMtu) return false;
+    const uint8_t lowNib = static_cast<uint8_t>(pkt[0] & 0x0FU);
+    const uint8_t ctxBit = static_cast<uint8_t>((pkt[0] >> 5) & 0x01U);
+    std::memmove(pkt + 2 + kTruncHashLen, pkt + 2, len - 2U);
+    pkt[0] =
+        static_cast<uint8_t>((kHeader2 << 6) | (ctxBit << 5) | (kTransportRelay << 4) | lowNib);
+    std::memcpy(pkt + 2, nextHop, kTruncHashLen);
+    len = newLen;
+    return true;
+  }
+  return false;
+}
+
 // Build a 20-byte Reticulum Link KEEPALIVE echo (0xFE) in response to an initiator's 0xFF ping.
 // Source: https://github.com/markqvist/Reticulum/blob/master/RNS/Link.py#L1252-L1257
 inline size_t buildLinkKeepaliveEcho(const uint8_t linkId[kTruncHashLen],

@@ -432,6 +432,18 @@ class MeshService {
     uint8_t packetHash[core::reticulum::kFullHashLen]{};
   };
 
+  struct PendingGwTcpFwd {
+    bool active = false;
+    bool isLinkReq = false;
+    uint8_t hops = 0;
+    uint16_t len = 0;
+    uint32_t queuedMs = 0;
+    uint8_t destHash[core::reticulum::kTruncHashLen]{};
+    uint8_t packetHash[core::reticulum::kFullHashLen]{};
+    uint8_t linkId[core::reticulum::kTruncHashLen]{};
+    uint8_t raw[core::reticulum::kMtu]{};
+  };
+
   static constexpr size_t kPendingMtTxCap = 4;
   static constexpr size_t kPendingRnsProofCap = 4;
   static constexpr size_t kRnsReverseCap = 8;
@@ -439,6 +451,7 @@ class MeshService {
   static constexpr size_t kRnsGwPathReqCap = 6;
   static constexpr size_t kRnsGwMaxLoraTxPerMin = 12;
   static constexpr uint32_t kRnsGwPathReqTtlMs = 15000U;
+  static constexpr uint32_t kRnsGwTcpProbeHoldMs = 3500U;
   void trackMeshtasticTx(uint32_t packetId,
                          uint32_t msgSeqId,
                          bool wantAck,
@@ -505,6 +518,8 @@ class MeshService {
   bool canGatewaySendToLoRa(size_t pktLen, uint32_t& outAirMs);
   bool sendGatewayToLoRa(const uint8_t* buf, size_t len);
   bool sendGatewayToTcp(const uint8_t* buf, size_t len);
+  bool sendReticulumPathRequestOverTcp(const uint8_t targetDestHash[core::reticulum::kTruncHashLen]);
+  bool flushPendingGwTcpForward(const uint8_t* freshNextHopOrNull);
   void trackRnsProof(uint32_t msgSeqId, uint32_t peerNodeId, const uint8_t packetHash[32]);
   void ensureDefaultChannels();
   void loadChannelsFromFs();
@@ -640,6 +655,9 @@ class MeshService {
   ReticulumCachedAnnounce rnsLocalAnnCache_[kMaxRnsLocalAnnCache]{};
   uint8_t lastAutoPrHash_[core::reticulum::kTruncHashLen]{};
   uint32_t lastAutoPrMs_ = 0;
+  PendingGwTcpFwd pendingGwTcpFwd_{};
+  uint8_t lastGwTcpProbeHash_[core::reticulum::kTruncHashLen]{};
+  uint32_t lastGwTcpProbeMs_ = 0;
   ReticulumLinkSlot rnsLinks_[kMaxRnsLinks]{};
   ReticulumReverseEntry rnsReverse_[kRnsReverseCap]{};
   ReticulumLinkRelayEntry rnsLinkRelays_[kRnsLinkRelayCap]{};

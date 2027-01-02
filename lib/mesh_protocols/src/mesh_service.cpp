@@ -3272,6 +3272,11 @@ void MeshService::tick(uint32_t nowMs) {
       rnsReverse_[i].active = false;
     }
   }
+  if (pendingGwTcpFwd_.active &&
+      static_cast<int32_t>(rnsNowMs - pendingGwTcpFwd_.queuedMs) >=
+          static_cast<int32_t>(kRnsGwTcpProbeHoldMs)) {
+    flushPendingGwTcpForward(nullptr);
+  }
 
   // Debounce message & peer persistence to LittleFS (at most once every 5 s)
   if ((dirtyMessages_ || dirtyPeers_) && (nowMs - lastMsgSaveMs_) >= 5000U) {
@@ -4352,6 +4357,53 @@ bool MeshService::sendGatewayToTcp(const uint8_t* buf, size_t len) {
   return true;
 }
 
+bool MeshService::sendReticulumPathRequestOverTcp(
+    const uint8_t targetDestHash[core::reticulum::kTruncHashLen]) {
+  if (!initialized_ || targetDestHash == nullptr || rnsTcpTxCb_ == nullptr) return false;
+  namespace rn = core::reticulum;
+  uint8_t tag[rn::kTruncHashLen]{};
+  esp_fill_random(tag, sizeof(tag));
+  uint8_t stamp[rn::kDestStampLen]{};
+  const bool hasStamp = rn::minePrStamp15_8(targetDestHash, tag, stamp, 180000U);
+  const size_t n = rn::buildPathRequest(targetDestHash, rnsId_.identityHash, tag,
+                                        hasStamp ? stamp : nullptr, rnsScratch_,
+                                        sizeof(rnsScratch_));
+  if (n == 0U || !rnsTcpTxCb_(rnsScratch_, n, rnsTcpTxCtx_)) return false;
+  ++rnsGwStats_.pathRequests;
+  ++revision_;
+  char hex[33]{};
+  core::crypto::hexEncode(targetDestHash, rn::kTruncHashLen, hex, sizeof(hex));
+  Serial.printf("[RNS GW TCP PR] Auto-probed TCP path for <%s> (stamped=%d, %u B, 0 LoRa TX)\n",
+                hex, hasStamp ? 1 : 0, static_cast<unsigned>(n));
+  return true;
+}
+
+bool MeshService::flushPendingGwTcpForward(const uint8_t* freshNextHopOrNull) {
+  if (!pendingGwTcpFwd_.active) return false;
+  namespace rn = core::reticulum;
+  size_t len = pendingGwTcpFwd_.len;
+  const uint8_t* hop = freshNextHopOrNull;
+  if (hop == nullptr && hasRnsTcpHubTransportId_) hop = rnsTcpHubTransportId_;
+  if (hop != nullptr) {
+    rn::updateForwardedPacketNextHop(pendingGwTcpFwd_.raw, len, sizeof(pendingGwTcpFwd_.raw), hop);
+  }
+  const bool sent = sendGatewayToTcp(pendingGwTcpFwd_.raw, len);
+  if (sent) {
+    if (pendingGwTcpFwd_.isLinkReq) {
+      recordRnsLinkRelay(pendingGwTcpFwd_.linkId, false, true);
+    } else {
+      recordRnsReverse(pendingGwTcpFwd_.packetHash, false);
+    }
+    Serial.printf("[RNS GW] Flushed held %s LoRa->TCP (hops %u->%u, %s)\n",
+                  pendingGwTcpFwd_.isLinkReq ? "LINKREQ" : "DATA",
+                  static_cast<unsigned>(pendingGwTcpFwd_.hops),
+                  static_cast<unsigned>(pendingGwTcpFwd_.hops + 1U),
+                  freshNextHopOrNull != nullptr ? "path healed" : "timeout fallback");
+  }
+  pendingGwTcpFwd_.active = false;
+  return sent;
+}
+
 bool MeshService::enqueueRnsTx(const uint8_t* rnsRaw, size_t len, uint32_t msgSeqId) {
   if (rnsRaw == nullptr || len == 0U || len > core::reticulum::kMtu) return false;
   if (rnsTxCount_ >= kRnsTxQueueCap) return false;
@@ -4513,9 +4565,12 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
   const bool isRequestedGwPathResp =
       fromTcp && rnsGateway_ && pv.packetType == rn::kPktAnnounce &&
       hasActiveGwPathRequest(pv.destHash);
+  const bool isPendingGwTcpFwdResp =
+      fromTcp && rnsGateway_ && pv.packetType == rn::kPktAnnounce && pendingGwTcpFwd_.active &&
+      std::memcmp(pendingGwTcpFwd_.destHash, pv.destHash, rn::kTruncHashLen) == 0;
   const uint32_t dedupA = rn::destHashToNodeId(pv.packetHash);
   const uint32_t dedupB = rn::destHashToNodeId(pv.packetHash + 4);
-  if (!isRequestedGwPathResp && isDuplicate(dedupA, dedupB)) return;
+  if (!isRequestedGwPathResp && !isPendingGwTcpFwdResp && isDuplicate(dedupA, dedupB)) return;
 
   auto sendReplyRaw = [&](const uint8_t* buf, size_t n) {
     if (n == 0U) return;
@@ -4559,7 +4614,8 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
       ReticulumPeerInfo* rp =
           upsertRnsPeer(ann.destHash, ann.identityHash, ann.x25519Pub, ann.ed25519Pub,
                         ann.hasRatchet ? ann.ratchetPub : nullptr, fromTcp, nextHop,
-                        isRequestedGwPathResp, &evictedNodeId, ann.randomHash, ann.stampCost);
+                        isRequestedGwPathResp || isPendingGwTcpFwdResp, &evictedNodeId,
+                        ann.randomHash, ann.stampCost);
       if (rp != nullptr) {
         if (wasLora && rp->viaTcp) {
           invalidateLocalRnsAnnounce(ann.destHash);
@@ -4623,6 +4679,13 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
     }
 
     // 1b. Gateway TCP -> LoRa TARGETED Path-Response ONLY (NEVER floods unsolicited TCP announces onto LoRa!)
+    if (fromTcp && canGateway && pendingGwTcpFwd_.active &&
+        std::memcmp(pendingGwTcpFwd_.destHash, ann.destHash, rn::kTruncHashLen) == 0) {
+      const uint8_t* freshHop =
+          pv.hasTransportId ? pv.transportId
+                            : (hasRnsTcpHubTransportId_ ? rnsTcpHubTransportId_ : nullptr);
+      flushPendingGwTcpForward(freshHop);
+    }
     if (fromTcp && canGateway && consumeGwPathRequest(ann.destHash)) {
       const size_t prLen = rn::buildRelayedAnnounce(pv, rnsId_.identityHash, rnsH2Scratch_,
                                                     sizeof(rnsH2Scratch_), true);
@@ -4701,6 +4764,44 @@ void MeshService::handleReticulumPacket(const uint8_t* raw,
       if (fwdLen > 0U) {
         bool sent = false;
         if (routeToTcp) {
+          const uint32_t nowMs = millis();
+          const bool sameProbeTarget =
+              (lastGwTcpProbeMs_ != 0U &&
+               std::memcmp(lastGwTcpProbeHash_, pv.destHash, rn::kTruncHashLen) == 0);
+          const bool shouldProbe =
+              !fromTcp &&
+              rn::shouldProbeTcpPathBeforeGatewayForward(
+                  dstPeer != nullptr, dstPeer != nullptr ? dstPeer->viaTcp : false,
+                  dstPeer != nullptr ? dstPeer->lastSeenSec : 0U, currentEpochSec(), nowMs,
+                  lastGwTcpProbeMs_, sameProbeTarget);
+          if (shouldProbe) {
+            // Hold packet briefly while probing TCP path so the hub learns the peer's live
+            // socket BEFORE seeing this packet_hash (prevents Transport.py:2339 hashlist poison).
+            if (pendingGwTcpFwd_.active) {
+              flushPendingGwTcpForward(nullptr);
+            }
+            pendingGwTcpFwd_ = PendingGwTcpFwd{};
+            pendingGwTcpFwd_.active = true;
+            pendingGwTcpFwd_.isLinkReq = (pv.packetType == rn::kPktLinkRequest);
+            pendingGwTcpFwd_.hops = pv.hops;
+            pendingGwTcpFwd_.len = static_cast<uint16_t>(fwdLen);
+            pendingGwTcpFwd_.queuedMs = nowMs;
+            std::memcpy(pendingGwTcpFwd_.destHash, pv.destHash, rn::kTruncHashLen);
+            std::memcpy(pendingGwTcpFwd_.packetHash, pv.packetHash, rn::kFullHashLen);
+            std::memcpy(pendingGwTcpFwd_.raw, rnsH2Scratch_, fwdLen);
+            if (pendingGwTcpFwd_.isLinkReq) {
+              rn::LinkRequestView lrv{};
+              if (rn::parseLinkRequest(raw, len, pv, lrv)) {
+                std::memcpy(pendingGwTcpFwd_.linkId, lrv.linkId, rn::kTruncHashLen);
+              }
+            }
+            std::memcpy(lastGwTcpProbeHash_, pv.destHash, rn::kTruncHashLen);
+            lastGwTcpProbeMs_ = nowMs;
+            if (!sendReticulumPathRequestOverTcp(pv.destHash)) {
+              flushPendingGwTcpForward(nullptr);
+            }
+            return;
+          }
           sent = sendGatewayToTcp(rnsH2Scratch_, fwdLen);
         } else if (fromTcp) {
           sent = sendGatewayToLoRa(rnsH2Scratch_, fwdLen);

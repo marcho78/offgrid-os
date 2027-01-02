@@ -650,6 +650,61 @@ static void test_tunnel_synthesize_packet_matches_rns_1_6_2() {
   TEST_ASSERT_FALSE(verifyTunnelSynthesizePacket(pkt, pktLen, nullptr));
 }
 
+static void test_gateway_tcp_path_auto_probe_and_nexthop_update() {
+  const uint32_t nowSec = 1800000000U;
+  // 1. Fresh TCP peer (<120s) forwards immediately without holding/probing
+  TEST_ASSERT_FALSE(shouldProbeTcpPathBeforeGatewayForward(true, true, nowSec - 60U, nowSec,
+                                                           50000U, 0U, false));
+  // 2. Unknown peer (e.g. gateway rebooted) probes TCP path first
+  TEST_ASSERT_TRUE(shouldProbeTcpPathBeforeGatewayForward(false, false, 0U, nowSec,
+                                                          50000U, 0U, false));
+  // 3. Stale TCP peer (>120s, e.g. Columba closed and reopened) probes TCP path first
+  TEST_ASSERT_TRUE(shouldProbeTcpPathBeforeGatewayForward(true, true, nowSec - 180U, nowSec,
+                                                          50000U, 0U, false));
+  // 4. Stale LoRa peer moving to TCP probes TCP path first
+  TEST_ASSERT_TRUE(shouldProbeTcpPathBeforeGatewayForward(true, false, nowSec - 30U, nowSec,
+                                                          50000U, 0U, false));
+  // 5. Same destination within 15s cooldown skips duplicate probe, different destination still probes
+  TEST_ASSERT_FALSE(shouldProbeTcpPathBeforeGatewayForward(false, false, 0U, nowSec,
+                                                           60000U, 50000U, true));
+  TEST_ASSERT_TRUE(shouldProbeTcpPathBeforeGatewayForward(false, false, 0U, nowSec,
+                                                          60000U, 50000U, false));
+  TEST_ASSERT_TRUE(shouldProbeTcpPathBeforeGatewayForward(false, false, 0U, nowSec,
+                                                          66000U, 50000U, true));
+
+  // 6. Verify updateForwardedPacketNextHop upgrades HEADER_1->HEADER_2 & patches HEADER_2
+  //    while preserving hops and canonical packetHash.
+  uint8_t dst[kTruncHashLen]{}, hopA[kTruncHashLen]{}, hopB[kTruncHashLen]{};
+  for (size_t i = 0; i < kTruncHashLen; ++i) {
+    dst[i] = static_cast<uint8_t>(0x10U + i);
+    hopA[i] = static_cast<uint8_t>(0xA0U + i);
+    hopB[i] = static_cast<uint8_t>(0xB0U + i);
+  }
+  const uint8_t payload[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  uint8_t buf[kMtu]{};
+  const uint8_t flags = packFlags(kHeader1, 0U, kTransportBroadcast, kDestSingle, kPktData);
+  size_t len = buildPacketHeader1(flags, 2U, dst, kCtxNone, payload, sizeof(payload), buf,
+                                  sizeof(buf));
+  TEST_ASSERT_GREATER_THAN_UINT32(0U, static_cast<uint32_t>(len));
+  PacketView pvBefore{};
+  TEST_ASSERT_TRUE(parsePacket(buf, len, pvBefore));
+
+  TEST_ASSERT_TRUE(updateForwardedPacketNextHop(buf, len, sizeof(buf), hopA));
+  PacketView pvH2A{};
+  TEST_ASSERT_TRUE(parsePacket(buf, len, pvH2A));
+  TEST_ASSERT_TRUE(pvH2A.hasTransportId);
+  TEST_ASSERT_EQUAL_UINT8(2U, pvH2A.hops);
+  TEST_ASSERT_EQUAL_MEMORY(hopA, pvH2A.transportId, kTruncHashLen);
+  TEST_ASSERT_EQUAL_MEMORY(pvBefore.packetHash, pvH2A.packetHash, kFullHashLen);
+
+  TEST_ASSERT_TRUE(updateForwardedPacketNextHop(buf, len, sizeof(buf), hopB));
+  PacketView pvH2B{};
+  TEST_ASSERT_TRUE(parsePacket(buf, len, pvH2B));
+  TEST_ASSERT_EQUAL_UINT8(2U, pvH2B.hops);
+  TEST_ASSERT_EQUAL_MEMORY(hopB, pvH2B.transportId, kTruncHashLen);
+  TEST_ASSERT_EQUAL_MEMORY(pvBefore.packetHash, pvH2B.packetHash, kFullHashLen);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_identity_matches_official_rns_1_6_2);
@@ -665,5 +720,6 @@ int main() {
   RUN_TEST(test_gateway_tcp_path_request_cache_and_lora_fallback);
   RUN_TEST(test_keepalive_auto_announce_and_lxmf_stamp);
   RUN_TEST(test_tunnel_synthesize_packet_matches_rns_1_6_2);
+  RUN_TEST(test_gateway_tcp_path_auto_probe_and_nexthop_update);
   return UNITY_END();
 }
