@@ -64,25 +64,36 @@ body.has-wall .chat-msgs{background:transparent}
 .brand svg{width:34px;height:34px;flex:0 0 34px;border-radius:9px}
 .brand-title{font-weight:700;font-size:16px;letter-spacing:-.02em;line-height:1.15}
 .brand-sub{font-size:11.5px;color:var(--text-2);margin-top:2px}
-.qf-wrap{position:relative;margin-bottom:8px}
-.qf-box{display:flex;align-items:center;gap:7px;height:36px;padding:0 10px;border-radius:10px;border:1px solid var(--border);background:var(--card);transition:border-color .15s,box-shadow .15s}
-.qf-box:focus-within{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-bg)}
-.qf-input{flex:1;min-width:0;border:0;outline:none;background:transparent;font-size:13px;color:var(--text)}
-.qf-input::placeholder{color:var(--text-3)}
-.qf-kbd{font-size:11px;font-family:var(--mono);color:var(--text-3);padding:1px 6px;border-radius:5px;border:1px solid var(--border);background:var(--card-2);flex-shrink:0}
-.qf-pop{position:fixed;z-index:55;width:min(380px,calc(100vw - 24px));max-height:min(420px,64dvh);overflow-y:auto;background:var(--bg-elev);border:1px solid var(--border-strong);border-radius:14px;box-shadow:var(--shadow);padding:6px;display:none}
-.qf-pop.open{display:block}
-.qf-list{display:flex;flex-direction:column;gap:2px}
-.qf-item{width:100%;display:flex;flex-direction:column;gap:2px;padding:8px 10px;border:0;border-radius:9px;background:transparent;color:var(--text);text-align:left;cursor:pointer;transition:background .1s}
-.qf-item:hover,.qf-item.active{background:var(--accent-bg)}
-.qf-item-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.qf-title{font-size:13.5px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.qf-crumb{font-size:11px;font-weight:600;color:var(--accent);white-space:nowrap;flex-shrink:0}
-.qf-sub{font-size:12px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.qf-empty{padding:16px 12px;text-align:center;font-size:13px;color:var(--text-2)}
-.qf-modal-bg{align-items:flex-start;padding-top:max(14px,var(--sat))}
-.qf-modal{max-width:460px;padding:14px}
-.qf-modal-list{max-height:min(56dvh,380px);overflow-y:auto;margin-top:8px}
+.cmd-trigger{width:100%;display:flex;align-items:center;gap:8px;height:36px;padding:0 10px;margin-bottom:10px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text-2);font-size:13px;font-weight:500;cursor:pointer;text-align:left;transition:border-color .15s,background .15s,color .15s}
+.cmd-trigger:hover{border-color:var(--border-strong);background:var(--card-2);color:var(--text)}
+.cmd-trigger-lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmd-kbd{font-size:11px;font-family:var(--mono);color:var(--text-3);padding:2px 6px;border-radius:6px;border:1px solid var(--border);background:var(--card-2);flex-shrink:0;line-height:1.2}
+.modal-bg.cmd-bg{align-items:flex-start;padding:min(12vh,96px) 16px 16px;background:rgba(2,6,23,.68);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.modal.cmd-palette{width:100%;max-width:580px;padding:0;border-radius:18px;overflow:hidden;border:1px solid var(--border-strong);background:var(--bg-elev);box-shadow:0 24px 64px rgba(0,0,0,.55);animation:cmdPop .14s cubic-bezier(.16,1,.3,1)}
+@keyframes cmdPop{from{opacity:0;transform:translateY(-8px) scale(.985)}to{opacity:1;transform:none}}
+.cmd-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--border)}
+.cmd-head svg{color:var(--accent);flex:0 0 18px}
+.cmd-input{flex:1;min-width:0;border:0;outline:none;background:transparent;font-size:15.5px;color:var(--text);line-height:1.4}
+.cmd-input::placeholder{color:var(--text-3)}
+.cmd-body{max-height:min(420px,56dvh);overflow-y:auto;padding:8px;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
+.cmd-sec{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3);padding:8px 10px 4px}
+.cmd-sec:first-child{padding-top:2px}
+.cmd-item{width:100%;display:flex;align-items:center;gap:11px;padding:9px 10px;border:0;border-radius:10px;background:transparent;color:var(--text);text-align:left;cursor:pointer;transition:background .1s}
+.cmd-item:hover,.cmd-item.active{background:var(--accent-bg)}
+.cmd-ic{width:28px;height:28px;border-radius:8px;flex:0 0 28px;display:flex;align-items:center;justify-content:center;background:var(--card-2);border:1px solid var(--border);color:var(--text-2)}
+.cmd-item.active .cmd-ic,.cmd-item:hover .cmd-ic{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.cmd-main{flex:1;min-width:0}
+.cmd-title{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cmd-sub{font-size:12px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.cmd-right{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.cmd-crumb{font-size:11px;font-weight:600;color:var(--text-2);padding:2px 8px;border-radius:999px;background:var(--card-2);border:1px solid var(--border);white-space:nowrap}
+.cmd-item.active .cmd-crumb{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,var(--border))}
+.cmd-ret{font-size:11px;font-family:var(--mono);color:var(--accent);opacity:0;transition:opacity .1s}
+.cmd-item.active .cmd-ret{opacity:1}
+.cmd-empty{padding:28px 16px;text-align:center;font-size:13.5px;color:var(--text-2)}
+.cmd-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;border-top:1px solid var(--border);background:var(--card);font-size:11.5px;color:var(--text-3)}
+.cmd-hints{display:flex;align-items:center;gap:10px}
+.cmd-hints span{display:inline-flex;align-items:center;gap:4px}
 .nav-list{display:flex;flex-direction:column;gap:2px;flex:1;min-height:0;overflow-y:auto;padding-bottom:6px}
 .nav-sec{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3);padding:10px 10px 4px}
 .nav-sec:first-child{padding-top:2px}
@@ -400,8 +411,10 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
   .toast{bottom:calc(78px + var(--sab))}
   .modal-bg{align-items:flex-end;padding:0}
   .modal{max-width:100%;border-radius:22px 22px 0 0;padding:20px 18px calc(20px + var(--sab))}
-  .modal-bg.qf-modal-bg{align-items:flex-start;padding:max(12px,var(--sat)) 10px 10px}
-  .modal.qf-modal{border-radius:18px;padding:14px}
+  .modal-bg.cmd-bg{align-items:flex-start;padding:max(12px,var(--sat)) 10px 10px}
+  .modal.cmd-palette{border-radius:16px;padding:0}
+  .cmd-foot{display:none}
+  .cmd-ret{display:none}
   .ota-slots{grid-template-columns:1fr}
 }
 @media (max-width:480px){
@@ -463,13 +476,11 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
         <div class="brand-sub">by Devsec AI · @devsec_ai</div>
       </div>
     </div>
-    <div class="qf-wrap" id="sideQfWrap">
-      <div class="qf-box">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--text-3);flex:0 0 15px" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
-        <input class="qf-input" id="qfInput" type="search" placeholder="Search settings…" aria-label="Search settings and controls" autocomplete="off" spellcheck="false">
-        <kbd class="qf-kbd" aria-hidden="true">/</kbd>
-      </div>
-    </div>
+    <button type="button" class="cmd-trigger" id="sideCmdBtn" onclick="openCmdPalette()" aria-label="Open Command Palette">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--text-3);flex:0 0 15px" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+      <span class="cmd-trigger-lbl">Command…</span>
+      <kbd class="cmd-kbd" id="cmdKeyHint">Ctrl K</kbd>
+    </button>
     <nav class="nav-list" id="sideNav">
       <div class="nav-sec" data-navsec="mesh">Mesh</div>
       <button class="nav-btn active" data-tab="overview" data-navgrp="mesh">
@@ -547,7 +558,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           <button class="net-seg" id="topRnsBtn" onclick="quickSwitch(3)">Reticulum</button>
         </div>
         <span class="stat-chip hide-mob num" id="topBatChip">--%</span>
-        <button class="btn btn-icon btn-ghost" id="topSearchBtn" title="Search settings (/)" aria-label="Search settings" onclick="openQfModal()">
+        <button class="btn btn-icon btn-ghost" id="topSearchBtn" title="Command Palette (Ctrl+K)" aria-label="Open Command Palette" onclick="openCmdPalette()">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
         </button>
         <button class="btn btn-icon btn-ghost" title="Toggle Theme" onclick="toggleTheme()" aria-label="Toggle Theme">
@@ -2523,16 +2534,23 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
   </div>
 </div>
 
-<!-- Quick Find Popover (Desktop) & Modal (Mobile) -->
-<div class="qf-pop" id="qfPop" role="listbox" aria-label="Matching settings"></div>
-<div class="modal-bg qf-modal-bg" id="qfModal" onclick="if(event.target===this)closeQfModal()">
-  <div class="modal qf-modal" role="dialog" aria-modal="true" aria-label="Search settings">
-    <div class="qf-box">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--text-3);flex:0 0 15px" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
-      <input class="qf-input" id="qfModalInput" type="search" placeholder="Search any setting (QR, OTA, hub, PIN, repeater…)" aria-label="Search settings and controls" autocomplete="off" spellcheck="false">
-      <button type="button" class="btn btn-ghost btn-sm" style="min-height:26px;padding:0 8px" onclick="closeQfModal()">Esc</button>
+<!-- Command Palette (Ctrl+K / Cmd+K / /) -->
+<div class="modal-bg cmd-bg" id="cmdModal" onclick="if(event.target===this)closeCmdPalette()">
+  <div class="modal cmd-palette" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div class="cmd-head">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+      <input class="cmd-input" id="cmdInput" type="text" placeholder="Type a command or search settings…" aria-label="Type a command or search settings" autocomplete="off" spellcheck="false">
+      <button type="button" class="cmd-kbd" style="cursor:pointer" onclick="closeCmdPalette()" aria-label="Close Command Palette">ESC</button>
     </div>
-    <div class="qf-modal-list" id="qfModalList" role="listbox" aria-label="Search results"></div>
+    <div class="cmd-body" id="cmdList" role="listbox" aria-label="Command Palette results"></div>
+    <div class="cmd-foot">
+      <div class="cmd-hints">
+        <span><kbd class="cmd-kbd">↑↓</kbd> Navigate</span>
+        <span><kbd class="cmd-kbd">↵</kbd> Run / Jump</span>
+        <span><kbd class="cmd-kbd">Esc</kbd> Close</span>
+      </div>
+      <span class="num" id="cmdCount"></span>
+    </div>
   </div>
 </div>
 
@@ -2833,14 +2851,14 @@ function setTab(tab){
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));
 
-// Quick Find — Config & Control Search
-const QF_SUB_LABELS={
+// Command Palette (Ctrl+K / Cmd+K / /)
+const CMD_SUB_LABELS={
   'rsub-rf':'Profile & RF','rsub-rep':'Repeater & Relay','rsub-pkt':'Live RF Monitor',
   'nsub-wifi':'Wi-Fi & Access','nsub-rns':'Reticulum','nsub-mqtt':'MQTT','nsub-ble':'Bluetooth',
   'ssub-gen':'General & Theme','ssub-hw':'Hardware','ssub-ota':'Firmware & Backup','ssub-about':'About',
   'asub-cfg':'Provider & Persona','asub-rules':'Triggers & Storage','asub-log':'Test & Activity'
 };
-const QF_KEYWORDS={
+const CMD_KEYWORDS={
   'rnsAddrSub':'qr code lxmf lxma columba sideband address identity hash announce',
   'rnsAutoAnnSel':'auto announce interval beacon reticulum',
   'rnsPathHashIn':'find peer path request lxmf destination lookup',
@@ -2891,31 +2909,48 @@ const QF_KEYWORDS={
   'agLogSd':'agent log microsd retention jsonl archive',
   'agTestPrompt':'dry run test ai agent summary catch me up'
 };
-let qfIndex=[], qfHits=[], qfSel=0, qfMode='side';
-function buildQfIndex(){
+const CMD_ICONS={
+  action:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+  nav:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>',
+  setting:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>'
+};
+let cmdIndex=[], cmdHits=[], cmdSel=0;
+function buildCmdIndex(){
   const items=[];
-  const tabs=['network','radio','settings','agent','overview'];
-  tabs.forEach(tab=>{
+  // 1. Instant Actions
+  const actions=[
+    {title:'Show Reticulum QR Code',sub:'Scan in Columba or Sideband to add this radio',crumb:'Action',kw:'qr code lxmf lxma columba sideband scan contact',pin:true,run:()=>openRnsQrModal()},
+    {title:'Announce Node Now',sub:'Broadcast presence on the active mesh network',crumb:'Action',kw:'announce advert beacon broadcast mesh',pin:true,run:()=>sendMeshAction('announce')},
+    {title:'Switch to Reticulum',sub:'Activate Reticulum LXMF / RNode radio profile',crumb:'Action',kw:'switch reticulum rns lxmf rnode network profile',run:()=>quickSwitch(3)},
+    {title:'Switch to MeshCore',sub:'Activate MeshCore radio profile',crumb:'Action',kw:'switch meshcore mc network profile',run:()=>quickSwitch(1)},
+    {title:'Switch to Meshtastic',sub:'Activate Meshtastic radio profile',crumb:'Action',kw:'switch meshtastic mt network profile',run:()=>quickSwitch(0)},
+    {title:'Check for Firmware Updates',sub:'Check Stable / Beta channel and open OTA updater',crumb:'Action',kw:'ota firmware update check upgrade flash',pin:true,run:()=>{setTab('settings');setSettingsSub('ota');checkForUpdates(true);}},
+    {title:'Toggle Light / Dark Theme',sub:'Switch console and device appearance mode',crumb:'Action',kw:'theme dark light mode appearance',run:()=>toggleTheme()},
+    {title:'Toggle Screen Power',sub:'Sleep or wake the device screen while radios stay live',crumb:'Action',kw:'screen sleep wake display off on power',run:()=>toggleScreenSleep()},
+    {title:'Send LoRa Test Ping',sub:'Transmit a diagnostic RF ping frame',crumb:'Action',kw:'lora ping test rf transmit',run:()=>sendMeshAction('ping')},
+    {title:'Reboot Device',sub:'Clean restart preserving NVS settings and keys',crumb:'Action',kw:'reboot restart reset power',run:()=>confirmReboot()}
+  ];
+  actions.forEach(a=>items.push({kind:'action',sec:'Quick Actions',title:a.title,sub:a.sub,crumb:a.crumb,pin:!!a.pin,run:a.run,hay:(a.title+' '+a.sub+' '+a.kw).toLowerCase()}));
+
+  // 2. Top-level Navigation pages
+  Object.keys(TAB_TITLES).forEach(tab=>{
+    const title='Go to '+TAB_TITLES[tab];
+    const sub='Open '+TAB_TITLES[tab]+' workspace';
+    items.push({kind:'nav',sec:'Navigate',tab,title,sub,crumb:'Page',pin:(tab==='mesh'||tab==='network'||tab==='radio'||tab==='settings'),hay:(title+' '+TAB_TITLES[tab]+' page tab open navigate').toLowerCase()});
+  });
+
+  // 3. Dynamic Settings across config tabs
+  ['network','radio','settings','agent','overview'].forEach(tab=>{
     const pane=$('tab-'+tab);
     if(!pane)return;
     const tabTitle=TAB_TITLES[tab]||tab;
     pane.querySelectorAll('.row, #otaCard, #pktList').forEach(el=>{
       if(el.id==='otaCard'){
-        items.push({
-          el,tab,subId:'ssub-ota',tabTitle,subTitle:'Firmware & Backup',
-          title:'Firmware Update (OTA)',
-          sub:'Wireless .bin flash, Stable/Beta channel, MicroSD images & rollback',
-          hay:('firmware update ota flash bin rollback beta stable '+QF_KEYWORDS.otaCard).toLowerCase()
-        });
+        items.push({kind:'setting',sec:'Settings',el,tab,subId:'ssub-ota',tabTitle,subTitle:'Firmware & Backup',crumb:'Settings › Firmware & Backup',title:'Firmware Update (OTA)',sub:'Wireless .bin flash, Stable/Beta channel, MicroSD images & rollback',pin:true,hay:('firmware update ota flash bin rollback beta stable '+CMD_KEYWORDS.otaCard).toLowerCase()});
         return;
       }
       if(el.id==='pktList'){
-        items.push({
-          el,tab,subId:'rsub-pkt',tabTitle,subTitle:'Live RF Monitor',
-          title:'Live RF Packet Log',
-          sub:'Inspect recent raw RX/TX LoRa frames, RSSI & SNR',
-          hay:('live rf packet log monitor sniffer '+QF_KEYWORDS.pktList).toLowerCase()
-        });
+        items.push({kind:'setting',sec:'Settings',el,tab,subId:'rsub-pkt',tabTitle,subTitle:'Live RF Monitor',crumb:'Radio & RF › Live RF Monitor',title:'Live RF Packet Log',sub:'Inspect recent raw RX/TX LoRa frames, RSSI & SNR',hay:('live rf packet log monitor sniffer '+CMD_KEYWORDS.pktList).toLowerCase()});
         return;
       }
       if(el.closest('#otaCard')&&!el.querySelector('.row-title'))return;
@@ -2927,129 +2962,140 @@ function buildQfIndex(){
       const sub=sEl?sEl.textContent.replace(/\s+/g,' ').trim():'';
       const subPane=el.closest('.sub-pane');
       const subId=subPane?subPane.id:'';
-      const subTitle=QF_SUB_LABELS[subId]||(tab==='overview'?'Quick Actions':'');
+      const subTitle=CMD_SUB_LABELS[subId]||(tab==='overview'?'Quick Actions':'');
+      const crumb=subTitle?`${tabTitle} › ${subTitle}`:tabTitle;
       let secTitle='';
       const grp=el.closest('.group');
       if(grp&&grp.previousElementSibling&&grp.previousElementSibling.classList.contains('sec-label')){
         secTitle=grp.previousElementSibling.textContent.replace(/\s+/g,' ').trim();
       }
       let kw='';
-      el.querySelectorAll('[id]').forEach(n=>{if(QF_KEYWORDS[n.id])kw+=' '+QF_KEYWORDS[n.id];});
-      if(el.id&&QF_KEYWORDS[el.id])kw+=' '+QF_KEYWORDS[el.id];
-      items.push({
-        el,tab,subId,tabTitle,subTitle,title,sub,
-        hay:(title+' '+sub+' '+secTitle+' '+tabTitle+' '+subTitle+' '+kw).toLowerCase()
-      });
+      el.querySelectorAll('[id]').forEach(n=>{if(CMD_KEYWORDS[n.id])kw+=' '+CMD_KEYWORDS[n.id];});
+      if(el.id&&CMD_KEYWORDS[el.id])kw+=' '+CMD_KEYWORDS[el.id];
+      const pin=!!el.querySelector('#rnsHubEn,#rnsGwEn,#repEn,#webPinEn');
+      items.push({kind:'setting',sec:'Settings',el,tab,subId,tabTitle,subTitle,crumb,title,sub,pin,hay:(title+' '+sub+' '+secTitle+' '+tabTitle+' '+subTitle+' '+kw).toLowerCase()});
     });
   });
-  qfIndex=items;
+  cmdIndex=items;
 }
-function isQfItemVisible(it){
-  const navBtn=document.querySelector(`#sideNav [data-tab="${it.tab}"]`);
-  if(navBtn&&navBtn.style.display==='none')return false;
-  let n=it.el;
-  while(n&&n!==document.body){
-    if(!n.classList.contains('tab-pane')&&!n.classList.contains('sub-pane')&&n.style&&n.style.display==='none'){
-      return false;
+function isCmdItemVisible(it){
+  if(it.tab){
+    const navBtn=document.querySelector(`#sideNav [data-tab="${it.tab}"]`);
+    if(navBtn&&navBtn.style.display==='none')return false;
+  }
+  if(it.el){
+    let n=it.el;
+    while(n&&n!==document.body){
+      if(!n.classList.contains('tab-pane')&&!n.classList.contains('sub-pane')&&n.style&&n.style.display==='none'){
+        return false;
+      }
+      n=n.parentElement;
     }
-    n=n.parentElement;
   }
   return true;
 }
-function searchQf(q){
-  if(!qfIndex.length)buildQfIndex();
+function searchCmd(q){
+  if(!cmdIndex.length)buildCmdIndex();
   const norm=(q||'').trim().toLowerCase();
   const terms=norm?norm.split(/\s+/).filter(Boolean):[];
   const scored=[];
-  for(const it of qfIndex){
-    if(!isQfItemVisible(it))continue;
+  for(const it of cmdIndex){
+    if(!isCmdItemVisible(it))continue;
     if(!terms.length){
-      if(it.el.id==='otaCard'||it.el.querySelector('#rnsAddrSub,#rnsHubEn,#rnsGwEn,#repEn,#radProtoSeg,#wifiStatusTitle,#webPinEn,#agProvSeg')){
-        scored.push({it,score:10});
-      }
+      if(it.pin)scored.push({it,score:it.kind==='action'?30:(it.kind==='setting'?20:10)});
       continue;
     }
     let ok=true, score=0;
     const tl=it.title.toLowerCase();
     for(const t of terms){
       if(!it.hay.includes(t)){ok=false;break;}
-      if(tl.startsWith(t))score+=40;
-      else if(tl.includes(t))score+=25;
-      else if(it.subTitle.toLowerCase().includes(t)||it.tabTitle.toLowerCase().includes(t))score+=12;
-      else score+=5;
+      if(tl.startsWith(t))score+=45;
+      else if(tl.includes(t))score+=28;
+      else if((it.crumb||'').toLowerCase().includes(t))score+=14;
+      else score+=6;
     }
-    if(ok)scored.push({it,score});
+    if(ok){
+      if(it.kind==='action')score+=4;
+      scored.push({it,score});
+    }
   }
   scored.sort((a,b)=>b.score-a.score);
-  return scored.slice(0,9).map(x=>x.it);
+  return scored.slice(0,12).map(x=>x.it);
 }
-function renderQfResults(container,q){
-  qfHits=searchQf(q);
-  qfSel=0;
-  if(!qfHits.length){
-    container.innerHTML='<div class="qf-empty">No matching settings found</div>';
+function renderCmdResults(q){
+  const list=$('cmdList'), cnt=$('cmdCount');
+  if(!list)return;
+  cmdHits=searchCmd(q);
+  cmdSel=0;
+  if(cnt)cnt.textContent=cmdHits.length?(cmdHits.length+(cmdHits.length===1?' result':' results')):'0 results';
+  if(!cmdHits.length){
+    list.innerHTML='<div class="cmd-empty">No matching commands or settings</div>';
     return;
   }
-  container.innerHTML='<div class="qf-list">'+qfHits.map((it,idx)=>{
-    const crumb=it.subTitle?`${it.tabTitle} › ${it.subTitle}`:it.tabTitle;
-    return `<button type="button" class="qf-item${idx===0?' active':''}" role="option" aria-selected="${idx===0?'true':'false'}" data-qfi="${idx}" onmouseenter="setQfSel(${idx})" onclick="jumpToQf(${idx})">
-      <div class="qf-item-top"><span class="qf-title">${esc(it.title)}</span><span class="qf-crumb">${esc(crumb)}</span></div>
-      ${it.sub?`<div class="qf-sub">${esc(it.sub)}</div>`:''}
-    </button>`;
-  }).join('')+'</div>';
+  const order=['Quick Actions','Settings','Navigate'];
+  const grouped=[];
+  if(!(q||'').trim()){
+    order.forEach(sec=>{
+      const rows=cmdHits.filter(h=>h.sec===sec);
+      if(rows.length)grouped.push({sec,rows});
+    });
+  }else{
+    grouped.push({sec:'Results',rows:cmdHits});
+  }
+  let idx=0;
+  const flat=[];
+  let html='';
+  grouped.forEach(g=>{
+    html+=`<div class="cmd-sec">${esc(g.sec)}</div>`;
+    g.rows.forEach(it=>{
+      const i=idx++;
+      flat.push(it);
+      html+=`<button type="button" class="cmd-item${i===0?' active':''}" role="option" aria-selected="${i===0?'true':'false'}" data-ci="${i}" onmouseenter="setCmdSel(${i})" onclick="runCmd(${i})">
+        <span class="cmd-ic" aria-hidden="true">${CMD_ICONS[it.kind]||CMD_ICONS.setting}</span>
+        <span class="cmd-main">
+          <div class="cmd-title">${esc(it.title)}</div>
+          ${it.sub?`<div class="cmd-sub">${esc(it.sub)}</div>`:''}
+        </span>
+        <span class="cmd-right">
+          <span class="cmd-crumb">${esc(it.crumb||'')}</span>
+          <span class="cmd-ret" aria-hidden="true">↵</span>
+        </span>
+      </button>`;
+    });
+  });
+  cmdHits=flat;
+  list.innerHTML=html;
 }
-function setQfSel(idx){
-  if(!qfHits.length)return;
-  qfSel=(idx+qfHits.length)%qfHits.length;
-  const host=qfMode==='modal'?$('qfModalList'):$('qfPop');
-  if(!host)return;
-  host.querySelectorAll('.qf-item').forEach((b,i)=>{
-    const on=i===qfSel;
+function setCmdSel(idx){
+  if(!cmdHits.length)return;
+  cmdSel=(idx+cmdHits.length)%cmdHits.length;
+  const list=$('cmdList');
+  if(!list)return;
+  list.querySelectorAll('.cmd-item').forEach((b,i)=>{
+    const on=i===cmdSel;
     b.classList.toggle('active',on);
     b.setAttribute('aria-selected',on?'true':'false');
     if(on)b.scrollIntoView({block:'nearest'});
   });
 }
-function positionQfPop(){
-  const box=$('sideQfWrap'), pop=$('qfPop');
-  if(!box||!pop)return;
-  const r=box.getBoundingClientRect();
-  pop.style.left=Math.max(8,r.left)+'px';
-  pop.style.top=(r.bottom+6)+'px';
-}
-function openQfPop(){
-  qfMode='side';
-  const inp=$('qfInput'), pop=$('qfPop');
-  if(!inp||!pop)return;
-  positionQfPop();
-  renderQfResults(pop,inp.value);
-  pop.classList.add('open');
-}
-function closeQfPop(){
-  const pop=$('qfPop');
-  if(pop)pop.classList.remove('open');
-}
-function openQfModal(){
-  qfMode='modal';
-  closeQfPop();
-  const m=$('qfModal'), inp=$('qfModalInput'), list=$('qfModalList');
-  if(!m||!inp||!list)return;
+function openCmdPalette(){
+  const m=$('cmdModal'), inp=$('cmdInput');
+  if(!m||!inp)return;
   m.classList.add('open');
   inp.value='';
-  renderQfResults(list,'');
-  setTimeout(()=>inp.focus(),30);
+  renderCmdResults('');
+  setTimeout(()=>inp.focus(),20);
 }
-function closeQfModal(){
-  const m=$('qfModal');
+function closeCmdPalette(){
+  const m=$('cmdModal');
   if(m)m.classList.remove('open');
 }
-function jumpToQf(idx){
-  const it=qfHits[idx];
+function runCmd(idx){
+  const it=cmdHits[idx];
   if(!it)return;
-  closeQfPop();
-  closeQfModal();
-  if($('qfInput')){$('qfInput').value='';$('qfInput').blur();}
-  setTab(it.tab);
+  closeCmdPalette();
+  if(it.run){it.run();return;}
+  if(it.tab)setTab(it.tab);
   if(it.subId){
     const [p,k]=it.subId.split('-');
     if(p==='rsub')setRadioSub(k);
@@ -3057,54 +3103,43 @@ function jumpToQf(idx){
     else if(p==='ssub')setSettingsSub(k);
     else if(p==='asub')setAgentSub(k);
   }
-  setTimeout(()=>{
-    if(!it.el)return;
-    it.el.scrollIntoView({behavior:'smooth',block:'center'});
-    it.el.classList.remove('search-hit');
-    void it.el.offsetWidth;
-    it.el.classList.add('search-hit');
-    setTimeout(()=>it.el.classList.remove('search-hit'),1900);
-  },60);
+  if(it.el){
+    setTimeout(()=>{
+      it.el.scrollIntoView({behavior:'smooth',block:'center'});
+      it.el.classList.remove('search-hit');
+      void it.el.offsetWidth;
+      it.el.classList.add('search-hit');
+      setTimeout(()=>it.el.classList.remove('search-hit'),1900);
+    },60);
+  }
 }
-(function initQuickFind(){
-  const inp=$('qfInput'), minp=$('qfModalInput'), pop=$('qfPop');
+(function initCmdPalette(){
+  const isMac=/Mac|iPhone|iPad|iPod/i.test(navigator.platform||navigator.userAgent||'');
+  if($('cmdKeyHint'))$('cmdKeyHint').textContent=isMac?'⌘ K':'Ctrl K';
+  const inp=$('cmdInput');
   if(inp){
-    inp.addEventListener('focus',openQfPop);
-    inp.addEventListener('input',openQfPop);
+    inp.addEventListener('input',()=>renderCmdResults(inp.value));
     inp.addEventListener('keydown',e=>{
-      if(e.key==='ArrowDown'){e.preventDefault();setQfSel(qfSel+1);}
-      else if(e.key==='ArrowUp'){e.preventDefault();setQfSel(qfSel-1);}
-      else if(e.key==='Enter'){e.preventDefault();jumpToQf(qfSel);}
-      else if(e.key==='Escape'){closeQfPop();inp.blur();}
+      if(e.key==='ArrowDown'){e.preventDefault();setCmdSel(cmdSel+1);}
+      else if(e.key==='ArrowUp'){e.preventDefault();setCmdSel(cmdSel-1);}
+      else if(e.key==='Enter'){e.preventDefault();runCmd(cmdSel);}
+      else if(e.key==='Escape'){e.preventDefault();closeCmdPalette();}
     });
   }
-  if(minp){
-    minp.addEventListener('input',()=>renderQfResults($('qfModalList'),minp.value));
-    minp.addEventListener('keydown',e=>{
-      if(e.key==='ArrowDown'){e.preventDefault();setQfSel(qfSel+1);}
-      else if(e.key==='ArrowUp'){e.preventDefault();setQfSel(qfSel-1);}
-      else if(e.key==='Enter'){e.preventDefault();jumpToQf(qfSel);}
-      else if(e.key==='Escape'){closeQfModal();}
-    });
-  }
-  document.addEventListener('click',e=>{
-    if(pop&&pop.classList.contains('open')&&!pop.contains(e.target)&&!($('sideQfWrap')&&$('sideQfWrap').contains(e.target))){
-      closeQfPop();
-    }
-  });
-  window.addEventListener('resize',()=>{if(pop&&pop.classList.contains('open'))positionQfPop();});
   window.addEventListener('keydown',e=>{
     if($('pinGate').classList.contains('open'))return;
     const isK=(e.key==='k'||e.key==='K')&&(e.ctrlKey||e.metaKey);
     const tag=(document.activeElement&&document.activeElement.tagName)||'';
     const typing=tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||(document.activeElement&&document.activeElement.isContentEditable);
-    if(isK||(e.key==='/'&&!typing&&!e.ctrlKey&&!e.metaKey&&!e.altKey)){
+    if(isK){
       e.preventDefault();
-      if(window.innerWidth<=860){openQfModal();}
-      else if(inp){inp.focus();inp.select();openQfPop();}
-    }else if(e.key==='Escape'){
-      closeQfPop();
-      closeQfModal();
+      if($('cmdModal').classList.contains('open'))closeCmdPalette();
+      else openCmdPalette();
+    }else if(e.key==='/'&&!typing&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+      e.preventDefault();
+      openCmdPalette();
+    }else if(e.key==='Escape'&&$('cmdModal').classList.contains('open')){
+      closeCmdPalette();
     }
   });
 })();
