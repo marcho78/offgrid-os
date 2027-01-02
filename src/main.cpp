@@ -136,11 +136,17 @@ void onMeshIncoming(const lily::core::MeshMessage& msg, void*) {
   if (gLuaRt != nullptr && gLuaRt->isRunning()) {
     gLuaRt->dispatchMeshMsg(msg);
   }
-  if (gAgent != nullptr && !msg.outgoing && !msg.viaMqtt) {
+  const bool blockAgentForMqtt =
+      msg.viaMqtt && msg.protocol != lily::core::MeshProtocol::Reticulum;
+  if (gAgent != nullptr && !msg.outgoing && !blockAgentForMqtt) {
     gAgent->onIncomingMessage(msg);
   }
   char pill[24];
-  snprintf(pill, sizeof(pill), "%s · %.14s", msg.viaMqtt ? "MQTT" : "MSG", msg.senderName);
+  const char* pillTag =
+      (msg.viaMqtt && msg.protocol == lily::core::MeshProtocol::Reticulum)
+          ? "RNS"
+          : (msg.viaMqtt ? "MQTT" : "MSG");
+  snprintf(pill, sizeof(pill), "%s · %.14s", pillTag, msg.senderName);
   gShell.setTransientLivePill(lily::ui::LivePillMode::Message, pill, 4500);
 }
 

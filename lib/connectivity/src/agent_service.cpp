@@ -386,7 +386,13 @@ bool AgentService::parseLogLine(const char* line, size_t len, AgentLogEntry& out
   if (core::web::jsonGetInt(line, len, "id", iv) && iv > 0) out.id = static_cast<uint32_t>(iv);
   if (core::web::jsonGetInt(line, len, "ts", iv) && iv > 0) out.unixSec = static_cast<uint32_t>(iv);
   if (core::web::jsonGetInt(line, len, "p", iv)) {
-    out.protocol = (iv == 0) ? core::MeshProtocol::Meshtastic : core::MeshProtocol::MeshCore;
+    if (iv == 0) {
+      out.protocol = core::MeshProtocol::Meshtastic;
+    } else if (iv == 2) {
+      out.protocol = core::MeshProtocol::Reticulum;
+    } else {
+      out.protocol = core::MeshProtocol::MeshCore;
+    }
   }
   if (core::web::jsonGetInt(line, len, "t", iv) && iv >= 0 && iv <= 3) {
     out.trigger = static_cast<core::agent::TriggerKind>(iv);
@@ -1209,7 +1215,12 @@ void AgentService::gatherThreadHistory(const core::MeshMessage& triggerMsg,
 
 void AgentService::onIncomingMessage(const core::MeshMessage& msg) {
   if (!initialized_ || !config_.enabled || msg.outgoing || msg.text[0] == '\0') return;
-  if (radio_ == nullptr || !radio_->metrics().enabled || radio_->metrics().listenOnly) return;
+  if (mesh_ == nullptr || msg.protocol != mesh_->activeProtocol()) return;
+  const bool viaReticulumTcp = msg.viaMqtt && msg.protocol == core::MeshProtocol::Reticulum;
+  if (!viaReticulumTcp &&
+      (radio_ == nullptr || !radio_->metrics().enabled || radio_->metrics().listenOnly)) {
+    return;
+  }
   if (workerBusy_.load() || txQueue_.active) return;
 
   char shortName[5]{};
