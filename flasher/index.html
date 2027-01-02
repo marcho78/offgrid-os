@@ -17,21 +17,21 @@
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://offgrid.devsecai.sh/flasher/">
 <meta property="og:title" content="Off-Grid OS Web Flasher — Flash in 30 seconds.">
-<meta property="og:description" content="Install verified MeshCore + Meshtastic + Agentic AI Off-Grid OS onto LILYGO T-Deck Plus or Heltec V3 directly from Chrome or Edge via USB WebSerial.">
+<meta property="og:description" content="Install verified MeshCore + Meshtastic + Agentic AI Off-Grid OS onto LILYGO T-Deck Plus, Heltec V4 (28 dBm), or Heltec V3 directly from Chrome or Edge via USB WebSerial.">
 <meta property="og:image" content="https://offgrid.devsecai.sh/og-flasher.jpg">
 <meta property="og:image:secure_url" content="https://offgrid.devsecai.sh/og-flasher.jpg">
 <meta property="og:image:type" content="image/jpeg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Off-Grid OS Browser USB Flasher for LILYGO T-Deck Plus and Heltec WiFi LoRa 32 V3.">
+<meta property="og:image:alt" content="Off-Grid OS Browser USB Flasher for LILYGO T-Deck Plus, Heltec V4, and Heltec V3.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:site" content="@devsec_ai">
 <meta name="twitter:creator" content="@devsec_ai">
 <meta name="twitter:url" content="https://offgrid.devsecai.sh/flasher/">
 <meta name="twitter:title" content="Off-Grid OS Web Flasher — Flash in 30 seconds.">
-<meta name="twitter:description" content="Zero IDE. Flash verified dual-protocol Off-Grid OS onto LILYGO T-Deck Plus or Heltec V3 straight from your browser.">
+<meta name="twitter:description" content="Zero IDE. Flash verified dual-protocol Off-Grid OS onto LILYGO T-Deck Plus, Heltec V4 (28 dBm), or Heltec V3 straight from your browser.">
 <meta name="twitter:image" content="https://offgrid.devsecai.sh/og-flasher.jpg">
-<meta name="twitter:image:alt" content="Off-Grid OS Browser USB Flasher for LILYGO T-Deck Plus and Heltec V3.">
+<meta name="twitter:image:alt" content="Off-Grid OS Browser USB Flasher for LILYGO T-Deck Plus, Heltec V4, and Heltec V3.">
 <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
 <style>
   :root{
@@ -40,16 +40,16 @@
   }
   *{box-sizing:border-box}
   body{margin:0;background:radial-gradient(56rem 28rem at 50% -10%,rgba(90,215,240,.11),transparent 65%),var(--bg);color:var(--text);font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.5;min-height:100vh;-webkit-font-smoothing:antialiased}
-  .topbar{max-width:980px;margin:0 auto;padding:18px 20px 0;display:flex;align-items:center;justify-content:space-between;font-size:13.5px}
+  .topbar{max-width:1120px;margin:0 auto;padding:18px 20px 0;display:flex;align-items:center;justify-content:space-between;font-size:13.5px}
   .back{color:var(--muted);font-weight:600}
   .back:hover{color:var(--text);text-decoration:none}
-  .wrap{max-width:980px;margin:0 auto;padding:24px 20px 64px}
+  .wrap{max-width:1120px;margin:0 auto;padding:24px 20px 64px}
   .hero{text-align:center;margin-bottom:32px}
   .pill{display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;background:rgba(90,215,240,.12);border:1px solid rgba(90,215,240,.35);color:var(--accent);font-size:12.5px;font-weight:600;letter-spacing:.02em}
   h1{margin:14px 0 8px;font-size:clamp(28px,4.5vw,42px);letter-spacing:-.025em}
   .lead{margin:0 auto;max-width:660px;color:var(--muted);font-size:15.5px}
-  .warn{margin:24px auto 28px;padding:13px 16px;border-radius:12px;background:rgba(245,158,11,.10);border:1px solid rgba(245,158,11,.35);color:#fde68a;font-size:13.5px;max-width:860px}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:20px}
+  .warn{margin:24px auto 28px;padding:13px 16px;border-radius:12px;background:rgba(245,158,11,.10);border:1px solid rgba(245,158,11,.35);color:#fde68a;font-size:13.5px;max-width:920px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:20px}
   .card{background:var(--card);border:1px solid var(--border);border-radius:18px;padding:24px;display:flex;flex-direction:column;gap:14px;box-shadow:0 16px 40px rgba(0,0,0,.35)}
   .card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
   .badge{font-size:11.5px;font-weight:700;padding:4px 9px;border-radius:8px;background:rgba(90,215,240,.12);color:var(--accent);white-space:nowrap}
@@ -76,7 +76,7 @@
     <a class="back" href="../">← Off-Grid OS</a>
     <a class="back" href="https://devsecai.sh/">devsecai.sh</a>
   </div>
-  <a class="back" id="flasherRelLink" href="https://github.com/marcho78/offgrid-os/releases/latest" rel="noopener noreferrer">v0.18.1 Releases ›</a>
+  <a class="back" id="flasherRelLink" href="https://github.com/marcho78/offgrid-os/releases/latest" rel="noopener noreferrer">v0.19.1 Releases ›</a>
 </div>
 <div class="wrap">
   <div class="hero">
@@ -86,7 +86,7 @@
   </div>
 
   <div class="warn">
-    <strong>Antenna Safety:</strong> Always screw on a tuned 915 MHz (US) or 868 MHz (EU) LoRa antenna <em>before</em> powering on either board. Use a USB <strong>data</strong> cable (not a charge-only cable) in desktop Chrome, Edge, or Brave.
+    <strong>Antenna Safety:</strong> Always screw on a tuned 915 MHz (US) or 868 MHz (EU) LoRa antenna <em>before</em> powering on any board (especially Heltec V4 at up to 28 dBm). Use a USB <strong>data</strong> cable (not a charge-only cable) in desktop Chrome, Edge, or Brave.
   </div>
 
   <div class="grid">
@@ -174,6 +174,7 @@
           <span slot="not-allowed">WebSerial requires HTTPS or localhost.</span>
         </esp-web-install-button>
         <div class="links">
+          <a href="https://github.com/marcho78/offgrid-os/blob/main/boards/heltec-v4/README.md" rel="noopener noreferrer">Board Guide ›</a>
           <a href="./firmware/offgrid-os-heltec-v4-ota.bin">Download OTA .bin</a>
         </div>
       </div>
