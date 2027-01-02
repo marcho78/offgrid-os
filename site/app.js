@@ -73,8 +73,13 @@
     },
     console: {
       src: "./screenshots/web-console-overview.png",
-      title: "Embedded Web Console",
-      cap: "Served straight from ESP32 flash · 1-tap protocol switch & live RSSI sparkline."
+      title: "Embedded Web Console & Ctrl+K Command Palette",
+      cap: "Served straight from ESP32 flash · Tri-protocol switcher, grouped sidebar, Ctrl+K Command Palette & live RSSI sparkline."
+    },
+    reticulum: {
+      src: "./screenshots/web-console-reticulum.png",
+      title: "Reticulum LXMF, RNode & Selective LoRa ↔ TCP Gateway",
+      cap: "Standalone LXMF address & offline QR, RNode KISS bridge (:7633 · BLE · USB), TCP Hub failover, and Selective Gateway."
     },
     chat: {
       src: "./screenshots/web-chat-pwa.png",

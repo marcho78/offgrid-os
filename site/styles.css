@@ -615,6 +615,7 @@ img { max-width: 100%; display: block; }
   color: var(--text-3);
 }
 .tile-kicker-green { color: var(--emerald); }
+.tile-kicker-cyan { color: var(--accent); }
 
 .tile h3 {
   margin: 0.35rem 0 0.5rem;
@@ -670,9 +671,10 @@ img { max-width: 100%; display: block; }
 }
 .proto-sub {
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.7rem;
   color: var(--text-3);
   margin-top: 0.15rem;
+  white-space: nowrap;
 }
 
 /* Sculptural Big Stat */
@@ -776,6 +778,67 @@ img { max-width: 100%; display: block; }
   padding: 0.25rem 0.6rem;
   border-radius: 999px;
 }
+
+/* Sculptural Command Palette Preview inside Bento */
+.cmd-preview {
+  border-radius: 16px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.cmd-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.65rem 0.875rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.8125rem;
+  color: var(--text-3);
+}
+.cmd-preview-bar strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.cmd-preview-kbd {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: var(--accent);
+  padding: 0.15rem 0.45rem;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.cmd-preview-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.875rem;
+  font-size: 0.8rem;
+  color: var(--text-2);
+}
+.cmd-preview-row.active {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text);
+  font-weight: 600;
+}
+.cmd-preview-row span {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.cmd-preview-row.active span { color: var(--accent); }
+
+/* Sculptural Gateway Flow Node Highlight (Cyan variant) */
+.agent-node.active-cyan {
+  flex: 1.35;
+  border-color: color-mix(in srgb, var(--accent) 52%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+}
+.agent-node.active-cyan strong { color: var(--accent); }
 
 /* Theme Swatch Row Visual */
 .swatch-row {
@@ -1075,6 +1138,10 @@ html:has(.film[open]) { overflow: hidden; }
 /* ---------- Breakpoints ---------- */
 @media (min-width: 440px) {
   .proto-switch-visual { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (min-width: 600px) {
+  .proto-switch-visual { grid-template-columns: repeat(3, 1fr); }
 }
 
 @media (min-width: 640px) {

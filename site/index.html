@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Off-Grid OS — MeshCore, Meshtastic &amp; Agentic AI for ESP32-S3</title>
-  <meta name="description" content="Off-Grid OS by Devsec AI: open-source dual-protocol MeshCore and Meshtastic OS with autonomous Agentic AI Mode, dual repeater, /chat PWA, and 30-second Web Flasher for LILYGO T-Deck Plus, Heltec V4 (28 dBm), and Heltec V3.">
-  <meta name="keywords" content="Off-Grid OS, MeshCore, Meshtastic, Agentic AI LoRa, LoRa mesh OS, LILYGO T-Deck Plus firmware, Heltec V4 firmware, Heltec V3 firmware, 28 dBm LoRa repeater, ESP32-S3 LoRa, SX1262, off-grid messaging, Devsec AI">
+  <title>Off-Grid OS — MeshCore, Meshtastic, Reticulum &amp; Agentic AI for ESP32-S3</title>
+  <meta name="description" content="Off-Grid OS by Devsec AI: open-source tri-protocol MeshCore, Meshtastic, and Reticulum (LXMF + RNode + Selective LoRa↔TCP Gateway) OS with autonomous Agentic AI Mode, Ctrl+K Command Palette, /chat PWA, and 30-second Web Flasher for LILYGO T-Deck Plus, Heltec V4 (28 dBm), and Heltec V3.">
+  <meta name="keywords" content="Off-Grid OS, MeshCore, Meshtastic, Reticulum, LXMF, RNode, RNode ESP32, Reticulum LoRa Gateway, Agentic AI LoRa, LoRa mesh OS, LILYGO T-Deck Plus firmware, Heltec V4 firmware, Heltec V3 firmware, 28 dBm LoRa repeater, ESP32-S3 LoRa, SX1262, off-grid messaging, Devsec AI">
   <meta name="author" content="Devsec AI (@devsec_ai)">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
   <meta name="application-name" content="Off-Grid OS">
@@ -24,24 +24,24 @@
   <meta property="og:site_name" content="Off-Grid OS">
   <meta property="og:locale" content="en_US">
   <meta property="og:url" content="https://offgrid.devsecai.sh/">
-  <meta property="og:title" content="Off-Grid OS — Both meshes. Zero grid.">
-  <meta property="og:description" content="MeshCore, Meshtastic, and autonomous Agentic AI in one open-source OS for LILYGO T-Deck Plus, Heltec V4 (28 dBm), and Heltec V3. Flash in 30 seconds from your browser.">
+  <meta property="og:title" content="Off-Grid OS — Three meshes. Zero grid.">
+  <meta property="og:description" content="MeshCore, Meshtastic, Reticulum (LXMF + RNode + Selective Gateway), and autonomous Agentic AI in one open-source OS for LILYGO T-Deck Plus, Heltec V4 (28 dBm), and Heltec V3. Flash in 30 seconds from your browser.">
   <meta property="og:image" content="https://offgrid.devsecai.sh/og-card.jpg">
   <meta property="og:image:secure_url" content="https://offgrid.devsecai.sh/og-card.jpg">
   <meta property="og:image:type" content="image/jpeg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Off-Grid OS — Both meshes. Zero grid. MeshCore, Meshtastic, and Agentic AI for LILYGO T-Deck Plus, Heltec V4, and Heltec V3.">
+  <meta property="og:image:alt" content="Off-Grid OS — Three meshes. Zero grid. MeshCore, Meshtastic, Reticulum, and Agentic AI for LILYGO T-Deck Plus, Heltec V4, and Heltec V3.">
 
   <!-- X / Twitter Card -->
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:site" content="@devsec_ai">
   <meta name="twitter:creator" content="@devsec_ai">
   <meta name="twitter:url" content="https://offgrid.devsecai.sh/">
-  <meta name="twitter:title" content="Off-Grid OS — Both meshes. Zero grid.">
-  <meta name="twitter:description" content="MeshCore, Meshtastic, and autonomous Agentic AI in one open-source OS for LILYGO T-Deck Plus, Heltec V4 (28 dBm), and Heltec V3.">
+  <meta name="twitter:title" content="Off-Grid OS — Three meshes. Zero grid.">
+  <meta name="twitter:description" content="MeshCore, Meshtastic, Reticulum (LXMF + RNode + Selective Gateway), and autonomous Agentic AI in one open-source OS for LILYGO T-Deck Plus, Heltec V4 (28 dBm), and Heltec V3.">
   <meta name="twitter:image" content="https://offgrid.devsecai.sh/og-card.jpg">
-  <meta name="twitter:image:alt" content="Off-Grid OS native handheld interface and dual-protocol MeshCore + Meshtastic overview.">
+  <meta name="twitter:image:alt" content="Off-Grid OS native handheld interface and tri-protocol MeshCore + Meshtastic + Reticulum overview.">
 
   <!-- Structured Data (Search Engines & AI Retrieval) -->
   <script type="application/ld+json">
@@ -53,7 +53,7 @@
         "@id": "https://offgrid.devsecai.sh/#website",
         "url": "https://offgrid.devsecai.sh/",
         "name": "Off-Grid OS",
-        "description": "Unified open-source dual-protocol MeshCore and Meshtastic operating system with Agentic AI Mode for ESP32-S3 LoRa radios.",
+        "description": "Unified open-source tri-protocol MeshCore, Meshtastic, and Reticulum (LXMF + RNode + Selective Gateway) operating system with Agentic AI Mode for ESP32-S3 LoRa radios.",
         "publisher": { "@id": "https://offgrid.devsecai.sh/#organization" }
       },
       {
@@ -97,23 +97,27 @@
           "https://offgrid.devsecai.sh/screenshots/tdeck-screen-showcase.png",
           "https://offgrid.devsecai.sh/screenshots/heltec-mobile-showcase.png",
           "https://offgrid.devsecai.sh/screenshots/web-console-overview.png",
+          "https://offgrid.devsecai.sh/screenshots/web-console-reticulum.png",
           "https://offgrid.devsecai.sh/screenshots/web-chat-pwa.png",
           "https://offgrid.devsecai.sh/screenshots/web-console-traceroute.png",
           "https://offgrid.devsecai.sh/screenshots/web-appearance-studio.png"
         ],
-        "description": "Free, open-source (GPL-3.0) dual-protocol LoRa mesh operating system uniting MeshCore (v1.19.0) and Meshtastic (v2.7.26) with built-in autonomous Agentic AI Mode (Grok, OpenAI, or local LAN LLMs with offline fallback), dual-protocol Repeater Mode, 1-click Traceroute, standalone /chat PWA, Appearance Studio, Lua 5.4 apps, offline GPS maps, and dual-slot A/B OTA rollback for LILYGO T-Deck Plus, Heltec WiFi LoRa 32 V4 (up to 28 dBm PA + L76K GPS + 2 MB PSRAM), and Heltec WiFi LoRa 32 V3.",
+        "description": "Free, open-source (GPL-3.0) tri-protocol LoRa mesh operating system uniting MeshCore (v1.19.0), Meshtastic (v2.7.26), and Reticulum (v1.6.2 standalone LXMF, RNode KISS bridge over TCP :7633 / BLE / USB, and opt-in Selective LoRa↔TCP Gateway) with built-in autonomous Agentic AI Mode (Grok, OpenAI, or local LAN LLMs with offline fallback), tri-protocol Repeater Mode, Ctrl+K Command Palette Web Console, standalone /chat PWA, 1-click Traceroute, Appearance Studio, Lua 5.4 apps, offline GPS maps, and dual-slot A/B OTA rollback for LILYGO T-Deck Plus, Heltec WiFi LoRa 32 V4 (up to 28 dBm PA + L76K GPS + 2 MB PSRAM), and Heltec WiFi LoRa 32 V3.",
         "featureList": [
-          "1-tap dual-protocol switching between MeshCore (v1.19.0) and Meshtastic (v2.7.26) plus Raw LoRa",
-          "Autonomous Agentic AI Mode for LoRa DMs, mentions, and channel check-ins via Grok (xAI), OpenAI, or custom local LAN LLMs (Ollama/vLLM) with anti-loop guardrails, offline away-message fallback, and MicroSD JSONL catch-up history",
-          "Protocol-compliant dual-protocol Repeater Mode (OFF by default) with full-path loop detection, SNR backoff, and duty-cycle guardrails",
-          "Embedded mobile-first Web Console (/) and installable standalone /chat PWA with per-message hop counts, native Meshtastic reply threading, and repeater paths",
+          "1-tap tri-protocol switching between MeshCore (v1.19.0), Meshtastic (v2.7.26), and Reticulum (v1.6.2 LXMF + RNode) plus Raw LoRa",
+          "Native standalone Reticulum 1.6.2 + LXMF messaging engine on ESP32-S3 (including 0-PSRAM Heltec V3) with cryptographic delivery proofs, Link keepalive echo, 0-round LXMF peer stamps, offline lxma:// QR sharing, and optional Auto-Announce",
+          "RNode KISS Bridge over TCP :7633, BLE NUS, and USB Serial compatible with Columba, Sideband, Reticulum MeshChat, and rnsd",
+          "Opt-in Reticulum TCP Hub (RMAP World, Beleth US, Interloper EU, or private rnsd with exponential backoff & auto-failover) plus Selective LoRa↔TCP Gateway with RNS 1.6.2 tunnel.synthesize, local announce caching, hold-and-probe path auto-heal, and 12 TX/min anti-flood caps",
+          "Autonomous Agentic AI Mode across MeshCore, Meshtastic, and Reticulum (LoRa & TCP Hub DMs) via Grok (xAI), OpenAI, or custom local LAN LLMs (Ollama/vLLM) with anti-loop guardrails, offline away-message fallback, persistent status indicator, and MicroSD JSONL catch-up history",
+          "Protocol-compliant tri-protocol Repeater Mode (OFF by default) with full-path loop detection, SNR backoff, Reticulum multi-hop LoRa relay, and duty-cycle guardrails",
+          "Reorganized mobile-first Web Console (/) with grouped sidebar, focused sub-tabs, Ctrl+K Command Palette, and installable standalone /chat PWA with per-message hop counts, native Meshtastic reply_id threading, and repeater paths",
           "1-click Traceroute & Path Diagnostics for MeshCore and Meshtastic with per-hop SNR and latency",
           "40+ curated channel catalog and 1-click Meshtastic channel URL import/export",
           "Appearance Studio with 6 themes, custom hex pickers, and synced photo wallpapers",
           "Native LVGL 9 handheld OS on LILYGO T-Deck Plus with 376 Noto Emoji, offline GPS maps, sandboxed Lua 5.4 MicroSD apps, and E2EE Secure Notes",
           "High-power Heltec WiFi LoRa 32 V4 support (auto-detected GC1109/KCT8103L PA up to 28 dBm, 2 MB PSRAM simultaneous Wi-Fi + BLE, plug-and-play L76K GPS, solar charging)",
           "Headless 128x64 OLED + 1-button PRG field controls (2x BLE, 3x MC/MT, 4x Hotspot AP) on Heltec WiFi LoRa 32 V3 & V4",
-          "Dual-slot A/B Wi-Fi & MicroSD OTA updates with SHA-256 verification and automatic boot rollback",
+          "Dual-slot A/B Wi-Fi & MicroSD OTA updates with Stable/Beta browser update channels, SHA-256 verification, and automatic boot rollback",
           "30-second Browser WebSerial USB Flasher and 1-command CLI flasher"
         ]
       }
@@ -193,10 +197,10 @@
 
         <h1>Off-Grid OS</h1>
 
-        <p class="hero-lead">Both meshes. Zero grid.</p>
+        <p class="hero-lead">Three meshes. Zero grid.</p>
 
         <p class="hero-sub">
-          MeshCore, Meshtastic, and autonomous Agentic AI in one native operating system for LILYGO T-Deck Plus, Heltec V4, and Heltec V3.
+          MeshCore, Meshtastic, Reticulum, and autonomous Agentic AI in one native operating system for LILYGO T-Deck Plus, Heltec V4, and Heltec V3.
         </p>
 
         <div class="hero-actions">
@@ -225,6 +229,7 @@
           <div class="seg-bar" role="tablist" aria-label="Interface views">
             <button class="seg-btn" role="tab" type="button" aria-selected="true" data-shot="tdeck">T-Deck OS</button>
             <button class="seg-btn" role="tab" type="button" aria-selected="false" data-shot="console">Web Console</button>
+            <button class="seg-btn" role="tab" type="button" aria-selected="false" data-shot="reticulum">Reticulum</button>
             <button class="seg-btn" role="tab" type="button" aria-selected="false" data-shot="chat">/chat PWA</button>
             <button class="seg-btn" role="tab" type="button" aria-selected="false" data-shot="heltec">Heltec Mobile</button>
             <button class="seg-btn" role="tab" type="button" aria-selected="false" data-shot="trace">Traceroute</button>
@@ -319,23 +324,28 @@
         </div>
 
         <div class="bento">
-          <!-- Row 1: Dual Protocol + Dual Repeater -->
+          <!-- Row 1: Tri-Protocol + Tri-Protocol Repeater -->
           <article class="tile span-7">
             <div>
-              <div class="tile-kicker">Dual-Protocol SX1262</div>
+              <div class="tile-kicker">Tri-Protocol SX1262</div>
               <h3>Switch meshes in one tap.</h3>
-              <p>Independent saved presets, keys, and BLE profiles for MeshCore, Meshtastic, and Raw LoRa — plus 40+ curated channels and Meshtastic URL import.</p>
+              <p>Independent saved presets, keys, and BLE profiles for MeshCore, Meshtastic, Reticulum, and Raw LoRa — plus 40+ curated channels and Meshtastic URL import.</p>
             </div>
             <div class="proto-switch-visual" aria-hidden="true">
-              <div class="proto-chip active">
-                <div class="proto-name">MeshCore <span class="proto-dot"></span></div>
+              <div class="proto-chip">
+                <div class="proto-name">MeshCore</div>
                 <div class="proto-freq">927.875 MHz</div>
-                <div class="proto-sub">SF7 · BW 62.5 · 22 dBm</div>
+                <div class="proto-sub">SF7 · BW62.5 · v1.19</div>
               </div>
               <div class="proto-chip">
                 <div class="proto-name">Meshtastic</div>
                 <div class="proto-freq">906.875 MHz</div>
-                <div class="proto-sub">SF11 · BW 250 · 22 dBm</div>
+                <div class="proto-sub">SF11 · BW250 · v2.7</div>
+              </div>
+              <div class="proto-chip active">
+                <div class="proto-name">Reticulum <span class="proto-dot"></span></div>
+                <div class="proto-freq">914.625 MHz</div>
+                <div class="proto-sub">SF11 · LXMF · RNode</div>
               </div>
             </div>
           </article>
@@ -343,18 +353,73 @@
           <article class="tile span-5">
             <div>
               <div class="tile-kicker">Polite by Default</div>
-              <h3>Dual-Protocol Repeater.</h3>
-              <p>Flood &amp; direct relay for both networks with full-path loop detection, SNR backoff, and up to 28 dBm PA output on Heltec V4 (22 dBm on T-Deck / V3).</p>
+              <h3>Tri-Protocol Repeater.</h3>
+              <p>Flood &amp; direct relay across MeshCore, Meshtastic, and Reticulum LoRa with loop detection, SNR backoff, and up to 28 dBm PA on Heltec V4.</p>
             </div>
             <div class="big-metric big-metric-amber">28<span>dBm</span></div>
           </article>
 
-          <!-- Row 2: Visual Showcase Pair (/chat + Traceroute) -->
+          <!-- Row 2: Native Reticulum + Selective Gateway + Ctrl+K Command Palette -->
+          <article class="tile span-7">
+            <div>
+              <div class="tile-kicker tile-kicker-cyan">Reticulum 1.6.2 · LXMF · RNode</div>
+              <h3>Native Reticulum &amp; Selective Gateway.</h3>
+              <p>Standalone LXMF messaging with cryptographic proofs, offline <span class="mono">lxma://</span> QR codes, RNode KISS bridge (TCP <span class="mono">:7633</span> · BLE · USB for Columba &amp; Sideband), and an opt-in LoRa ↔ TCP Gateway that bridges local LoRa nodes cross-country without flooding the air.</p>
+            </div>
+            <div class="agent-flow" aria-hidden="true">
+              <div class="agent-steps">
+                <div class="agent-node">
+                  <span class="agent-lbl">Field LoRa</span>
+                  <strong>LXMF · RNode KISS</strong>
+                </div>
+                <span class="agent-arrow">↔</span>
+                <div class="agent-node active-cyan">
+                  <span class="agent-lbl">Selective Gateway</span>
+                  <strong>tunnel.synth · 12 TX/m</strong>
+                </div>
+                <span class="agent-arrow">↔</span>
+                <div class="agent-node">
+                  <span class="agent-lbl">TCP Hub</span>
+                  <strong>Beleth · RMAP</strong>
+                </div>
+              </div>
+              <div class="agent-tags">
+                <span>OFF by default</span>
+                <span>0-PSRAM Safe</span>
+                <span>Auto-Failover + Path Auto-Heal</span>
+                <span>Columba &amp; Sideband</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="tile span-5">
+            <div>
+              <div class="tile-kicker">Reorganized Console</div>
+              <h3>Control at Ctrl+K speed.</h3>
+              <p>Grouped sidebar, clean sub-tabs across every settings page, and a Raycast-style Command Palette to jump or run any action in two keystrokes.</p>
+            </div>
+            <div class="cmd-preview" aria-hidden="true">
+              <div class="cmd-preview-bar">
+                <span><strong>Command Palette</strong> · Jump or run…</span>
+                <span class="cmd-preview-kbd">Ctrl K</span>
+              </div>
+              <div class="cmd-preview-row active">
+                <div>⚡ Show Reticulum QR Code</div>
+                <span>Action ↵</span>
+              </div>
+              <div class="cmd-preview-row">
+                <div>⚙ Selective LoRa ↔ TCP Gateway</div>
+                <span>Reticulum</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Row 3: Visual Showcase Pair (/chat + Traceroute) -->
           <article class="tile span-6">
             <div>
               <div class="tile-kicker">Standalone PWA · /chat</div>
               <h3>Chat from any phone.</h3>
-              <p>Served straight from flash. Toggle per-message RSSI, SNR, Direct status, and repeater routes like <span class="mono">0xEE → 0x4A</span>.</p>
+              <p>Served straight from flash across all three networks with native Meshtastic <span class="mono">reply_id</span> threading, LXMF proofs, RSSI/SNR, and repeater routes like <span class="mono">0xEE → 0x4A</span>.</p>
             </div>
             <button class="tile-media" type="button" data-lb-src="./screenshots/web-chat-pwa.png" data-lb-title="Standalone /chat PWA">
               <img src="./screenshots/web-chat-pwa.png" alt="Standalone /chat PWA showing multi-hop routes" loading="lazy">
@@ -372,18 +437,18 @@
             </button>
           </article>
 
-          <!-- Row 3: Agentic AI Mode + Appearance Studio -->
+          <!-- Row 4: Agentic AI Mode + Appearance Studio -->
           <article class="tile span-7">
             <div>
               <div class="tile-kicker tile-kicker-green">Agentic AI Mode</div>
               <h3>An AI agent on your radio.</h3>
-              <p>Autonomously answers LoRa DMs and <span class="mono">@mentions</span> using Grok, OpenAI, or your local LAN LLM — with offline fallback, anti-loop guardrails, and catch-up logs.</p>
+              <p>Autonomously answers MeshCore, Meshtastic, and Reticulum (LoRa &amp; TCP Hub) DMs and <span class="mono">@mentions</span> using Grok, OpenAI, or your local LAN LLM — with persistent status indicator, offline fallback, anti-loop guardrails, and catch-up logs.</p>
             </div>
             <div class="agent-flow" aria-hidden="true">
               <div class="agent-steps">
                 <div class="agent-node">
                   <span class="agent-lbl">Trigger</span>
-                  <strong>DM · @mention</strong>
+                  <strong>MC · MT · RNS DMs</strong>
                 </div>
                 <span class="agent-arrow">→</span>
                 <div class="agent-node active">
@@ -392,7 +457,7 @@
                 </div>
                 <span class="agent-arrow">→</span>
                 <div class="agent-node">
-                  <span class="agent-lbl">Over LoRa</span>
+                  <span class="agent-lbl">Over Mesh</span>
                   <strong>≤154B · Anti-Loop</strong>
                 </div>
               </div>
@@ -420,12 +485,12 @@
             </div>
           </article>
 
-          <!-- Row 4: Failsafe OTA + Field Toolkit -->
+          <!-- Row 5: Failsafe OTA + Field Toolkit -->
           <article class="tile span-6">
             <div>
               <div class="tile-kicker">Failsafe Updates</div>
-              <h3>A/B OTA + Rollback.</h3>
-              <p>SHA-256 verified Wi-Fi or MicroSD flashing with automatic rollback if a new image fails boot checks.</p>
+              <h3>A/B OTA + Stable / Beta.</h3>
+              <p>SHA-256 verified Wi-Fi or MicroSD flashing with browser-only Stable &amp; Beta update checks (radio stays 100% off-grid) and automatic boot rollback.</p>
             </div>
             <div class="ota-visual" aria-hidden="true">
               <span class="ota-slot live">app0 ✓</span>
@@ -438,9 +503,9 @@
             <div>
               <div class="tile-kicker">Field Toolkit</div>
               <h3>Maps, Lua 5.4 &amp; E2EE.</h3>
-              <p>Offline GPS map tiles, sandboxed Lua 5.4 MicroSD apps, encrypted Secure Notes, and 24 host-tested C++17 suites.</p>
+              <p>Offline GPS map tiles, sandboxed Lua 5.4 MicroSD apps, encrypted Secure Notes, and 26 host-tested C++17 suites.</p>
             </div>
-            <div class="big-metric">115+<span>tests</span></div>
+            <div class="big-metric">135<span>tests</span></div>
           </article>
         </div>
 
@@ -452,34 +517,36 @@
               <h4>Radio &amp; Mesh Protocols</h4>
               <ul>
                 <li><strong>MeshCore</strong><span>v1.19.0 · Comp v14</span></li>
-                <li><strong>Meshtastic</strong><span>v2.7.26 · PKC + PSK</span></li>
+                <li><strong>Meshtastic</strong><span>v2.7.26 · PKC + reply_id</span></li>
+                <li><strong>Reticulum</strong><span>v1.6.2 · LXMF + Stamps</span></li>
+                <li><strong>RNode KISS Bridge</strong><span>TCP :7633 · BLE · USB</span></li>
+                <li><strong>LXMF Identity</strong><span>23.5b Stamp · lxma:// QR</span></li>
                 <li><strong>Raw LoRa</strong><span>Custom SF/BW/CR</span></li>
                 <li><strong>SX1262 Fixes</strong><span>Errata 15.1 · 0x8B5</span></li>
                 <li><strong>Channel Catalog</strong><span>40+ curated rooms</span></li>
                 <li><strong>MT Channel URL</strong><span>Import &amp; Export</span></li>
                 <li><strong>Path Diagnostics</strong><span>Traceroute + Trace</span></li>
-                <li><strong>Message Hops</strong><span>Toggleable + Route</span></li>
                 <li><strong>Client Role</strong><span>CLIENT_MUTE default</span></li>
                 <li><strong>TX Guardrail</strong><span>&lt;17 dBm warning</span></li>
               </ul>
             </div>
 
             <div class="spec-group">
-              <h4>Repeater, Web &amp; Connectivity</h4>
+              <h4>Gateway, Repeater &amp; Web</h4>
               <ul>
-                <li><strong>Dual Repeater</strong><span>Flood + Direct (OFF)</span></li>
+                <li><strong>Tri-Protocol Relay</strong><span>MC · MT · RNS (OFF)</span></li>
+                <li><strong>RNS TCP Hub</strong><span>Backoff · Auto-Failover</span></li>
+                <li><strong>LoRa↔TCP Gateway</strong><span>12 TX/m · tunnel.synth</span></li>
+                <li><strong>TCP Path Auto-Heal</strong><span>Hold &amp; Stamped PR</span></li>
                 <li><strong>Loop &amp; Duty Guard</strong><span>Full-path · 10% cap</span></li>
-                <li><strong>Web Console (/)</strong><span>Gzip · Chunked HTTP</span></li>
+                <li><strong>Web Console (/)</strong><span>Sub-tabs · Ctrl+K</span></li>
                 <li><strong>Chat PWA (/chat)</strong><span>Installable · Offline</span></li>
-                <li><strong>Appearance</strong><span>6 themes · Wallpapers</span></li>
-                <li><strong>BLE Companion</strong><span>Per-profile MACs</span></li>
-                <li><strong>TCP Companion</strong><span>:5000 MC · :4403 MT</span></li>
-                <li><strong>Heltec Controls</strong><span>2×BLE · 3×RF · 4×AP</span></li>
-                <li><strong>Heltec V4 FEM</strong><span>GC1109/KCT8103L 28dBm</span></li>
-                <li><strong>Heltec V4 GPS</strong><span>L76K · Solar · PSRAM</span></li>
+                <li><strong>BLE Companion</strong><span>MC · MT · RNode · HID</span></li>
+                <li><strong>TCP Companion</strong><span>:5000 · :4403 · :7633</span></li>
+                <li><strong>Heltec V4 FEM/GPS</strong><span>28dBm PA · L76K · Solar</span></li>
+                <li><strong>Wi-Fi Power Save</strong><span>Opt-in · OFF default</span></li>
                 <li><strong>MQTT Bridge</strong><span>Optional · OFF default</span></li>
-                <li><strong>Agentic AI Mode</strong><span>Grok · OpenAI · LAN</span></li>
-                <li><strong>Agent Guardrails</strong><span>Cooldown · Fallback</span></li>
+                <li><strong>Agentic AI Mode</strong><span>MC · MT · RNS · LAN LLM</span></li>
               </ul>
             </div>
 
@@ -488,14 +555,15 @@
               <ul>
                 <li><strong>Native UI</strong><span>LVGL 9 · 25+ screens</span></li>
                 <li><strong>Emoji &amp; Input</strong><span>376 Noto · Trackball</span></li>
+                <li><strong>Status Indicators</strong><span>Persistent Agent Badge</span></li>
                 <li><strong>GNSS &amp; Maps</strong><span>MIA-M10Q · SD Tiles</span></li>
                 <li><strong>Lua 5.4 Studio</strong><span>Sandboxed /apps/</span></li>
                 <li><strong>Screen Mirror</strong><span>Lossless RLE RGB565</span></li>
                 <li><strong>Secure Notes</strong><span>E2EE across 3 modes</span></li>
                 <li><strong>Cryptography</strong><span>Ed25519 · X25519 · AES</span></li>
-                <li><strong>OTA Safety</strong><span>Dual A/B + Rollback</span></li>
+                <li><strong>OTA Safety</strong><span>Dual A/B · Stable/Beta</span></li>
                 <li><strong>NVS Persistence</strong><span>ABI-safe keys</span></li>
-                <li><strong>CI Verification</strong><span>115+ host unit tests</span></li>
+                <li><strong>CI Verification</strong><span>26 suites · 135 tests</span></li>
               </ul>
             </div>
           </div>

@@ -12,9 +12,9 @@
 
 ## 1. Executive Summary
 
-Off-Grid OS is a unified, open-source C++17 embedded operating system and dual-protocol LoRa mesh firmware for ESP32-S3 SX1262 hardware. It eliminates the need to dedicate separate radios or constantly reflash firmware when participating in both **MeshCore** and **Meshtastic** networks.
+Off-Grid OS is a unified, open-source C++17 embedded operating system and tri-protocol LoRa mesh firmware for ESP32-S3 SX1262 hardware. It eliminates the need to dedicate separate radios or constantly reflash firmware when participating in **MeshCore**, **Meshtastic**, and **Reticulum (LXMF + RNode)** networks.
 
-Uniquely among LoRa mesh firmwares, Off-Grid OS ships a built-in **Agentic AI Mode** capable of autonomously answering incoming LoRa direct messages and `@mentions` over either protocol using **Grok (xAI)**, **OpenAI**, or **local OpenAI-compatible LAN LLMs** (Ollama, LM Studio, vLLM, llama.cpp), backed by offline fallback away-messages, strict anti-loop airtime guardrails, and persistent MicroSD JSONL catch-up histories.
+Uniquely among LoRa mesh firmwares, Off-Grid OS combines native standalone **Reticulum v1.6.2 / LXMF + RNode KISS + Selective LoRa ↔ TCP Gateway** support with a built-in **Agentic AI Mode** capable of autonomously answering incoming MeshCore, Meshtastic, and Reticulum direct messages and `@mentions` using **Grok (xAI)**, **OpenAI**, or **local OpenAI-compatible LAN LLMs** (Ollama, LM Studio, vLLM, llama.cpp), backed by offline fallback away-messages, strict anti-loop airtime guardrails, and persistent MicroSD JSONL catch-up histories.
 
 ---
 
@@ -28,7 +28,7 @@ All three boards compile from the same repository and ship ready-to-flash USB fa
 - **Radio:** Semtech SX1262 LoRa (915 MHz US / 868 MHz EU / regional presets, up to 22 dBm)
 - **Peripherals:** MIA-M10Q / L76K GNSS GPS with Sky Plot & offline MicroSD map tiles, MAX98357A speaker & ES7210 mic, MicroSD storage
 - **Capacities:** 48 channel slots, 160 peers, 96 saved messages
-- **Unique Features:** 25+ native LVGL 9 screens, 376-glyph Noto Emoji font, Universal Search, Quick Controls, sandboxed Lua 5.4 MicroSD app runtime (`/apps/`), lossless RLE RGB565 live Screen Mirror, real LCD + Wi-Fi modem sleep
+- **Unique Features:** 25+ native LVGL 9 screens with persistent Agent status badge, 376-glyph Noto Emoji font, Universal Search, Quick Controls, sandboxed Lua 5.4 MicroSD app runtime (`/apps/`), lossless RLE RGB565 live Screen Mirror, real LCD + opt-in Wi-Fi modem sleep
 - **Bootloader Entry:** Hold Trackball Center Click (GPIO 0) + tap left-side RST button
 
 ### Heltec WiFi LoRa 32 V4 (`heltec_v4`) — Added in v0.19
@@ -37,32 +37,35 @@ All three boards compile from the same repository and ship ready-to-flash USB fa
 - **Radio & PA/FEM:** Semtech SX1262 + auto-detected external PA/LNA (`GC1109` on V4.0/V4.2, `KCT8103L` on V4.3) up to **28 dBm** TX
 - **Peripherals:** Plug-and-play **Quectel L76K GPS** auto-detect on the 8-pin SH1.25 GNSS socket, dedicated solar panel charging input, simultaneous **Wi-Fi + Bluetooth LE**
 - **Capacities:** Full 48 channel slots, 160 peers, 96 saved messages
-- **Role:** High-power 28 dBm solar repeater, GPS mobile companion node, or simultaneous Wi-Fi + BLE AI Agent gateway
+- **Role:** High-power 28 dBm solar repeater, Selective Reticulum LoRa ↔ TCP Gateway, GPS mobile companion node, or simultaneous Wi-Fi + BLE AI Agent gateway
 - **Bootloader Entry:** Hold PRG (GPIO 0) + tap RST button
 
 ### Heltec WiFi LoRa 32 V3 (`heltec_v3`)
 - **MCU & Memory:** ESP32-S3, 8 MB Flash, 0 MB PSRAM (`COMPACT_RAM` static ring bounds)
 - **Display & Input:** 128×64 SSD1306 OLED + multi-action `PRG` field button:
-  - `1× PRG`: Cycle OLED telemetry pages
+  - `1× PRG`: Cycle OLED telemetry pages (with Agent active header indicator)
   - `2× PRG`: Toggle Wi-Fi / BLE companion mode
-  - `3× PRG`: Switch MeshCore ↔ Meshtastic live
+  - `3× PRG`: Switch active mesh network live
   - `4× PRG`: Start Field Hotspot AP (`OffGrid-XXXX`) for phone configuration with zero LAN
 - **Radio:** Semtech SX1262 LoRa with external SMA antenna connector (up to 22 dBm)
-- **Capacities:** 24 channel slots, 40 peers, 32 saved messages
-- **Role:** Ultra-compact mobile companion node, Wi-Fi gateway, AI Agent gateway, or 24/7 dual-protocol ridge repeater
+- **Capacities:** 24 channel slots, 40 peers, 32 saved messages (including full standalone Reticulum + LXMF with zero PSRAM)
+- **Role:** Ultra-compact mobile companion node, standalone Reticulum LoRa node, Wi-Fi gateway, AI Agent gateway, or 24/7 tri-protocol ridge repeater
 - **Bootloader Entry:** Hold PRG (GPIO 0) + tap RST button
 
 ---
 
-## 3. Dual-Protocol Radio & Mesh Architecture
+## 3. Tri-Protocol Radio & Mesh Architecture
 
-- **MeshCore:** Wire-compatible with MeshCore `v1.19.0` and BLE/TCP Companion Protocol `v14` (TCP port `5000`). Supports `#hashtag` public/room channels, Ed25519 + X25519 + AES encryption, direct & flood routing, and repeater path visibility (`0xEE → 0x4A`).
-- **Meshtastic:** Wire-compatible with Meshtastic `v2.7.26` and BLE/TCP Companion Protocol (TCP port `4403`). Supports PSK channels, PKI/PKC direct messaging, Meshtastic Channel URL import & export (`https://meshtastic.org/e/#...` & `?add=true`), and `CLIENT_MUTE` (default) vs `CLIENT` role toggle.
+- **MeshCore:** Wire-compatible with MeshCore `v1.19.0` and BLE/TCP Companion Protocol `v14` (TCP port `5000`). Supports `#hashtag` public/room channels, Ed25519 + X25519 + AES encryption, direct & flood routing, repeater self-echo confirmation, and repeater path visibility (`0xEE → 0x4A`).
+- **Meshtastic:** Wire-compatible with Meshtastic `v2.7.26` and BLE/TCP Companion Protocol (TCP port `4403`). Supports PSK channels, PKI/PKC direct messaging, native `Data.reply_id` message threading, Meshtastic Channel URL import & export (`https://meshtastic.org/e/#...` & `?add=true`), and `CLIENT_MUTE` (default) vs `CLIENT` role toggle.
+- **Reticulum (`v1.6.2`):** Full 3-phase native integration running on all three boards (including 0-PSRAM Heltec V3):
+  - **Phase 1 — RNode KISS Bridge:** Compatible with **Columba**, **Sideband**, **Reticulum MeshChat**, and **`rnsd`** over **TCP `:7633`**, **BLE NUS** (`RNode` BLE profile), and **USB Serial**, with ephemeral host RF configuration and automatic radio restore on detach.
+  - **Phase 2 — Native Standalone LXMF Engine:** Generates persistent Ed25519/X25519 Reticulum identity + 23.5-bit destination stamp, supports encrypted LXMF opportunistic and Link DMs with cryptographic delivery proofs (`delivered` checkmarks), Link keepalive echo (`0xFF → 0xFE`), automatic 0-round LXMF peer stamp mining (capped at cost `<= 16`), offline `lxma://` QR code modal (scannable directly in Columba/Sideband), and optional periodic Auto-Announce (`Off` by default).
+  - **Phase 3 — Opt-In TCP Hub & Selective LoRa ↔ TCP Gateway (OFF by default):** Connects over Wi-Fi (`TCPClientInterface` HDLC) to verified community hubs (`RMAP World`, `Beleth US`, `Interloper EU`) or private `rnsd`, with polite exponential backoff (`5s → 60s`) and automatic public hub failover in RAM. When Selective Gateway is enabled, bridges local LoRa Reticulum nodes cross-country without flooding internet announces onto LoRa (12 TX/min + duty-cycle cap), caches signed local announces in flash (`/mesh/rns_ann.bin`) to answer TCP `PATH_REQUEST`s with zero LoRa airtime, sends RNS 1.6.2 `rnstransport.tunnel.synthesize` + polite LoRa refresh nudge on reconnect, and holds/probes stale TCP peer routes via TCP-only stamped `PATH_REQUEST` before forwarding.
 - **Raw LoRa:** Direct custom SF / BW / CR / Frequency testing mode.
-- **SX1262 Hardware Reliability:** Includes Semtech SX1262 Errata 15.1 RX sensitivity patch, `0x8B5` register handling, continuous AGC watchdog, and a Low-TX-Power guardrail warning below 17 dBm.
+- **SX1262 Hardware Reliability:** Includes Semtech SX1262 Errata 15.1 RX sensitivity patch, `0x8B5` register handling, continuous AGC watchdog, adaptive half-duplex LoRa turnaround, and a Low-TX-Power guardrail warning below 17 dBm.
 - **Channel Catalog:** 40+ curated channels (WCMesh, SoCal, tech, and Meshtastic presets) browsable in Web Console, `/chat` PWA, and T-Deck touchscreen.
 - **1-Click Traceroute & Path Diagnostics:** Native Meshtastic Port 70 Traceroute and MeshCore `0x09` Path Trace displaying outbound and return repeater hops with per-hop SNR and round-trip latency.
-- **Toggleable Message Hop Info:** Optional per-message hop count & relay node indicator (`0 hops (Direct)`, MeshCore hop chains, Meshtastic `via 0x7E`) synchronized across Web Console, `/chat`, and T-Deck UI.
 
 ---
 
@@ -70,22 +73,22 @@ All three boards compile from the same repository and ship ready-to-flash USB fa
 
 Off-Grid OS includes a native, zero-heap C++17 **Agentic AI Mode** that runs on LILYGO T-Deck Plus, Heltec V4, and Heltec V3 (disabled by default on fresh installs):
 
+- **Supported Networks:** Works across **MeshCore**, **Meshtastic**, and **Reticulum** (both LoRa and TCP Hub DMs, tagged with `RNS` in activity logs).
 - **Supported AI Providers:**
   - **Grok (xAI)** (`api.x.ai`, e.g., `grok-3-mini`)
   - **OpenAI / ChatGPT** (`api.openai.com`)
   - **Custom OpenAI-Compatible Endpoint** — works with self-hosted local LAN LLMs (Ollama, LM Studio, vLLM, llama.cpp, OpenRouter) without requiring cloud API keys when running locally.
 - **Autonomous Triggers:** Direct Messages, `@mentions`, and optional configurable public channel participation.
 - **Airtime & Anti-Loop Guardrails:** Per-peer cooldown (default 45s), public channel cooldown (default 120s), max consecutive replies per peer (default 4), hourly reply cap (default 20/hr), and smart LoRa multi-packet sentence/word splitting (`<= 154 chars` per LoRa frame, max 2 chunks).
-- **Offline Fallback:** Automatically sends a customizable away-message over LoRa if Wi-Fi or the upstream LLM endpoint is unreachable.
+- **Offline Fallback & Status Visibility:** Automatically sends a customizable away-message over LoRa if Wi-Fi or the upstream LLM endpoint is unreachable, with a persistent top-bar/OLED indicator when armed.
 - **Thread Memory & Catch-Up Logs:** Gathers per-thread conversation history before prompting and persists structured JSONL logs to MicroSD (`/logs/agent_history.jsonl`) with configurable retention, auto-rotation, and "Since Last Catch-Up" bookmarking.
-- **Safety & Privacy:** Custom operator persona with strict default instructions never to leak private data or GPS coordinates.
 
 ---
 
-## 5. Dual-Protocol Repeater Mode
+## 5. Tri-Protocol Repeater Mode
 
 - **Safe Default:** Repeater Mode is **OFF** by default on fresh installs.
-- **Dual Network Support:** Operates as a protocol-compliant flood & direct repeater on whichever active network (MeshCore or Meshtastic) is configured.
+- **Tri-Network Support:** Operates as a protocol-compliant flood & direct repeater across **MeshCore**, **Meshtastic**, and opt-in multi-hop LoRa **Reticulum** transport relay.
 - **Polite RF Controls:** Full-path loop detection, deduplication cache, configurable hop limits, SNR-weighted backoff delay, duty-cycle guard (10% cap), and periodic node adverts.
 
 ---
@@ -93,9 +96,10 @@ Off-Grid OS includes a native, zero-heap C++17 **Agentic AI Mode** that runs on 
 ## 6. Embedded Web Console, `/chat` PWA & Customization
 
 - **Zero External Server Required:** Both `/` (Web Console) and `/chat` (installable standalone PWA) are gzip-compressed directly into ESP32 flash and streamed via chunked HTTP.
+- **Reorganized Control Panel & `Ctrl+K` Command Palette:** Grouped sidebar (`Mesh` / `Tools` / `System`), focused sub-tabs across `Connectivity`, `Radio & RF`, `Settings`, and `Agent Mode`, and a centered **`Ctrl+K` / `⌘K` / `/` Command Palette** for instant actions, page navigation, and setting jumps.
 - **Adaptive Hardware UI:** Automatically displays T-Deck-specific features (Screen Mirror, GPS Map, Lua Studio, SD File Manager) on T-Deck Plus, enables GPS controls on Heltec V4, and presents a clean mobile navigation bar on headless Heltec V3 & V4.
 - **Appearance Studio:** 6 built-in color themes, custom hex color pickers, and photo wallpaper upload synced live across T-Deck's LVGL display, Web Console, and `/chat` PWA.
-- **Security & Reliability:** E2EE Secure Notes across 3 key modes, dual-slot A/B OTA (`app0`/`app1`) with SHA-256 verification and automatic boot-failure rollback, ABI-safe NVS persistence, and 24 native C++17 host unit test suites (115+ test cases verified in CI).
+- **Networking & OTA Safety:** Defaults to `WIFI_PS_NONE` (with opt-in Wi-Fi Power Save / Modem Sleep toggle), E2EE Secure Notes across 3 key modes, dual-slot A/B OTA (`app0`/`app1`) with browser-only **Stable & Beta** update checks (`flasher/latest.json` & `flasher/beta.json`, radio stays 100% off-grid), SHA-256 verification, automatic boot rollback, ABI-safe NVS persistence, and **26 native C++17 host unit test suites (135 test cases verified in CI)**.
 
 ---
 
@@ -108,24 +112,27 @@ Off-Grid OS includes a native, zero-heap C++17 **Agentic AI Mode** that runs on 
    - T-Deck Plus: `./tools/flash.sh --board tdeck_plus --release v0.19.1`
    - Heltec V4: `./tools/flash.sh --board heltec_v4 --release v0.19.1`
    - Heltec V3: `./tools/flash.sh --board heltec_v3 --release v0.19.1`
-3. **Wi-Fi OTA Update (existing Off-Grid OS devices):** Upload `offgrid-os-v0.19.1-tdeck-plus-ota.bin`, `offgrid-os-v0.19.1-heltec-v4-ota.bin`, or `offgrid-os-v0.19.1-heltec-v3-ota.bin` via Web Console → System / OTA.
+3. **Wi-Fi OTA Update (existing Off-Grid OS devices):** Upload `offgrid-os-v0.19.1-tdeck-plus-ota.bin`, `offgrid-os-v0.19.1-heltec-v4-ota.bin`, or `offgrid-os-v0.19.1-heltec-v3-ota.bin` via Web Console → Settings → Firmware & Backup (or switch between Stable & Beta channels in the browser).
 4. **Build from Source (PlatformIO):** `pio run -e tdeck_plus -t upload`, `pio run -e heltec_v4 -t upload`, or `pio run -e heltec_v3 -t upload`.
 
 ---
 
 ## 8. Frequently Asked Questions (Factual Reference)
 
-**Q: Can one ESP32-S3 LoRa radio run both MeshCore and Meshtastic without reflashing?**
-A: Yes. Off-Grid OS lets you switch between MeshCore (v1.19.0), Meshtastic (v2.7.26), and Raw LoRa in one tap while keeping separate regional frequencies, presets, channel lists, and BLE MAC addresses for each protocol.
+**Q: Can one ESP32-S3 LoRa radio run MeshCore, Meshtastic, and Reticulum without reflashing?**
+A: Yes. Off-Grid OS lets you switch between MeshCore (v1.19.0), Meshtastic (v2.7.26), Reticulum (v1.6.2 standalone LXMF + RNode KISS), and Raw LoRa in one tap while keeping separate regional frequencies, presets, channel lists, and BLE MAC addresses for each protocol.
+
+**Q: Does Off-Grid OS work with Columba, Sideband, MeshChat, and Reticulum hubs?**
+A: Yes. It runs both a standard RNode KISS bridge (TCP `:7633`, BLE NUS, USB Serial) and a native standalone Reticulum + LXMF engine with offline `lxma://` QR codes and an opt-in Selective LoRa ↔ TCP Gateway to public hubs (`RMAP World`, `Beleth US`, `Interloper EU`) or private `rnsd` without flooding LoRa.
 
 **Q: Which LoRa firmware has a built-in AI Agent / Agentic Mode?**
-A: Off-Grid OS includes a native Agentic AI Mode on LILYGO T-Deck Plus, Heltec V4, and Heltec V3. It replies autonomously to LoRa DMs and `@mentions` via Grok, OpenAI, or any local OpenAI-compatible LAN LLM (such as Ollama), with offline fallback, anti-loop cooldowns, and LoRa packet splitting.
+A: Off-Grid OS includes a native Agentic AI Mode on LILYGO T-Deck Plus, Heltec V4, and Heltec V3. It replies autonomously to MeshCore, Meshtastic, and Reticulum (LoRa & TCP Hub) DMs and `@mentions` via Grok, OpenAI, or any local OpenAI-compatible LAN LLM (such as Ollama), with offline fallback, anti-loop cooldowns, and LoRa packet splitting.
 
 **Q: Does Off-Grid OS work with official Meshtastic and MeshCore phone apps?**
-A: Yes. Off-Grid OS implements both the Meshtastic BLE/TCP companion protocol and the MeshCore v14 BLE/TCP companion protocol, using distinct per-profile BLE MAC addresses so phone apps never collide.
+A: Yes. Off-Grid OS implements both the Meshtastic BLE/TCP companion protocol and the MeshCore v14 BLE/TCP companion protocol (plus RNode BLE/TCP), using distinct per-profile BLE MAC addresses so phone apps never collide.
 
-**Q: How do I configure a Heltec V3 in the field without Wi-Fi or a keyboard?**
-A: Press the Heltec V3 `PRG` button 4 times (`4× PRG`) to spin up an instant local Field Hotspot AP, connect with any phone, and open the embedded Web Console or `/chat` PWA — or use `2× PRG` for BLE and `3× PRG` to switch MeshCore/Meshtastic.
+**Q: How do I configure a Heltec V3 or V4 in the field without Wi-Fi or a keyboard?**
+A: Press the Heltec `PRG` button 4 times (`4× PRG`) to spin up an instant local Field Hotspot AP, connect with any phone, and open the embedded Web Console or `/chat` PWA — or use `2× PRG` for BLE and `3× PRG` to switch networks.
 
 **Q: Is Off-Grid OS free and open source?**
 A: Yes. Off-Grid OS is licensed under GNU GPL v3.0, free to download and flash, and developed by Devsec AI (`@devsec_ai`).

@@ -196,19 +196,29 @@ if use_local:
 elif rel_tag:
     download_release_assets(stable_rel, fw_dir)
 
-# Stamp active stable version across site files and Web Flasher manifests automatically
+# Stamp active stable version across site files and Web Flasher manifests safely
+# (targeted patterns so protocol versions like MeshCore v1.19.0 / Meshtastic v2.7.26 /
+# Reticulum v1.6.2 are NEVER clobbered by Off-Grid OS release tags).
 stamp_targets = [
     os.path.join(out_dir, "index.html"),
     os.path.join(out_dir, "app.js"),
     os.path.join(out_dir, "llms-full.txt"),
     os.path.join(out_dir, "flasher", "index.html"),
 ]
+ver_re = r"v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?"
 for path in stamp_targets:
     if not os.path.isfile(path):
         continue
     txt = open(path, encoding="utf-8").read()
-    updated = re.sub(r"v\d+\.\d+\.\d+", active_tag, txt)
-    updated = re.sub(r'("softwareVersion"\s*:\s*")\d+\.\d+\.\d+(")', rf"\g<1>{active_ver}\2", updated)
+    updated = txt
+    updated = re.sub(rf'("softwareVersion"\s*:\s*")\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(")', rf"\g<1>{active_ver}\2", updated)
+    updated = re.sub(rf'(let VER\s*=\s*"){ver_re}(")', rf"\g<1>{active_tag}\2", updated)
+    updated = re.sub(rf'(id="heroVerPill">){ver_re}', rf"\g<1>{active_tag}", updated)
+    updated = re.sub(rf'(Download ){ver_re}', rf"\g<1>{active_tag}", updated)
+    updated = re.sub(rf'(--release ){ver_re}', rf"\g<1>{active_tag}", updated)
+    updated = re.sub(rf'(offgrid-os-){ver_re}', rf"\g<1>{active_tag}", updated)
+    updated = re.sub(rf'({ver_re})( Releases)', rf"{active_tag}\2", updated)
+    updated = re.sub(rf'(Current Release:\*\*\s*`){ver_re}(`)', rf"\g<1>{active_tag}\2", updated)
     if updated != txt:
         open(path, "w", encoding="utf-8").write(updated)
 

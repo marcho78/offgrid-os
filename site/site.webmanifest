@@ -1,7 +1,7 @@
 {
   "name": "Off-Grid OS",
   "short_name": "Off-Grid OS",
-  "description": "Unified dual-protocol MeshCore + Meshtastic firmware with autonomous Agentic AI Mode for LILYGO T-Deck Plus, Heltec V4 (28 dBm), and Heltec V3.",
+  "description": "Unified tri-protocol MeshCore + Meshtastic + Reticulum (LXMF & RNode) firmware with autonomous Agentic AI Mode for LILYGO T-Deck Plus, Heltec V4 (28 dBm), and Heltec V3.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#000000",
