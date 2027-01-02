@@ -3658,14 +3658,25 @@ core::MeshPeer* MeshService::upsertRnsDisplayPeer(uint32_t nodeId, bool fromTcp)
   }
 
   // Table is full (e.g. 160/160 MT+MC) and TCP Reticulum peers are still below quota:
-  // gently reclaim one unpinned/unread/unchatted slot (tier 0 anonymous -> tier 1 relay -> tier 2)
+  // gently reclaim one unpinned/unread slot with no actual DM history (note: MT/MC
+  // populate lastPreview for GPS/advert broadcasts, so check msgs_[] for real DMs).
+  auto hasDmHistory = [this](core::MeshProtocol proto, uint32_t pid) -> bool {
+    for (size_t m = 0; m < msgCount_; ++m) {
+      const auto* msg = messageAt(m);
+      if (msg != nullptr && !msg->isChannel && msg->protocol == proto && msg->peerNodeId == pid) {
+        return true;
+      }
+    }
+    return false;
+  };
   size_t bestSlot = kMaxPeers;
   uint8_t bestTier = 255U;
   uint32_t oldestTs = 0xFFFFFFFFU;
   for (size_t i = 0; i < kMaxPeers; ++i) {
     const auto& cur = peers_[i];
-    if (cur.pinned || cur.unread > 0U || cur.lastPreview[0] != '\0') continue;
+    if (cur.pinned || cur.unread > 0U) continue;
     if (cur.protocol == core::MeshProtocol::Reticulum) continue;
+    if (hasDmHistory(cur.protocol, cur.nodeId)) continue;
     uint8_t tier = 2U;
     if (core::isAnonymousPeerStub(cur)) {
       tier = 0U;
