@@ -59,16 +59,46 @@ body.has-wall .chat-msgs{background:transparent}
 .theme-dot{width:18px;height:18px;border-radius:50%;border:1px solid rgba(148,163,184,.35)}
 .color-pick{width:42px;height:32px;padding:2px;border-radius:9px;border:1px solid var(--border-strong);background:var(--card-2);cursor:pointer}
 .wp-thumb{width:100%;max-height:140px;object-fit:cover;border-radius:11px;border:1px solid var(--border);display:none;margin-top:8px}
-.sidebar{width:256px;flex:0 0 256px;background:var(--bg-elev);border-right:1px solid var(--border);display:flex;flex-direction:column;position:sticky;top:0;height:100dvh;padding:18px 14px 16px}
-.brand{display:flex;align-items:center;gap:11px;padding:4px 8px 16px;border-bottom:1px solid var(--border);margin-bottom:14px}
+.sidebar{width:256px;flex:0 0 256px;background:var(--bg-elev);border-right:1px solid var(--border);display:flex;flex-direction:column;position:sticky;top:0;height:100dvh;padding:14px 12px 14px}
+.brand{display:flex;align-items:center;gap:11px;padding:2px 8px 12px;border-bottom:1px solid var(--border);margin-bottom:10px}
 .brand svg{width:34px;height:34px;flex:0 0 34px;border-radius:9px}
 .brand-title{font-weight:700;font-size:16px;letter-spacing:-.02em;line-height:1.15}
 .brand-sub{font-size:11.5px;color:var(--text-2);margin-top:2px}
-.nav-list{display:flex;flex-direction:column;gap:4px;flex:1}
-.nav-btn{display:flex;align-items:center;gap:11px;width:100%;padding:10px 12px;border:0;border-radius:11px;background:transparent;color:var(--text-2);font-size:14.5px;font-weight:500;cursor:pointer;text-align:left;transition:background .15s,color .15s}
+.qf-wrap{position:relative;margin-bottom:8px}
+.qf-box{display:flex;align-items:center;gap:7px;height:36px;padding:0 10px;border-radius:10px;border:1px solid var(--border);background:var(--card);transition:border-color .15s,box-shadow .15s}
+.qf-box:focus-within{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-bg)}
+.qf-input{flex:1;min-width:0;border:0;outline:none;background:transparent;font-size:13px;color:var(--text)}
+.qf-input::placeholder{color:var(--text-3)}
+.qf-kbd{font-size:11px;font-family:var(--mono);color:var(--text-3);padding:1px 6px;border-radius:5px;border:1px solid var(--border);background:var(--card-2);flex-shrink:0}
+.qf-pop{position:fixed;z-index:55;width:min(380px,calc(100vw - 24px));max-height:min(420px,64dvh);overflow-y:auto;background:var(--bg-elev);border:1px solid var(--border-strong);border-radius:14px;box-shadow:var(--shadow);padding:6px;display:none}
+.qf-pop.open{display:block}
+.qf-list{display:flex;flex-direction:column;gap:2px}
+.qf-item{width:100%;display:flex;flex-direction:column;gap:2px;padding:8px 10px;border:0;border-radius:9px;background:transparent;color:var(--text);text-align:left;cursor:pointer;transition:background .1s}
+.qf-item:hover,.qf-item.active{background:var(--accent-bg)}
+.qf-item-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.qf-title{font-size:13.5px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qf-crumb{font-size:11px;font-weight:600;color:var(--accent);white-space:nowrap;flex-shrink:0}
+.qf-sub{font-size:12px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qf-empty{padding:16px 12px;text-align:center;font-size:13px;color:var(--text-2)}
+.qf-modal-bg{align-items:flex-start;padding-top:max(14px,var(--sat))}
+.qf-modal{max-width:460px;padding:14px}
+.qf-modal-list{max-height:min(56dvh,380px);overflow-y:auto;margin-top:8px}
+.nav-list{display:flex;flex-direction:column;gap:2px;flex:1;min-height:0;overflow-y:auto;padding-bottom:6px}
+.nav-sec{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3);padding:10px 10px 4px}
+.nav-sec:first-child{padding-top:2px}
+.nav-btn{display:flex;align-items:center;gap:11px;width:100%;padding:8.5px 11px;border:0;border-radius:10px;background:transparent;color:var(--text-2);font-size:14px;font-weight:500;cursor:pointer;text-align:left;transition:background .15s,color .15s}
 .nav-btn:hover{background:var(--card-2);color:var(--text)}
 .nav-btn.active{background:var(--accent-bg);color:var(--accent);font-weight:600}
-.nav-btn svg{width:19px;height:19px;flex:0 0 19px;stroke-width:1.9}
+.nav-btn svg{width:18px;height:18px;flex:0 0 18px;stroke-width:1.9}
+.sub-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.sub-bar .seg-bar{max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.sub-bar .seg-bar::-webkit-scrollbar{display:none}
+.sub-bar .seg-opt{white-space:nowrap}
+.sub-pane{display:none;animation:fadeUp .14s ease-out}
+.sub-pane.active{display:block}
+.search-hit{animation:searchHit 1.8s ease-out}
+@keyframes searchHit{0%,22%{background:var(--accent-bg);box-shadow:inset 3px 0 0 var(--accent)}100%{background:transparent;box-shadow:inset 3px 0 0 transparent}}
+#topSearchBtn{display:none}
 .nav-badge{margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--accent);color:var(--accent-ink);font-size:11px;font-weight:700;display:none;align-items:center;justify-content:center}
 .nav-badge.show{display:inline-flex}
 .mob-badge{position:absolute;top:2px;right:8px;width:8px;height:8px;border-radius:50%;background:var(--accent);display:none}
@@ -345,9 +375,12 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 /* Responsive: Mobile Native App Mode */
 @media (max-width:860px){
   .sidebar{display:none}
+  #topSearchBtn{display:inline-flex}
+  #topUpdateBtn{display:none!important}
   .mob-logo{display:block}
-  .topbar{padding:calc(10px + var(--sat)) 14px 10px}
-  .page-h1{font-size:17px}
+  .topbar{padding:calc(10px + var(--sat)) 12px 10px;gap:8px}
+  .top-right{gap:5px}
+  .page-h1{font-size:16px}
   .stat-chip.hide-mob{display:none}
   .net-seg{padding:5px 7px;font-size:11.5px}
   .content{padding:14px 14px calc(86px + var(--sab))}
@@ -367,11 +400,19 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
   .toast{bottom:calc(78px + var(--sab))}
   .modal-bg{align-items:flex-end;padding:0}
   .modal{max-width:100%;border-radius:22px 22px 0 0;padding:20px 18px calc(20px + var(--sab))}
+  .modal-bg.qf-modal-bg{align-items:flex-start;padding:max(12px,var(--sat)) 10px 10px}
+  .modal.qf-modal{border-radius:18px;padding:14px}
   .ota-slots{grid-template-columns:1fr}
 }
 @media (max-width:480px){
-  .page-h1{font-size:15px}
+  .mob-logo{width:24px;height:24px;flex:0 0 24px}
+  .page-h1{font-size:14.5px}
   .net-seg{padding:4px 6px;font-size:11px}
+  .topbar .btn-icon{width:32px;height:32px}
+  .sub-bar .seg-opt{padding:6px 9px;font-size:12.5px}
+}
+@media (max-width:440px){
+  .page-h1{display:none}
 }
 .ota-slots{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:14px 16px}
 .ota-slot{background:var(--card-2);border:1px solid var(--border);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:5px}
@@ -422,47 +463,57 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
         <div class="brand-sub">by Devsec AI · @devsec_ai</div>
       </div>
     </div>
+    <div class="qf-wrap" id="sideQfWrap">
+      <div class="qf-box">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--text-3);flex:0 0 15px" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+        <input class="qf-input" id="qfInput" type="search" placeholder="Search settings…" aria-label="Search settings and controls" autocomplete="off" spellcheck="false">
+        <kbd class="qf-kbd" aria-hidden="true">/</kbd>
+      </div>
+    </div>
     <nav class="nav-list" id="sideNav">
-      <button class="nav-btn active" data-tab="overview">
+      <div class="nav-sec" data-navsec="mesh">Mesh</div>
+      <button class="nav-btn active" data-tab="overview" data-navgrp="mesh">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
         Overview
       </button>
-      <button class="nav-btn" data-tab="mesh">
+      <button class="nav-btn" data-tab="mesh" data-navgrp="mesh">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
         Mesh &amp; Chat
         <span class="nav-badge num" id="sideUnread">0</span>
       </button>
-      <button class="nav-btn" data-tab="agent">
+      <button class="nav-btn" data-tab="map" data-navgrp="mesh">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+        Off-Grid Map
+      </button>
+      <button class="nav-btn" data-tab="agent" data-navgrp="mesh">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="8" width="18" height="11" rx="3"/><path d="M12 2v6M8 13h.01M16 13h.01M9 16.5c1.5 1 4.5 1 6 0"/></svg>
         Agent Mode
         <span class="nav-badge ok-pill" id="sideAgentBadge">ON</span>
       </button>
-      <button class="nav-btn" data-tab="map">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
-        Off-Grid Map
-      </button>
-      <button class="nav-btn" data-tab="mirror">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>
-        Screen Mirror
-      </button>
-      <button class="nav-btn" data-tab="studio">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-        Lua Studio
-      </button>
-      <button class="nav-btn" data-tab="files">
+      <div class="nav-sec" data-navsec="tools">Tools</div>
+      <button class="nav-btn" data-tab="files" data-navgrp="tools">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
         Files &amp; Notes
         <span class="nav-badge num" id="sideSecUnread">0</span>
       </button>
-      <button class="nav-btn" data-tab="radio">
+      <button class="nav-btn" data-tab="mirror" data-navgrp="tools">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>
+        Screen Mirror
+      </button>
+      <button class="nav-btn" data-tab="studio" data-navgrp="tools">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+        Lua Studio
+      </button>
+      <div class="nav-sec" data-navsec="system">System</div>
+      <button class="nav-btn" data-tab="radio" data-navgrp="system">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.4M19.1 4.9c3.9 3.9 3.9 10.3 0 14.2M16.2 7.8c2.3 2.3 2.3 6.1 0 8.4"/><circle cx="12" cy="12" r="2"/></svg>
         Radio &amp; RF
       </button>
-      <button class="nav-btn" data-tab="network">
+      <button class="nav-btn" data-tab="network" data-navgrp="system">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
         Connectivity
       </button>
-      <button class="nav-btn" data-tab="settings">
+      <button class="nav-btn" data-tab="settings" data-navgrp="system">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
         Settings
       </button>
@@ -496,6 +547,9 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           <button class="net-seg" id="topRnsBtn" onclick="quickSwitch(3)">Reticulum</button>
         </div>
         <span class="stat-chip hide-mob num" id="topBatChip">--%</span>
+        <button class="btn btn-icon btn-ghost" id="topSearchBtn" title="Search settings (/)" aria-label="Search settings" onclick="openQfModal()">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+        </button>
         <button class="btn btn-icon btn-ghost" title="Toggle Theme" onclick="toggleTheme()" aria-label="Toggle Theme">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
         </button>
@@ -659,7 +713,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <div class="row-title">External RNode Client Active</div>
             <div class="row-sub" id="meshRnodeBannerSub">Columba / Sideband / rnsd currently owns this LoRa radio over RNode KISS. Standalone LoRa chat is paused until you disconnect your external client (opt-in TCP Hub peers still work over Wi-Fi).</div>
           </div>
-          <button class="btn btn-sm" onclick="setTab('network')">Network</button>
+          <button class="btn btn-sm" onclick="setTab('network');setNetSub('rns',true)">Reticulum</button>
         </div>
 
         <!-- Sub-tab: Messages -->
@@ -942,6 +996,15 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           </div>
           <button class="btn btn-sm btn-primary" id="radBoostBtn" onclick="boostTxPower()">Boost to 22 dBm</button>
         </div>
+        <div class="sub-bar">
+          <div class="seg-bar" id="radioSubSeg" role="tablist" aria-label="Radio configuration sections">
+            <button class="seg-opt active" role="tab" aria-selected="true" data-rsub="rf" onclick="setRadioSub('rf')">Profile &amp; RF</button>
+            <button class="seg-opt" role="tab" aria-selected="false" data-rsub="rep" onclick="setRadioSub('rep')">Repeater &amp; Relay</button>
+            <button class="seg-opt" role="tab" aria-selected="false" data-rsub="pkt" onclick="setRadioSub('pkt')">Live RF Monitor</button>
+          </div>
+        </div>
+
+        <div class="sub-pane active" id="rsub-rf">
         <div class="sec-label">Active Protocol Profile (Saved Independently)</div>
         <div class="group">
           <div class="row">
@@ -1063,15 +1126,9 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <label class="switch"><input type="checkbox" id="radIq" onchange="markRadioDirty()"><span class="slider"></span></label>
           </div>
         </div>
-
-        <div class="save-dock" id="radioDock">
-          <div><strong>Unsaved RF changes</strong><div class="row-sub">Apply to SX1262 &amp; save to protocol NVS slot</div></div>
-          <div style="display:flex;gap:8px">
-            <button class="btn btn-sm" onclick="revertRadioForm()">Revert</button>
-            <button class="btn btn-sm btn-primary" onclick="saveRadioForm()">Save &amp; Apply</button>
-          </div>
         </div>
 
+        <div class="sub-pane" id="rsub-rep">
         <div class="sec-label">Repeater Mode (MeshCore, Meshtastic &amp; Reticulum)</div>
         <div class="group">
           <div class="row">
@@ -1136,16 +1193,37 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             </div>
           </div>
         </div>
+        </div>
 
+        <div class="sub-pane" id="rsub-pkt">
         <div class="sec-label" style="display:flex;align-items:center;justify-content:space-between;margin-right:4px">
           <span>Live RF Packet Log</span>
           <button class="btn btn-sm" onclick="loadPackets()">Refresh</button>
         </div>
         <div class="group pkt-list" id="pktList"><div class="row"><div class="row-sub">Loading packet buffer...</div></div></div>
+        </div>
+
+        <div class="save-dock" id="radioDock">
+          <div><strong>Unsaved RF changes</strong><div class="row-sub">Apply to SX1262 &amp; save to protocol NVS slot</div></div>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-sm" onclick="revertRadioForm()">Revert</button>
+            <button class="btn btn-sm btn-primary" onclick="saveRadioForm()">Save &amp; Apply</button>
+          </div>
+        </div>
       </section>
 
       <!-- TAB 3: CONNECTIVITY -->
       <section class="tab-pane" id="tab-network">
+        <div class="sub-bar">
+          <div class="seg-bar" id="netSubSeg" role="tablist" aria-label="Connectivity sections">
+            <button class="seg-opt active" role="tab" aria-selected="true" data-nsub="wifi" onclick="setNetSub('wifi',true)">Wi-Fi &amp; Access</button>
+            <button class="seg-opt" role="tab" aria-selected="false" data-nsub="rns" onclick="setNetSub('rns',true)">Reticulum</button>
+            <button class="seg-opt" role="tab" aria-selected="false" data-nsub="mqtt" onclick="setNetSub('mqtt',true)">MQTT</button>
+            <button class="seg-opt" role="tab" aria-selected="false" data-nsub="ble" onclick="setNetSub('ble',true)">Bluetooth</button>
+          </div>
+        </div>
+
+        <div class="sub-pane active" id="nsub-wifi">
         <div class="sec-label">Wi-Fi Station (LAN)</div>
         <div class="group">
           <div class="row">
@@ -1184,23 +1262,34 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           </div>
         </div>
 
-        <div class="sec-label">Bluetooth LE (Companion &amp; HID)</div>
+        <div class="sec-label">Web Console &amp; Access Security</div>
         <div class="group">
+          <div class="row" id="webMirRow">
+            <div class="row-info"><div class="row-title">Allow Screen Mirror &amp; Remote Control</div><div class="row-sub">Stream 320×240 T-Deck screen and accept mouse/keyboard input</div></div>
+            <label class="switch"><input type="checkbox" id="webMirEn" onchange="toggleMirrorSetting(this.checked)"><span class="slider"></span></label>
+          </div>
           <div class="row">
-            <div class="row-info"><div class="row-title">Bluetooth Profile</div><div class="row-sub" id="bleSub">Syncs with active mesh network (Wi-Fi pauses when BLE turns on)</div></div>
-            <div class="seg-bar" id="bleProfSeg">
-              <button class="seg-opt" data-b="0" onclick="postBle({profile:0})">MeshCore</button>
-              <button class="seg-opt" data-b="1" onclick="postBle({profile:1})">Meshtastic</button>
-              <button class="seg-opt" data-b="3" onclick="postBle({profile:3})">RNode</button>
-              <button class="seg-opt" data-b="2" onclick="postBle({profile:2})">Keyboard</button>
+            <div class="row-info"><div class="row-title">mDNS Hostname</div><div class="row-sub">Access at http://&lt;name&gt;.local/</div></div>
+            <div class="row-ctrl">
+              <input class="input input-sm mono" id="webHost" maxlength="20" placeholder="offgrid">
+              <button class="btn btn-sm" onclick="saveWebSec()">Save</button>
             </div>
           </div>
           <div class="row">
-            <div class="row-info"><div class="row-title">Bonded Devices</div><div class="row-sub num" id="bleBondsSub">0 paired devices</div></div>
-            <button class="btn btn-sm btn-danger" onclick="postBle({clearBonds:true})">Unpair All</button>
+            <div class="row-info"><div class="row-title">Require PIN Lock</div><div class="row-sub">Protect console &amp; API with 4–6 digit passcode</div></div>
+            <label class="switch"><input type="checkbox" id="webPinEn" onchange="saveWebSec()"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Console PIN (4–6 digits)</div><div class="row-sub">Also visible on T-Deck Settings → Web Console</div></div>
+            <div class="row-ctrl">
+              <input class="input input-sm num" id="webPin" type="password" inputmode="numeric" maxlength="6" placeholder="2468">
+              <button class="btn btn-sm btn-primary" onclick="saveWebSec()">Update PIN</button>
+            </div>
           </div>
         </div>
+        </div>
 
+        <div class="sub-pane" id="nsub-rns">
         <div class="sec-label">Reticulum Standalone LXMF &amp; RNode Bridge (TCP :7633 · BLE NUS · USB)</div>
         <div class="group">
           <div class="row">
@@ -1290,33 +1379,9 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             </div>
           </div>
         </div>
-
-        <div class="sec-label">Web Console &amp; Access Security</div>
-        <div class="group">
-          <div class="row" id="webMirRow">
-            <div class="row-info"><div class="row-title">Allow Screen Mirror &amp; Remote Control</div><div class="row-sub">Stream 320×240 T-Deck screen and accept mouse/keyboard input</div></div>
-            <label class="switch"><input type="checkbox" id="webMirEn" onchange="toggleMirrorSetting(this.checked)"><span class="slider"></span></label>
-          </div>
-          <div class="row">
-            <div class="row-info"><div class="row-title">mDNS Hostname</div><div class="row-sub">Access at http://&lt;name&gt;.local/</div></div>
-            <div class="row-ctrl">
-              <input class="input input-sm mono" id="webHost" maxlength="20" placeholder="offgrid">
-              <button class="btn btn-sm" onclick="saveWebSec()">Save</button>
-            </div>
-          </div>
-          <div class="row">
-            <div class="row-info"><div class="row-title">Require PIN Lock</div><div class="row-sub">Protect console &amp; API with 4–6 digit passcode</div></div>
-            <label class="switch"><input type="checkbox" id="webPinEn" onchange="saveWebSec()"><span class="slider"></span></label>
-          </div>
-          <div class="row">
-            <div class="row-info"><div class="row-title">Console PIN (4–6 digits)</div><div class="row-sub">Also visible on T-Deck Settings → Web Console</div></div>
-            <div class="row-ctrl">
-              <input class="input input-sm num" id="webPin" type="password" inputmode="numeric" maxlength="6" placeholder="2468">
-              <button class="btn btn-sm btn-primary" onclick="saveWebSec()">Update PIN</button>
-            </div>
-          </div>
         </div>
 
+        <div class="sub-pane" id="nsub-mqtt">
         <div class="sec-label">Meshtastic MQTT Bridge (Wi-Fi)</div>
         <div class="group">
           <div class="row">
@@ -1377,10 +1442,40 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             </div>
           </div>
         </div>
+        </div>
+
+        <div class="sub-pane" id="nsub-ble">
+        <div class="sec-label">Bluetooth LE (Companion &amp; HID)</div>
+        <div class="group">
+          <div class="row">
+            <div class="row-info"><div class="row-title">Bluetooth Profile</div><div class="row-sub" id="bleSub">Syncs with active mesh network (Wi-Fi pauses when BLE turns on)</div></div>
+            <div class="seg-bar" id="bleProfSeg">
+              <button class="seg-opt" data-b="0" onclick="postBle({profile:0})">MeshCore</button>
+              <button class="seg-opt" data-b="1" onclick="postBle({profile:1})">Meshtastic</button>
+              <button class="seg-opt" data-b="3" onclick="postBle({profile:3})">RNode</button>
+              <button class="seg-opt" data-b="2" onclick="postBle({profile:2})">Keyboard</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-info"><div class="row-title">Bonded Devices</div><div class="row-sub num" id="bleBondsSub">0 paired devices</div></div>
+            <button class="btn btn-sm btn-danger" onclick="postBle({clearBonds:true})">Unpair All</button>
+          </div>
+        </div>
+        </div>
       </section>
 
       <!-- TAB 4: SETTINGS (ALL DEVICE SETTINGS) -->
       <section class="tab-pane" id="tab-settings">
+        <div class="sub-bar">
+          <div class="seg-bar" id="settingsSubSeg" role="tablist" aria-label="Device settings sections">
+            <button class="seg-opt active" role="tab" aria-selected="true" data-ssub="gen" onclick="setSettingsSub('gen')">General &amp; Theme</button>
+            <button class="seg-opt" role="tab" aria-selected="false" data-ssub="hw" onclick="setSettingsSub('hw')">Hardware</button>
+            <button class="seg-opt" role="tab" aria-selected="false" data-ssub="ota" onclick="setSettingsSub('ota')">Firmware &amp; Backup</button>
+            <button class="seg-opt" role="tab" aria-selected="false" data-ssub="about" onclick="setSettingsSub('about')">About</button>
+          </div>
+        </div>
+
+        <div class="sub-pane active" id="ssub-gen">
         <div class="sec-label">Node Identity</div>
         <div class="group">
           <div class="row">
@@ -1459,7 +1554,9 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <div class="chip-row" id="wpGalleryChips"></div>
           </div>
         </div>
+        </div>
 
+        <div class="sub-pane" id="ssub-hw">
         <div class="sec-label">Display</div>
         <div class="group">
           <div class="row row-col">
@@ -1643,7 +1740,9 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <select class="select num" id="gpsTz" onchange="postGps({tzOffsetMinutes:+this.value})"></select>
           </div>
         </div>
+        </div>
 
+        <div class="sub-pane" id="ssub-ota">
         <div class="sec-label">Firmware Update (OTA)</div>
         <div class="group" id="otaCard">
           <div class="ota-slots">
@@ -1763,7 +1862,9 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             </div>
           </div>
         </div>
+        </div>
 
+        <div class="sub-pane" id="ssub-about">
         <div class="sec-label">About Off Grid OS</div>
         <div class="group">
           <div class="row">
@@ -1778,6 +1879,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <div class="row-info"><div class="row-title">Website</div><div class="row-sub">https://offgrid.devsecai.sh</div></div>
             <a class="btn btn-sm" href="https://offgrid.devsecai.sh" target="_blank" rel="noopener">Open</a>
           </div>
+        </div>
         </div>
       </section>
 
@@ -1985,6 +2087,15 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 
         <div class="agent-err" id="agentErrBox"></div>
 
+        <div class="sub-bar">
+          <div class="seg-bar" id="agentSubSeg" role="tablist" aria-label="Agent Mode sections">
+            <button class="seg-opt active" role="tab" aria-selected="true" data-asub="cfg" onclick="setAgentSub('cfg')">Provider &amp; Persona</button>
+            <button class="seg-opt" role="tab" aria-selected="false" data-asub="rules" onclick="setAgentSub('rules')">Triggers &amp; Storage</button>
+            <button class="seg-opt" role="tab" aria-selected="false" data-asub="log" onclick="setAgentSub('log')">Test &amp; Activity</button>
+          </div>
+        </div>
+
+        <div class="sub-pane active" id="asub-cfg">
         <div class="sec-label">AI Provider &amp; Secure API Key</div>
         <div class="group">
           <div class="row">
@@ -2076,13 +2187,15 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             <input class="input" id="agOfflineMsg" maxlength="139" style="width:100%" placeholder="Away from my radio right now - will reply when I am back." oninput="markAgentDirty()">
           </div>
         </div>
+        </div>
 
+        <div class="sub-pane" id="asub-rules">
         <div class="sec-label">Triggers &amp; Anti-Loop Guardrails</div>
         <div class="group">
           <div class="row">
             <div class="row-info">
               <div class="row-title">Direct Messages (DMs)</div>
-              <div class="row-sub">Automatically respond to 1-on-1 messages on active MeshCore / Meshtastic network</div>
+              <div class="row-sub">Automatically respond to 1-on-1 messages on active MeshCore, Meshtastic, or Reticulum network</div>
             </div>
             <label class="switch"><input type="checkbox" id="agTrigDm" onchange="markAgentDirty()"><span class="slider"></span></label>
           </div>
@@ -2129,14 +2242,6 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
           <div class="row">
             <div class="row-info"><div class="row-title">Apply Configuration</div><div class="row-sub">Saves provider, model, persona, triggers, and guardrails to NVS</div></div>
             <button type="button" class="btn btn-primary btn-sm" onclick="saveAgentConfig()">Save Agent Settings</button>
-          </div>
-        </div>
-
-        <div class="save-dock" id="agentDock">
-          <div><strong>Unsaved Agent changes</strong><div class="row-sub">Save settings to device NVS</div></div>
-          <div style="display:flex;gap:8px">
-            <button type="button" class="btn btn-sm" onclick="revertAgentForm()">Revert</button>
-            <button type="button" class="btn btn-sm btn-primary" onclick="saveAgentConfig()">Save Settings</button>
           </div>
         </div>
 
@@ -2193,7 +2298,9 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
             </div>
           </div>
         </div>
+        </div>
 
+        <div class="sub-pane" id="asub-log">
         <div class="sec-label">Catch Me Up — AI Summary by Day</div>
         <div class="group">
           <div class="row row-col">
@@ -2241,6 +2348,15 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
         <div class="chip-row" id="agentDayChips" style="margin-bottom:8px;display:none"></div>
         <div class="group" id="agentLogList">
           <div class="row"><div class="row-sub">No Agent activity yet. Arm Agent Mode or run a Dry-Run Test above.</div></div>
+        </div>
+        </div>
+
+        <div class="save-dock" id="agentDock">
+          <div><strong>Unsaved Agent changes</strong><div class="row-sub">Save settings to device NVS</div></div>
+          <div style="display:flex;gap:8px">
+            <button type="button" class="btn btn-sm" onclick="revertAgentForm()">Revert</button>
+            <button type="button" class="btn btn-sm btn-primary" onclick="saveAgentConfig()">Save Settings</button>
+          </div>
         </div>
       </section>
     </main>
@@ -2407,11 +2523,24 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
   </div>
 </div>
 
+<!-- Quick Find Popover (Desktop) & Modal (Mobile) -->
+<div class="qf-pop" id="qfPop" role="listbox" aria-label="Matching settings"></div>
+<div class="modal-bg qf-modal-bg" id="qfModal" onclick="if(event.target===this)closeQfModal()">
+  <div class="modal qf-modal" role="dialog" aria-modal="true" aria-label="Search settings">
+    <div class="qf-box">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--text-3);flex:0 0 15px" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+      <input class="qf-input" id="qfModalInput" type="search" placeholder="Search any setting (QR, OTA, hub, PIN, repeater…)" aria-label="Search settings and controls" autocomplete="off" spellcheck="false">
+      <button type="button" class="btn btn-ghost btn-sm" style="min-height:26px;padding:0 8px" onclick="closeQfModal()">Esc</button>
+    </div>
+    <div class="qf-modal-list" id="qfModalList" role="listbox" aria-label="Search results"></div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 const $=id=>document.getElementById(id);
-let S=null, META=null, M=null, meshRev=0, meshSub='chat', selThread=null, addChProto=1, addChHashtag=true, lastDeviceTab='settings', activeTab='overview', radioDirty=false, radioStagedProf=1, gpsMask=15, wifiTargetSsid='', pinBuf='', authTok=sessionStorage.getItem('og_tok')||'';
+let S=null, META=null, M=null, meshRev=0, meshSub='chat', radioSub='rf', netSub='wifi', netSubUserPicked=false, settingsSub='gen', agentSub='cfg', selThread=null, addChProto=1, addChHashtag=true, lastDeviceTab='settings', activeTab='overview', radioDirty=false, radioStagedProf=1, gpsMask=15, wifiTargetSsid='', pinBuf='', authTok=sessionStorage.getItem('og_tok')||'';
 const TAB_TITLES={overview:'Overview',mesh:'Mesh & Chat',agent:'Agent Mode',map:'Off-Grid Map',mirror:'Screen Mirror',studio:'Lua Studio',files:'Files & Notes',radio:'Radio & RF',network:'Connectivity',settings:'Settings'};
 const DEV_TABS=['agent','radio','network','settings','studio','files'];
 let mirEnabled=true, mirSeq=0, mirLoopRunning=false, mirInFlight=false, mirWantFast=false, mirTimer=null, mirKbArmed=false, mirFrames=0, mirFpsTs=performance.now(), mirFps=0, mirLastBytes=0, mirLastStats='';
@@ -2639,6 +2768,38 @@ function toggleTheme(){
 }
 applyTheme(localStorage.getItem('og_theme')||'dark');
 
+// Sub-tab helpers (Radio, Connectivity, Settings, Agent Mode)
+function _applySubTab(segId,attr,prefix,val){
+  const seg=$(segId);
+  if(seg)seg.querySelectorAll('.seg-opt').forEach(b=>{
+    const on=b.dataset[attr]===val;
+    b.classList.toggle('active',on);
+    b.setAttribute('aria-selected',on?'true':'false');
+  });
+  document.querySelectorAll(`[id^="${prefix}-"]`).forEach(p=>p.classList.toggle('active',p.id===prefix+'-'+val));
+}
+function setRadioSub(sub){
+  radioSub=sub||'rf';
+  _applySubTab('radioSubSeg','rsub','rsub',radioSub);
+  if(radioSub==='pkt')loadPackets();
+}
+function setNetSub(sub,userInitiated){
+  netSub=sub||'wifi';
+  if(userInitiated)netSubUserPicked=true;
+  _applySubTab('netSubSeg','nsub','nsub',netSub);
+  if(netSub==='wifi')loadWifiScan();
+}
+function setSettingsSub(sub){
+  settingsSub=sub||'gen';
+  _applySubTab('settingsSubSeg','ssub','ssub',settingsSub);
+  if(settingsSub==='gen')loadWallpaperGallery();
+  if(settingsSub==='ota')loadOtaStatus();
+}
+function setAgentSub(sub){
+  agentSub=sub||'cfg';
+  _applySubTab('agentSubSeg','asub','asub',agentSub);
+}
+
 // Navigation
 function setTab(tab){
   if(tab==='device')tab=lastDeviceTab||'settings';
@@ -2658,14 +2819,295 @@ function setTab(tab){
   if(tab==='map'){initMapView();loadMapMeta(false);}
   if(tab==='studio')loadLuaApps();
   if(tab==='files'){loadSecNotes(true);if(filesSub==='fs')loadFsDir(fsPath);}
-  if(tab==='radio')loadPackets();
-  if(tab==='settings')loadWallpaperGallery();
-  if(tab==='network')loadWifiScan();
-  if(tab==='settings')loadOtaStatus();
+  if(tab==='radio'&&radioSub==='pkt')loadPackets();
+  if(tab==='settings'){
+    if(settingsSub==='gen')loadWallpaperGallery();
+    if(settingsSub==='ota')loadOtaStatus();
+  }
+  if(tab==='network'){
+    if(!netSubUserPicked&&S&&S.radio&&S.radio.profile===3){setNetSub('rns',false);}
+    else if(netSub==='wifi'){loadWifiScan();}
+  }
   if(tab==='mirror'){startMirrorLoop(true);}else{stopMirrorLoop();setKbArmed(false);}
   window.scrollTo({top:0,behavior:'instant'});
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));
+
+// Quick Find — Config & Control Search
+const QF_SUB_LABELS={
+  'rsub-rf':'Profile & RF','rsub-rep':'Repeater & Relay','rsub-pkt':'Live RF Monitor',
+  'nsub-wifi':'Wi-Fi & Access','nsub-rns':'Reticulum','nsub-mqtt':'MQTT','nsub-ble':'Bluetooth',
+  'ssub-gen':'General & Theme','ssub-hw':'Hardware','ssub-ota':'Firmware & Backup','ssub-about':'About',
+  'asub-cfg':'Provider & Persona','asub-rules':'Triggers & Storage','asub-log':'Test & Activity'
+};
+const QF_KEYWORDS={
+  'rnsAddrSub':'qr code lxmf lxma columba sideband address identity hash announce',
+  'rnsAutoAnnSel':'auto announce interval beacon reticulum',
+  'rnsPathHashIn':'find peer path request lxmf destination lookup',
+  'rnodeConnSub':'rnode kiss bridge tcp 7633 ble usb columba sideband rnsd',
+  'rnsHubEn':'tcp hub rmap beleth interloper wifi internet reticulum',
+  'rnsGwEn':'gateway bridge lora tcp cross country selective forward',
+  'rnsHubHost':'hub host port 4242 rmap beleth intr',
+  'wifiAuto':'wifi wlan lan connect ssid ip ntp time',
+  'wifiPs':'modem sleep wifi power save battery',
+  'apEn':'hotspot softap access point 192.168.4.1 field wifi',
+  'apPass':'hotspot password wpa2',
+  'bleProfSeg':'bluetooth ble companion hid keyboard rnode',
+  'bleBondsSub':'unpair bond bluetooth devices',
+  'webMirEn':'screen mirror remote control vnc display',
+  'webHost':'mdns hostname local url address',
+  'webPinEn':'pin lock password security login',
+  'webPin':'pin passcode digits unlock',
+  'mqttEn':'mqtt broker socalmesh meshtastic wifi uplink',
+  'mqttHost':'mqtt server port 1883 8883 tls',
+  'radProtoSeg':'protocol meshtastic meshcore reticulum raw switch',
+  'radFreq':'frequency mhz khz 915 914.625 908.750 927.875 tune',
+  'radPwr':'tx power dbm boost fem range',
+  'radBw':'bandwidth bw 125 250 500 62.5 lora',
+  'radSf':'spreading factor sf7 sf8 sf11 sf12',
+  'radSync':'sync word hex 0x2b 0x12 0x34',
+  'mtRoleSeg':'client mute client role meshtastic relay',
+  'repEn':'repeater relay flood forward hops',
+  'repDuty':'duty cycle airtime cap percent',
+  'repAdminPw':'repeater admin password cli remote login',
+  'pktList':'live rf packet monitor log sniffer',
+  'setNodeName':'node name callsign identity alias',
+  'idMtHex':'meshtastic id hex',
+  'idEdHex':'meshcore public key ed25519',
+  'thBg':'theme colors dark light accent cyan amber wallpaper',
+  'thWpEn':'wallpaper background photo image',
+  'setBri':'brightness screen lcd oled display',
+  'setDispTo':'screen timeout sleep display',
+  'setKbBri':'keyboard backlight trackball keys',
+  'setVol':'speaker volume audio mute alert tone quiet hours',
+  'gpsEn':'gps gnss satellites location coordinates timezone',
+  'gpsTz':'timezone utc clock offset',
+  'otaCard':'ota firmware update flash bin rollback channel beta stable',
+  'otaChanSeg':'beta stable update channel pre-release',
+  'backupFileIn':'backup export restore json config nvs',
+  'agProvSeg':'agent ai grok chatgpt openai ollama custom llm api key',
+  'agPersona':'persona system prompt reply style auto tag offline away',
+  'agTrigDm':'agent triggers dm mention channel cooldown guardrail',
+  'agLogSd':'agent log microsd retention jsonl archive',
+  'agTestPrompt':'dry run test ai agent summary catch me up'
+};
+let qfIndex=[], qfHits=[], qfSel=0, qfMode='side';
+function buildQfIndex(){
+  const items=[];
+  const tabs=['network','radio','settings','agent','overview'];
+  tabs.forEach(tab=>{
+    const pane=$('tab-'+tab);
+    if(!pane)return;
+    const tabTitle=TAB_TITLES[tab]||tab;
+    pane.querySelectorAll('.row, #otaCard, #pktList').forEach(el=>{
+      if(el.id==='otaCard'){
+        items.push({
+          el,tab,subId:'ssub-ota',tabTitle,subTitle:'Firmware & Backup',
+          title:'Firmware Update (OTA)',
+          sub:'Wireless .bin flash, Stable/Beta channel, MicroSD images & rollback',
+          hay:('firmware update ota flash bin rollback beta stable '+QF_KEYWORDS.otaCard).toLowerCase()
+        });
+        return;
+      }
+      if(el.id==='pktList'){
+        items.push({
+          el,tab,subId:'rsub-pkt',tabTitle,subTitle:'Live RF Monitor',
+          title:'Live RF Packet Log',
+          sub:'Inspect recent raw RX/TX LoRa frames, RSSI & SNR',
+          hay:('live rf packet log monitor sniffer '+QF_KEYWORDS.pktList).toLowerCase()
+        });
+        return;
+      }
+      if(el.closest('#otaCard')&&!el.querySelector('.row-title'))return;
+      const tEl=el.querySelector('.row-title');
+      if(!tEl)return;
+      const title=tEl.textContent.replace(/\s+/g,' ').trim();
+      if(!title)return;
+      const sEl=el.querySelector('.row-sub');
+      const sub=sEl?sEl.textContent.replace(/\s+/g,' ').trim():'';
+      const subPane=el.closest('.sub-pane');
+      const subId=subPane?subPane.id:'';
+      const subTitle=QF_SUB_LABELS[subId]||(tab==='overview'?'Quick Actions':'');
+      let secTitle='';
+      const grp=el.closest('.group');
+      if(grp&&grp.previousElementSibling&&grp.previousElementSibling.classList.contains('sec-label')){
+        secTitle=grp.previousElementSibling.textContent.replace(/\s+/g,' ').trim();
+      }
+      let kw='';
+      el.querySelectorAll('[id]').forEach(n=>{if(QF_KEYWORDS[n.id])kw+=' '+QF_KEYWORDS[n.id];});
+      if(el.id&&QF_KEYWORDS[el.id])kw+=' '+QF_KEYWORDS[el.id];
+      items.push({
+        el,tab,subId,tabTitle,subTitle,title,sub,
+        hay:(title+' '+sub+' '+secTitle+' '+tabTitle+' '+subTitle+' '+kw).toLowerCase()
+      });
+    });
+  });
+  qfIndex=items;
+}
+function isQfItemVisible(it){
+  const navBtn=document.querySelector(`#sideNav [data-tab="${it.tab}"]`);
+  if(navBtn&&navBtn.style.display==='none')return false;
+  let n=it.el;
+  while(n&&n!==document.body){
+    if(!n.classList.contains('tab-pane')&&!n.classList.contains('sub-pane')&&n.style&&n.style.display==='none'){
+      return false;
+    }
+    n=n.parentElement;
+  }
+  return true;
+}
+function searchQf(q){
+  if(!qfIndex.length)buildQfIndex();
+  const norm=(q||'').trim().toLowerCase();
+  const terms=norm?norm.split(/\s+/).filter(Boolean):[];
+  const scored=[];
+  for(const it of qfIndex){
+    if(!isQfItemVisible(it))continue;
+    if(!terms.length){
+      if(it.el.id==='otaCard'||it.el.querySelector('#rnsAddrSub,#rnsHubEn,#rnsGwEn,#repEn,#radProtoSeg,#wifiStatusTitle,#webPinEn,#agProvSeg')){
+        scored.push({it,score:10});
+      }
+      continue;
+    }
+    let ok=true, score=0;
+    const tl=it.title.toLowerCase();
+    for(const t of terms){
+      if(!it.hay.includes(t)){ok=false;break;}
+      if(tl.startsWith(t))score+=40;
+      else if(tl.includes(t))score+=25;
+      else if(it.subTitle.toLowerCase().includes(t)||it.tabTitle.toLowerCase().includes(t))score+=12;
+      else score+=5;
+    }
+    if(ok)scored.push({it,score});
+  }
+  scored.sort((a,b)=>b.score-a.score);
+  return scored.slice(0,9).map(x=>x.it);
+}
+function renderQfResults(container,q){
+  qfHits=searchQf(q);
+  qfSel=0;
+  if(!qfHits.length){
+    container.innerHTML='<div class="qf-empty">No matching settings found</div>';
+    return;
+  }
+  container.innerHTML='<div class="qf-list">'+qfHits.map((it,idx)=>{
+    const crumb=it.subTitle?`${it.tabTitle} › ${it.subTitle}`:it.tabTitle;
+    return `<button type="button" class="qf-item${idx===0?' active':''}" role="option" aria-selected="${idx===0?'true':'false'}" data-qfi="${idx}" onmouseenter="setQfSel(${idx})" onclick="jumpToQf(${idx})">
+      <div class="qf-item-top"><span class="qf-title">${esc(it.title)}</span><span class="qf-crumb">${esc(crumb)}</span></div>
+      ${it.sub?`<div class="qf-sub">${esc(it.sub)}</div>`:''}
+    </button>`;
+  }).join('')+'</div>';
+}
+function setQfSel(idx){
+  if(!qfHits.length)return;
+  qfSel=(idx+qfHits.length)%qfHits.length;
+  const host=qfMode==='modal'?$('qfModalList'):$('qfPop');
+  if(!host)return;
+  host.querySelectorAll('.qf-item').forEach((b,i)=>{
+    const on=i===qfSel;
+    b.classList.toggle('active',on);
+    b.setAttribute('aria-selected',on?'true':'false');
+    if(on)b.scrollIntoView({block:'nearest'});
+  });
+}
+function positionQfPop(){
+  const box=$('sideQfWrap'), pop=$('qfPop');
+  if(!box||!pop)return;
+  const r=box.getBoundingClientRect();
+  pop.style.left=Math.max(8,r.left)+'px';
+  pop.style.top=(r.bottom+6)+'px';
+}
+function openQfPop(){
+  qfMode='side';
+  const inp=$('qfInput'), pop=$('qfPop');
+  if(!inp||!pop)return;
+  positionQfPop();
+  renderQfResults(pop,inp.value);
+  pop.classList.add('open');
+}
+function closeQfPop(){
+  const pop=$('qfPop');
+  if(pop)pop.classList.remove('open');
+}
+function openQfModal(){
+  qfMode='modal';
+  closeQfPop();
+  const m=$('qfModal'), inp=$('qfModalInput'), list=$('qfModalList');
+  if(!m||!inp||!list)return;
+  m.classList.add('open');
+  inp.value='';
+  renderQfResults(list,'');
+  setTimeout(()=>inp.focus(),30);
+}
+function closeQfModal(){
+  const m=$('qfModal');
+  if(m)m.classList.remove('open');
+}
+function jumpToQf(idx){
+  const it=qfHits[idx];
+  if(!it)return;
+  closeQfPop();
+  closeQfModal();
+  if($('qfInput')){$('qfInput').value='';$('qfInput').blur();}
+  setTab(it.tab);
+  if(it.subId){
+    const [p,k]=it.subId.split('-');
+    if(p==='rsub')setRadioSub(k);
+    else if(p==='nsub')setNetSub(k,true);
+    else if(p==='ssub')setSettingsSub(k);
+    else if(p==='asub')setAgentSub(k);
+  }
+  setTimeout(()=>{
+    if(!it.el)return;
+    it.el.scrollIntoView({behavior:'smooth',block:'center'});
+    it.el.classList.remove('search-hit');
+    void it.el.offsetWidth;
+    it.el.classList.add('search-hit');
+    setTimeout(()=>it.el.classList.remove('search-hit'),1900);
+  },60);
+}
+(function initQuickFind(){
+  const inp=$('qfInput'), minp=$('qfModalInput'), pop=$('qfPop');
+  if(inp){
+    inp.addEventListener('focus',openQfPop);
+    inp.addEventListener('input',openQfPop);
+    inp.addEventListener('keydown',e=>{
+      if(e.key==='ArrowDown'){e.preventDefault();setQfSel(qfSel+1);}
+      else if(e.key==='ArrowUp'){e.preventDefault();setQfSel(qfSel-1);}
+      else if(e.key==='Enter'){e.preventDefault();jumpToQf(qfSel);}
+      else if(e.key==='Escape'){closeQfPop();inp.blur();}
+    });
+  }
+  if(minp){
+    minp.addEventListener('input',()=>renderQfResults($('qfModalList'),minp.value));
+    minp.addEventListener('keydown',e=>{
+      if(e.key==='ArrowDown'){e.preventDefault();setQfSel(qfSel+1);}
+      else if(e.key==='ArrowUp'){e.preventDefault();setQfSel(qfSel-1);}
+      else if(e.key==='Enter'){e.preventDefault();jumpToQf(qfSel);}
+      else if(e.key==='Escape'){closeQfModal();}
+    });
+  }
+  document.addEventListener('click',e=>{
+    if(pop&&pop.classList.contains('open')&&!pop.contains(e.target)&&!($('sideQfWrap')&&$('sideQfWrap').contains(e.target))){
+      closeQfPop();
+    }
+  });
+  window.addEventListener('resize',()=>{if(pop&&pop.classList.contains('open'))positionQfPop();});
+  window.addEventListener('keydown',e=>{
+    if($('pinGate').classList.contains('open'))return;
+    const isK=(e.key==='k'||e.key==='K')&&(e.ctrlKey||e.metaKey);
+    const tag=(document.activeElement&&document.activeElement.tagName)||'';
+    const typing=tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||(document.activeElement&&document.activeElement.isContentEditable);
+    if(isK||(e.key==='/'&&!typing&&!e.ctrlKey&&!e.metaKey&&!e.altKey)){
+      e.preventDefault();
+      if(window.innerWidth<=860){openQfModal();}
+      else if(inp){inp.focus();inp.select();openQfPop();}
+    }else if(e.key==='Escape'){
+      closeQfPop();
+      closeQfModal();
+    }
+  });
+})();
 
 // API Wrapper
 async function api(path,body=null){
@@ -2765,6 +3207,11 @@ function render(s){
   document.querySelectorAll('[data-tab="mirror"],[data-devtab="mirror"]').forEach(el=>el.style.display=cap.mirror?'':'none');
   document.querySelectorAll('[data-tab="studio"],[data-devtab="studio"]').forEach(el=>el.style.display=cap.lua?'':'none');
   document.querySelectorAll('[data-tab="map"],[data-devtab="map"]').forEach(el=>el.style.display=(cap.gps||cap.sdCard)?'':'none');
+  document.querySelectorAll('#sideNav .nav-sec').forEach(sec=>{
+    const grp=sec.dataset.navsec;
+    const anyVis=Array.from(document.querySelectorAll(`#sideNav [data-navgrp="${grp}"]`)).some(b=>b.style.display!=='none');
+    sec.style.display=anyVis?'':'none';
+  });
   // Promote Radio & Network into the 5-slot mobile bottom bar on headless boards (Home · Mesh · Radio · Network · Device)
   document.querySelectorAll('#mobNav [data-headless-tab]').forEach(el=>el.style.display=isHeadless?'':'none');
   document.querySelectorAll('#mobDeviceSub [data-devtab="radio"],#mobDeviceSub [data-devtab="network"]').forEach(el=>el.style.display=isHeadless?'none':'');
@@ -5495,6 +5942,7 @@ function setUpdateChannel(ch){
 }
 function jumpToOtaUpdate(){
   setTab('settings');
+  setSettingsSub('ota');
   setTimeout(()=>{const el=$('otaCard');if(el)el.scrollIntoView({behavior:'smooth',block:'start'});},80);
 }
 function renderUpdateState(statusText){
@@ -6067,7 +6515,7 @@ function renderAgentState(d){
   }else{
     list.innerHTML=filteredLog.map(it=>{
       const badgeCls=it.dryRun?'accent':(it.offlineFallback?'warn':'ok');
-      const net=it.protocol===0?'MT':'MC';
+      const net=it.protocol===2?'RNS':(it.protocol===0?'MT':'MC');
       const tsStr=(it.day&&it.time)?(it.day+' '+it.time):(it.day||it.time||'');
       return `<div class="agent-log-item">
         <div class="agent-log-top">
